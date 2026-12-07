@@ -246,7 +246,7 @@ async function persistAuthoringDraft(candidate){
  if(!App.api)throw new Error('El guardado de borradores no está disponible.');
  const section=Q.section(candidate.sectionId)||Q.sectionOfTeacher();
  if(!section?.subjectId)throw new Error('Selecciona una sección docente válida antes de guardar.');
- const content={title:candidate.title||'',subjectId:section.subjectId,offeringId:section.offeringId||null,config:apiConfigFromEditor(candidate.cfg),publication:U.clone(candidate.publication||{})};
+ const content={title:candidate.title||'',subjectId:section.subjectId,...(typeof section.offeringId==='string'&&section.offeringId.trim()?{offeringId:section.offeringId.trim()}:{}),config:apiConfigFromEditor(candidate.cfg),publication:U.clone(candidate.publication||{})};
  const result=candidate.draftId
   ?await App.api.put('/api/v1/authoring/drafts/'+encodeURIComponent(candidate.draftId),{...content,expectedRevision:Number(candidate.revision)})
   :await App.api.post('/api/v1/authoring/drafts',content);
