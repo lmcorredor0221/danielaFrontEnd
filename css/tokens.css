@@ -1,0 +1,13 @@
+/* Tokens de diseño. --brand se sobrescribe en runtime con la marca de la institución (marca blanca). */
+:root{
+  --brand:#1f6feb;
+  --brand-600:color-mix(in srgb,var(--brand) 82%,black);
+  --brand-100:color-mix(in srgb,var(--brand) 18%,white);
+  --brand-50:color-mix(in srgb,var(--brand) 8%,white);
+  --on-brand:#fff;
+  --bg:#f6f7fb;--surface:#fff;--ink:#101828;--ink-2:#344054;--mut:#667085;--line:#e4e7ec;--line-2:#f2f4f7;
+  --ok:#067647;--ok-bg:#dcfae6;--warn:#b54708;--warn-bg:#fef0c7;--err:#b42318;--err-bg:#fee4e2;--info:#175cd3;--info-bg:#d1e9ff;
+  --r:12px;--r-sm:8px;--r-lg:18px;
+  --sh:0 1px 2px #1018280d,0 1px 3px #1018281a;--sh-lg:0 16px 40px #10182838;
+  --font:"Inter","Segoe UI",system-ui,-apple-system,sans-serif;
+}

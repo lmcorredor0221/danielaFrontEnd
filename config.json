@@ -1,0 +1,8 @@
+{
+  "authMode": "oidc_cookie",
+  "apiBase": "",
+  "timeoutMs": 15000,
+  "timeoutProfiles": { "aiInteractiveMs": 120000, "aiMinimumMs": 45000 },
+  "antiCsrfHeader": "x-requested-with",
+  "version": "1.0.0"
+}

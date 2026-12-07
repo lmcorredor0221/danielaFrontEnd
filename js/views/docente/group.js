@@ -1,0 +1,68 @@
+/* Docente · Panel del grupo: avance por competencia, alertas accionables y estudiantes. */
+(()=>{
+const e=U.esc,S=()=>App.S(),Q=App.q;
+const contextKey=()=>`teacher_tutor_context_${S().session.tenantId}_${App.me('docente')?.id}`;
+const resultKey=sectionId=>`teacher_section_results_${S().session.tenantId}_${App.me('docente')?.id}_${sectionId}`;
+async function loadGroupResults(force=false){
+ try{await App.loadTeacherTutorContext(force)}catch(error){App.refresh();return}
+ const section=Q.sectionOfTeacher();
+ if(section)await loadSectionResults(section.id,force);
+}
+async function loadSectionResults(sectionId,force=false){
+ const key=resultKey(sectionId),cache=App.store.server.get(key);
+ if(!force&&['loading','success'].includes(cache.status))return;
+ App.store.server.loading(key);
+ try{
+  const [dashboard,analytics]=await Promise.all([
+   App.api.get('/api/v1/evaluator/sections/'+encodeURIComponent(sectionId)+'/results'),
+   App.api.get('/api/v1/analytics/section/'+encodeURIComponent(sectionId)).catch(error=>({error:{message:error.message||'Analítica no disponible'}}))
+  ]);
+  App.store.server.set(key,{dashboard,analytics});
+ }catch(error){App.store.server.error(key,error)}
+ App.refresh();
+}
+
+App.reg('docente','group',{label:'nav.group',icon:'chart',nav:1,order:8,mount(){loadGroupResults()},render(){
+ const s=S(),sec=Q.sectionOfTeacher();
+ if(!sec){const context=App.store.server.get(contextKey());
+  if(context.status==='idle'||context.status==='loading')return UI.page('Panel del grupo','',UI.loading('Cargando tus secciones desde el servidor…'));
+  if(context.status==='error')return UI.page('Panel del grupo','',UI.callout(e(context.error?.message||'No se pudieron cargar tus secciones.'),'err','alert')+UI.btn('Reintentar','groupResultsReload',{kind:'sec'}));
+  return UI.page('Panel del grupo','',UI.empty('No tienes secciones asignadas'));
+ }
+ const key=resultKey(sec.id),state=App.store.server.get(key);
+ if(state.status==='idle')loadSectionResults(sec.id);
+ if(state.status==='idle'||state.status==='loading')return UI.page('Panel del grupo',e(Q.secName(sec)),UI.card('Resultados del grupo',UI.loading('Cargando matrículas, talleres y notas oficiales…'),{sub:'Consultando los registros autorizados de esta sección.'}));
+ if(state.status==='error')return UI.page('Panel del grupo',e(Q.secName(sec)),UI.callout(e(state.error?.message||'No fue posible cargar los resultados de esta sección.'),'err','alert')+UI.btn('Reintentar','groupResultsReload',{kind:'sec',data:{id:sec.id}}));
+ const dashboard=state.data?.dashboard||{},report=dashboard.section||{},students=dashboard.students||[],assignments=dashboard.assignments||[];
+ const analytics=state.data?.analytics||{},mastery=Array.isArray(analytics.competencies)?analytics.competencies:[];
+ const totalSlots=students.reduce((sum,student)=>sum+(student.assignments||[]).length,0);
+ const completed=students.reduce((sum,student)=>sum+(student.assignments||[]).filter(item=>item.sessionStatus==='COMPLETED').length,0);
+ const publishedGrades=students.flatMap(student=>student.assignments||[]).filter(item=>item.publishedGrade!=null);
+ const average=publishedGrades.length?publishedGrades.reduce((sum,item)=>sum+Number(item.publishedGrade),0)/publishedGrades.length:null;
+ const pendingReviews=students.flatMap(student=>student.assignments||[]).filter(item=>item.evaluationStatus&&item.evaluationStatus!=='PUBLISHED').length;
+ const studentRows=students.map(student=>{
+  const list=student.assignments||[],done=list.filter(item=>item.sessionStatus==='COMPLETED').length,grades=list.filter(item=>item.publishedGrade!=null).map(item=>Number(item.publishedGrade));
+  const mean=grades.length?grades.reduce((a,b)=>a+b,0)/grades.length:null,last=Math.max(0,...list.map(item=>Number(item.lastActivityAt||0)));
+  const isActive=list.some(item=>item.sessionStatus==='ACTIVE'||item.sessionStatus==='PAUSED');
+  return `<tr><td><b>${e(student.name)}</b><br><small class="mut">${e(student.email||'')}</small></td><td>${done}/${list.length}</td><td>${mean==null?'<span class="mut">Sin nota publicada</span>':mean.toFixed(2)+' / 5'}</td><td class="hide-sm">${last?U.ago(last):'—'}</td><td>${isActive?UI.tag('En curso','info'):done?UI.tag('Completó talleres','ok'):UI.tag('Sin iniciar','gr')}</td><td>${UI.btn('Abrir resultados','openStudent',{size:'sm',kind:'sec',data:{id:student.id}})}</td></tr>`;
+ }).join('');
+ const workshopRows=assignments.map(assignment=>{
+  const items=students.flatMap(student=>(student.assignments||[]).filter(item=>item.assignmentId===assignment.id));
+  const done=items.filter(item=>item.sessionStatus==='COMPLETED').length,grades=items.filter(item=>item.publishedGrade!=null).map(item=>Number(item.publishedGrade));
+  const mean=grades.length?grades.reduce((a,b)=>a+b,0)/grades.length:null;
+  return `<tr><td><b>${e(assignment.title)}</b><br><small class="mut">v${e(assignment.publishedVersion)} · ${assignment.isGraded?'Calificable':'Formativo'}</small></td><td>${done}/${items.length}</td><td>${mean==null?'<span class="mut">Sin notas publicadas</span>':mean.toFixed(2)+' / 5'}${grades.length?` <small class="mut">(${grades.length} notas)</small>`:''}</td></tr>`;
+ }).join('');
+ const masteryBody=analytics.isSuppressed?UI.callout('El grupo no alcanza el umbral institucional para mostrar analítica agregada por competencia. Las notas individuales autorizadas siguen disponibles abajo.','info'):
+  analytics.error?UI.callout(e(analytics.error.message),'warn'):
+  mastery.length?`<div class="list">${mastery.map(row=>`<div class="li"><div class="grow"><b>${e(row.name||row.competencyName||'Competencia')}</b><div class="s">${row.evaluatedStudents??row.evidenceCount??0} con evidencia</div></div><b>${row.averageMasteryPercentage==null?'—':Math.round(Number(row.averageMasteryPercentage)*3/100)+' / 3'}</b></div>`).join('')}</div>`:UI.empty('Todavía no hay evidencia agregada por competencia.');
+ return UI.page('Panel del grupo',e(report.subjectName||sec.subjectId)+' · '+e(report.groupName||sec.groupName||sec.group)+' · '+students.length+' estudiantes',
+  `<div class="row" style="margin-bottom:14px">${App.secSelector()}<span class="sp"></span>${UI.btn('Actualizar resultados','groupResultsReload',{kind:'sec',size:'sm',data:{id:sec.id}})}</div>
+   <div class="grid g4">${UI.kpi('Talleres completados',`${completed}/${totalSlots}`,{foot:totalSlots?'de las asignaciones visibles':'Sin asignaciones publicadas'})}${UI.kpi('Revisión pendiente',pendingReviews,{foot:'evaluaciones no publicadas'})}${UI.kpi('Notas oficiales',publishedGrades.length,{foot:'solo calificaciones publicadas'})}${UI.kpi('Promedio publicado',average==null?'—':average.toFixed(2)+' / 5',{foot:average==null?'Aún no hay notas visibles':'promedio de notas oficiales'})}</div>
+   <div class="split" style="margin-top:16px">${UI.card('Avance por competencia',masteryBody,{sub:analytics.isSuppressed?'Resumen sujeto al umbral de privacidad':'Resumen agregado desde la API institucional'})}${UI.card('Cobertura académica',`<p>${assignments.length} talleres publicados en la sección.</p><p>${Number(report.activeEnrollments||students.length)} matrículas activas · cupo ${report.capacity==null?'—':report.capacity} · disponibles ${report.capacity==null?'—':Math.max(0,Number(report.capacity)-Number(report.activeEnrollments||students.length))}.</p><small class="mut">El cupo no representa participación ni resultados.</small>`)}</div>
+   <div class="card" style="margin-top:16px"><div class="chead"><h3>Resultados por estudiante</h3><span class="sub">Las notas corresponden a publicaciones oficiales</span></div><div class="tbl"><table><thead><tr><th>Estudiante</th><th>Talleres</th><th>Promedio publicado</th><th class="hide-sm">Última actividad</th><th>Estado</th><th></th></tr></thead><tbody>${studentRows||'<tr><td colspan="6">'+UI.empty('No hay matrículas activas en esta sección.')+'</td></tr>'}</tbody></table></div></div>
+   <div class="card" style="margin-top:16px"><h3>Rendimiento por taller</h3><div class="tbl"><table><thead><tr><th>Taller</th><th>Completaron</th><th>Nota media publicada</th></tr></thead><tbody>${workshopRows||'<tr><td colspan="3">'+UI.empty('No hay talleres publicados para esta sección.')+'</td></tr>'}</tbody></table></div><small class="mut">Las evaluaciones pendientes no se convierten en notas y no se incluyen en el promedio.</small></div>`);
+
+}});
+App.act('openStudent',el=>App.go('docente','student',el.dataset.id));
+App.act('groupResultsReload',el=>{const sectionId=el.dataset.id||Q.sectionOfTeacher()?.id;sectionId?loadSectionResults(sectionId,true):loadGroupResults(true)});
+})();
