@@ -53,7 +53,7 @@ const ws=App.ws={
 };
 
 const libraryContext=()=>{const section=Q.sectionOfTeacher(),session=S().session||{};return {tenantId:session.tenantId,userId:App.me('docente')?.id||'',subjectId:section?.subjectId||'',periodId:section?.periodId||'',offeringId:section?.offeringId||null,sectionId:section?.id||''}};
-const libraryContextKey=()=>App.store.scopedKey('workshop-library',libraryContext());
+const libraryContextKey=()=>{const {tenantId,userId,subjectId,periodId,offeringId}=libraryContext();return App.store.scopedKey('workshop-library',{tenantId,userId,subjectId,periodId,offeringId});};
 App.loadWorkshopsData = async (force=false) => {
  if(!App.api||typeof App.api.get!=='function')return false;
  const f=App.ui.f,s=S(),scope=libraryContext(),tenantId=s.session.tenantId,teacherId=App.me('docente')?.id||'',subjectId=scope.subjectId,offeringId=scope.offeringId,ownerKey=libraryContextKey();

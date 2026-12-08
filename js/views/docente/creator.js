@@ -3343,7 +3343,7 @@ App.act('crSbStart',async()=>{
  try{
   let draftId=c.draftId;
   if(draftId){
-   const saved=await App.api.put('/api/v1/authoring/drafts/'+encodeURIComponent(draftId),{title:c.title||'Borrador en vista previa',subjectId:sec.subjectId,offeringId:sec.offeringId||null,config:apiConfigFromEditor(c.cfg),publication:c.publication||{targetSectionIds:[sec.id],dueDate:Date.now()+864e5*14,weight:0,isGraded:false,evalMode:'Híbrida'},expectedRevision:c.revision});
+   const saved=await App.api.put('/api/v1/authoring/drafts/'+encodeURIComponent(draftId),{title:c.title||'Borrador en vista previa',subjectId:sec.subjectId,...(typeof sec.offeringId==='string'&&sec.offeringId.trim()?{offeringId:sec.offeringId.trim()}:{}),config:apiConfigFromEditor(c.cfg),publication:c.publication||{targetSectionIds:[sec.id],dueDate:Date.now()+864e5*14,weight:0,isGraded:false,evalMode:'Híbrida'},expectedRevision:c.revision});
    if(!saved?.draft)throw new Error('No se guardaron los cambios para la prueba.');
    c.revision=saved.draft.revision;
    const card=(App.ui.f.authoringDrafts||[]).find(row=>row.id===draftId);if(card)Object.assign(card,saved.draft);
@@ -3351,7 +3351,7 @@ App.act('crSbStart',async()=>{
   if(!draftId){
    const cleanCfg=apiConfigFromEditor(c.cfg);
    (cleanCfg.phases||[]).forEach(ph=>{(ph.items||[]).forEach(it=>{if(it.question&&it.q)delete it.q;if(it.expectedAnswerRegexes&&it.expect)delete it.expect;if(it.explanation&&it.explain)delete it.explain})});
-   const draftRes=await App.api.post('/api/v1/authoring/drafts',{title:c.title||'Borrador en vista previa',subjectId:sec.subjectId,offeringId:sec.offeringId||null,config:cleanCfg,publication:{targetSectionIds:[sec.id],dueDate:Date.now()+864e5*14,weight:0,isGraded:false,evalMode:'Híbrida'}});
+   const draftRes=await App.api.post('/api/v1/authoring/drafts',{title:c.title||'Borrador en vista previa',subjectId:sec.subjectId,...(typeof sec.offeringId==='string'&&sec.offeringId.trim()?{offeringId:sec.offeringId.trim()}:{}),config:cleanCfg,publication:{targetSectionIds:[sec.id],dueDate:Date.now()+864e5*14,weight:0,isGraded:false,evalMode:'Híbrida'}});
    if(draftRes&&(draftRes.draft||draftRes.draftId)){draftId=(draftRes.draft&&draftRes.draft.id)||draftRes.draftId;c.draftId=draftId;c.revision=(draftRes.draft&&draftRes.draft.revision)||1}
   }
   if(!draftId)throw new Error('El borrador no quedó guardado para la vista previa.');
@@ -3427,7 +3427,7 @@ App.act('crPub',async el=>{
   try{
    if(App.store&&App.store.server)App.store.server.loading('workshops');
    let draftResponse;
-   const draftContent={title:c.title,subjectId:sec.subjectId,offeringId:sec.offeringId||null,config:apiConfigFromEditor(cfg),publication};
+   const draftContent={title:c.title,subjectId:sec.subjectId,...(typeof sec.offeringId==='string'&&sec.offeringId.trim()?{offeringId:sec.offeringId.trim()}:{}),config:apiConfigFromEditor(cfg),publication};
    if(shouldSave){
     if(draftId){
      draftResponse=await App.api.put('/api/v1/authoring/drafts/'+encodeURIComponent(draftId),{...draftContent,expectedRevision:draftRevision});
