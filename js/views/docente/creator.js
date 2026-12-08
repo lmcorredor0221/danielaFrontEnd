@@ -941,6 +941,7 @@ App.act('crStopFailedGeneration',async el=>{
 async function recoverLatestAuthoringOperation(draftId){
  if(!App.api||!draftId)return;
  const owner=captureCreatorContext();if(CR()?.draftId!==draftId)return;
+ const stillOwnsDraft=()=>CR()?.draftId===draftId&&creatorContextKey(CR())===owner.key;
  try{
   let operation=(await App.api.get(`/api/v1/authoring/drafts/${encodeURIComponent(draftId)}/generation/latest`,{timeout:45000}))?.operation;
   if(!operation){
@@ -950,7 +951,7 @@ async function recoverLatestAuthoringOperation(draftId){
    if(historical){operation=(await App.api.get(`/api/v1/authoring/operations/${encodeURIComponent(historical.id)}`,{timeout:45000}))?.operation;
     if(operation)operation={...operation,progress:{...operation.progress,historyReadOnly:true}};}
   }
-  if(!creatorContextIsCurrent(owner)||CR()?.draftId!==draftId)return;
+  if(!stillOwnsDraft())return;
   if(!operation){try{sessionStorage.removeItem(`authoring-generation:${draftId}`)}catch{}return}
   if(operation.status==='PENDING'){
    const label=op=>generationProgressMessage(op.progress,op.stage||'')||({QUEUED:'Solicitud guardada; esperando el motor.',DESIGN:'Analizando el objetivo y estructurando el taller.',RUBRIC:'Generando y ponderando la rúbrica.',QUESTION_ITEM:'Redactando una pregunta del diseño aprobado.',QUESTIONS_PHASE:'Redactando las preguntas de una fase.',ITEM_ASSESSMENT:'Configurando evaluación y apoyos.',PEDAGOGICAL_WELCOME:'Preparando la bienvenida pedagógica.',STRUCTURE_VALIDATION:'Validando la propuesta.'}[op.stage]||'Daniela continúa trabajando.');
@@ -958,7 +959,7 @@ async function recoverLatestAuthoringOperation(draftId){
    while(operation.status==='PENDING'){
     await new Promise(resolve=>setTimeout(resolve,1800));
     operation=(await App.api.get(`/api/v1/authoring/operations/${encodeURIComponent(operation.id)}`,{timeout:45000})).operation;
-    if(!creatorContextIsCurrent(owner)||CR()?.draftId!==draftId)return;
+    if(!stillOwnsDraft())return;
     const node=document.querySelector('[data-testid="authoring-generation-recovery"] [data-role="message"]');if(node)node.textContent=label(operation);
    }
   }
@@ -979,7 +980,7 @@ async function recoverLatestAuthoringOperation(draftId){
    UI.toast(operation.status==='CANCELLED'?'El intento cancelado y sus etapas guardadas están disponibles en el diagnóstico del borrador.':'La operación histórica y sus etapas guardadas están disponibles en el diagnóstico del borrador.','warn');
   }
  }catch(error){
-  if(!creatorContextIsCurrent(owner)||CR()?.draftId!==draftId)return;
+  if(!stillOwnsDraft())return;
   if(App.ui.modal?.title==='Daniela está procesando tu taller')UI.close(true);
   UI.toast('No pude recuperar el estado de la generación. El borrador sigue guardado; vuelve a abrirlo para consultar el progreso.','warn');
  }
@@ -1015,10 +1016,10 @@ App.openAuthoringDraft=async(draftId,options={})=>{
   },true);
   rememberCreatorSection(nextCreator);
   const activeOwner=captureCreatorContext(nextCreator);
-  await loadWorkshopSources(true,draft.id);
-  if(!creatorContextIsCurrent(activeOwner))return;
   App.ui.f.crDirty=false;App.go('docente','create');
-  recoverLatestAuthoringOperation(draftId);
+  void recoverLatestAuthoringOperation(draftId);
+  await loadWorkshopSources(true,draft.id);
+  if(!creatorContextIsCurrent(activeOwner)&&creatorContextKey(CR())!==activeOwner.key)return;
  }catch(error){UI.toast(error.message||'No se pudo abrir el borrador en el editor.','err');throw error}
 };
 
