@@ -52,7 +52,7 @@ const ws=App.ws={
  }
 };
 
-const libraryContext=()=>{const section=Q.sectionOfTeacher(),session=S().session||{};return {tenantId:session.tenantId,userId:App.me('docente')?.id||'',subjectId:section?.subjectId||'',periodId:section?.periodId||'',offeringId:section?.offeringId||null,sectionId:section?.id||''}};
+const libraryContext=()=>{const section=Q.sectionOfTeacher(),session=S().session||{};return {tenantId:session.tenantId,userId:App.me('docente')?.id||'',subjectId:section?.subjectId||'',periodId:section?.periodId||null,offeringId:section?.offeringId||null,sectionId:section?.id||''}};
 const libraryContextKey=()=>{const {tenantId,userId,subjectId,periodId,offeringId}=libraryContext();return App.store.scopedKey('workshop-library',{tenantId,userId,subjectId,periodId,offeringId});};
 App.loadWorkshopsData = async (force=false) => {
  if(!App.api||typeof App.api.get!=='function')return false;
