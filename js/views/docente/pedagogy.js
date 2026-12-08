@@ -673,11 +673,16 @@ async function finishDocumentSource(sourceId){
 function showDocumentProgress(op){
  if(!document.getElementById('ped-src-msg')||!documentOperation)return;
  documentOperation={...documentOperation,...op};
+ const requestedTotal=Number(op.totalUnits),hasTotalUnits=Number.isSafeInteger(requestedTotal)&&requestedTotal>0;
+ const totalUnits=hasTotalUnits?requestedTotal:1;
+ const requestedCompleted=Number(op.completedUnits);
+ const completedUnits=Number.isSafeInteger(requestedCompleted)&&requestedCompleted>=0?Math.min(requestedCompleted,totalUnits):0;
+ const safeTotal=e(String(totalUnits)),safeCompleted=e(String(completedUnits));
  const labels={QUEUED:'En cola para procesar',EXTRACTING:'Leyendo el documento',AWAITING_REVIEW:'Extracción completa: revisa el contenido',INDEXING:'Creando el índice del curso',COMPLETED:'Fuente lista'};
  const msg=document.getElementById('ped-src-msg');msg.setAttribute('role','status');msg.setAttribute('aria-live','polite');
  msg.textContent=op.status==='CANCELLED'?'Incorporación cancelada. El archivo original se conserva.':op.error||labels[op.stage]||op.stage;
  const progress=document.getElementById('ped-doc-progress');
- if(progress)progress.innerHTML=`<progress max="${op.totalUnits||1}" ${op.totalUnits?'value="'+op.completedUnits+'"':''} aria-label="Páginas procesadas"></progress> ${op.totalUnits?`${op.completedUnits} de ${op.totalUnits} unidades leídas`:''}<div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-sec btn-sm" data-act="pedDocRefresh">Consultar estado</button>${op.canRetry?'<button type="button" class="btn btn-sec btn-sm" data-act="pedDocRetry">Reanudar desde el avance</button>':''}${op.canCancel?'<button type="button" class="btn btn-sec btn-sm" data-act="pedDocCancel">Cancelar procesamiento</button>':''}</div><p class="mut">Puedes cerrar esta ventana y recuperar la incorporación desde el repositorio.</p>`;
+ if(progress)progress.innerHTML=`<progress max="${safeTotal}" ${hasTotalUnits?`value="${safeCompleted}"`:''} aria-label="Páginas procesadas"></progress> ${hasTotalUnits?`${safeCompleted} de ${safeTotal} unidades leídas`:''}<div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-sec btn-sm" data-act="pedDocRefresh">Consultar estado</button>${op.canRetry?'<button type="button" class="btn btn-sec btn-sm" data-act="pedDocRetry">Reanudar desde el avance</button>':''}${op.canCancel?'<button type="button" class="btn btn-sec btn-sm" data-act="pedDocCancel">Cancelar procesamiento</button>':''}</div><p class="mut">Puedes cerrar esta ventana y recuperar la incorporación desde el repositorio.</p>`;
  const button=document.querySelector('#overlay form button[type="submit"]');if(button){button.disabled=!['AWAITING_REVIEW','COMPLETED'].includes(op.stage);button.textContent=op.stage==='INDEXING'?'Guardando e indexando…':'Guardar fuente en el curso';}
  clearTimeout(documentPoll);
  if(op.status==='COMPLETED'&&documentOperation.saving){finishDocumentSource(op.sourceId).catch(err=>UI.toast(err.message,'err'));return;}

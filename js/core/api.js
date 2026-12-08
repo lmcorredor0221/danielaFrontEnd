@@ -64,13 +64,17 @@ function normalizeError(status, data, rawText) {
 }
 
 function clearSessionAndGoLogin() {
-  const invitationLanding = App.ui?.authLanding?.invitationId ? App.ui.authLanding : null;
+  const landing = App.ui?.authLanding;
+  const invitationLanding = landing?.invitationId ? landing : null;
+  const emailLinkLanding = /^[A-Za-z0-9_-]{8,128}$/.test(String(landing?.emailLinkFlowId || '')) &&
+    /^[A-Za-z0-9_-]{43}$/.test(String(landing?.emailLinkToken || '')) ? landing : null;
+  const preservedLanding = invitationLanding || emailLinkLanding;
   if (App.store && typeof App.store.resetDomain === 'function') {
-    App.store.resetDomain({ navigate: false, keepAuthLanding: Boolean(invitationLanding) });
+    App.store.resetDomain({ navigate: false, keepAuthLanding: Boolean(preservedLanding) });
   }
   else if (typeof App.mutate === 'function') App.mutate(s => { s.session = { auth: false, role: 'docente' }; });
   else if (typeof App.S === 'function' && App.S()) App.S().session = { auth: false, role: 'docente' };
-  if (invitationLanding) {
+  if (preservedLanding) {
     if (typeof App.refresh === 'function') App.refresh();
     return;
   }

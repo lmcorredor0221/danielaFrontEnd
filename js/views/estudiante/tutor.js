@@ -67,11 +67,16 @@ async function loadTutorHistory(subId,tutorId,conversationId){
 }
 
 App.reg('estudiante','tutor',{label:'Tutor de asignatura',icon:'chat',nav:1,order:2,mount(subjectId){
- if(!subjectId){
-  const key=listKey();if(['loading','success','empty','error'].includes(App.store.server.get(key).status))return;
-  App.store.server.loading(key);
-  App.api.get('/api/v1/tutor/subjects').then(result=>{App.store.server.set(key,result);App.refresh()}).catch(err=>{App.store.server.error(key,err);App.refresh()});return;
+ // A detail URL or reload must hydrate the authorized enrollment list first.
+ // Absence from an unloaded cache is not evidence of a missing enrollment.
+ const enrollmentKey=listKey(),enrollments=App.store.server.get(enrollmentKey);
+ if(!['success','empty'].includes(enrollments.status)){
+  if(['loading','error'].includes(enrollments.status))return;
+  App.store.server.loading(enrollmentKey);
+  App.api.get('/api/v1/tutor/subjects').then(result=>{App.store.server.set(enrollmentKey,result);App.refresh()})
+   .catch(err=>{App.store.server.error(enrollmentKey,err);App.refresh()});return;
  }
+ if(!subjectId)return;
  const scope=scopeFor(subjectId),key=subjectKey(subjectId,scope);
  if(['loading','success','error'].includes(App.store.server.get(key).status))return;
  App.store.server.loading(key);
@@ -95,6 +100,8 @@ App.reg('estudiante','tutor',{label:'Tutor de asignatura',icon:'chat',nav:1,orde
   const cache=App.store.server.get(listKey()),subjects=cache.data?.subjects||[];
   return UI.page('Tutor de asignatura','Cada tarjeta corresponde a una matrícula y período. El historial de ediciones cerradas es de solo lectura.',cache.status==='error'?UI.empty(e(cache.error?.message||'No fue posible cargar tus asignaturas.')):subjects.length?`<div class="grid g2" data-testid="student-tutor-enrollments">${subjects.map(sub=>UI.card(e(sub.name),`<p>${e(sub.code||'')} · ${e(sub.groupName||'Grupo')}</p><p class="mut" data-testid="tutor-period">${e(sub.periodName||'Edición anterior')} · ${sub.canInteract?'Vigente':sub.hasHistory?'Histórica · solo lectura':'Sin acceso de tutor'}</p>${UI.btn(sub.canInteract?'Conversar con Daniela':sub.hasHistory?'Consultar historial':'Sin tutor disponible',sub.canInteract||sub.hasHistory?'estTutorOpen':null,{kind:sub.canInteract?'pri':'sec',data:{id:sub.id,'offering-id':sub.offeringId||'legacy'}})}`)).join('')}</div>`:UI.empty(['success','empty'].includes(cache.status)?'No tienes matrículas con tutor disponible o historial para consultar.':'Cargando tus ediciones…'));
  }
+ const enrollmentCache=App.store.server.get(listKey());
+ if(enrollmentCache.status==='error')return UI.page('Tutor de asignatura','',UI.empty(e(enrollmentCache.error?.message||'No fue posible cargar tus asignaturas.')),UI.btn('Volver','estBack',{kind:'sec',size:'sm'}));
  const context=subjectContext(subjectId),subj=context?.subject,cache=subjectCache(subjectId),scope=context?.scope||scopeFor(subjectId),readOnly=scope?.canInteract===false;
  if(!subj)return UI.page('Tutor de asignatura','',UI.empty(cache.status==='error'?(cache.error?.message||'Materia no disponible'):'Cargando asignatura y conversación…'),UI.btn('Volver','estBack',{kind:'sec',size:'sm'}));
  if(!context.knowledgeMode)return UI.page('Tutor Socrático · '+e(subj.name),'',UI.empty('El docente aún no ha guardado la configuración de este tutor.'),UI.btn('Volver','estBack',{kind:'sec',size:'sm'}));

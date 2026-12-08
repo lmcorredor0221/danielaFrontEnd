@@ -1,0 +1,74 @@
+name: Baseline
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: baseline-frontend-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  frontend:
+    name: Frontend baseline
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout frontend
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+      - name: Download verified secret scanner
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/gitleaks_8.30.1_linux_x64.tar.gz"
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$archive"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $archive" | sha256sum --check -
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          "$RUNNER_TEMP/gitleaks/gitleaks" version
+      - name: Select candidate commit range for secret scan
+        id: secret-range
+        shell: bash
+        env:
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          base_sha="$EVENT_BASE_SHA"
+          if [[ -z "$base_sha" || "$base_sha" =~ ^0+$ ]]; then
+            base_sha="$(git merge-base origin/main HEAD)"
+          fi
+          git cat-file -e "${base_sha}^{commit}"
+          echo "base=$base_sha" >> "$GITHUB_OUTPUT"
+      - name: Scan candidate commits for secrets (redacted output)
+        shell: bash
+        run: '$RUNNER_TEMP/gitleaks/gitleaks git --log-opts="${{ steps.secret-range.outputs.base }}..HEAD" --redact=100 --no-banner'
+      - name: Select Node from repository
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Build production static bundle
+        run: npm run build
+      - name: Check frontend server and HTTP boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm start > "$RUNNER_TEMP/frontend.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:5173/ -o "$RUNNER_TEMP/frontend.html"; then break; fi
+            sleep 1
+          done
+          test -s "$RUNNER_TEMP/frontend.html"
+          curl -fsSI http://127.0.0.1:5173/ | grep -qi '^x-content-type-options: nosniff'
+          status=$(curl -sS --path-as-is -o /dev/null -w '%{http_code}' http://127.0.0.1:5173/%2e%2e/.env)
+          test "$status" = 403
+          status=$(curl -sS -X POST -o /dev/null -w '%{http_code}' http://127.0.0.1:5173/)
+          test "$status" = 405

@@ -246,7 +246,7 @@ async function persistAuthoringDraft(candidate){
  if(!App.api)throw new Error('El guardado de borradores no está disponible.');
  const section=Q.section(candidate.sectionId)||Q.sectionOfTeacher();
  if(!section?.subjectId)throw new Error('Selecciona una sección docente válida antes de guardar.');
- const content={title:candidate.title||'',subjectId:section.subjectId,offeringId:section.offeringId||null,config:apiConfigFromEditor(candidate.cfg),publication:U.clone(candidate.publication||{})};
+ const content={title:candidate.title||'',subjectId:section.subjectId,...(typeof section.offeringId==='string'&&section.offeringId.trim()?{offeringId:section.offeringId.trim()}:{}),config:apiConfigFromEditor(candidate.cfg),publication:U.clone(candidate.publication||{})};
  const result=candidate.draftId
   ?await App.api.put('/api/v1/authoring/drafts/'+encodeURIComponent(candidate.draftId),{...content,expectedRevision:Number(candidate.revision)})
   :await App.api.post('/api/v1/authoring/drafts',content);
@@ -941,6 +941,7 @@ App.act('crStopFailedGeneration',async el=>{
 async function recoverLatestAuthoringOperation(draftId){
  if(!App.api||!draftId)return;
  const owner=captureCreatorContext();if(CR()?.draftId!==draftId)return;
+ const stillOwnsDraft=()=>CR()?.draftId===draftId&&creatorContextKey(CR())===owner.key;
  try{
   let operation=(await App.api.get(`/api/v1/authoring/drafts/${encodeURIComponent(draftId)}/generation/latest`,{timeout:45000}))?.operation;
   if(!operation){
@@ -950,7 +951,7 @@ async function recoverLatestAuthoringOperation(draftId){
    if(historical){operation=(await App.api.get(`/api/v1/authoring/operations/${encodeURIComponent(historical.id)}`,{timeout:45000}))?.operation;
     if(operation)operation={...operation,progress:{...operation.progress,historyReadOnly:true}};}
   }
-  if(!creatorContextIsCurrent(owner)||CR()?.draftId!==draftId)return;
+  if(!stillOwnsDraft())return;
   if(!operation){try{sessionStorage.removeItem(`authoring-generation:${draftId}`)}catch{}return}
   if(operation.status==='PENDING'){
    const label=op=>generationProgressMessage(op.progress,op.stage||'')||({QUEUED:'Solicitud guardada; esperando el motor.',DESIGN:'Analizando el objetivo y estructurando el taller.',RUBRIC:'Generando y ponderando la rúbrica.',QUESTION_ITEM:'Redactando una pregunta del diseño aprobado.',QUESTIONS_PHASE:'Redactando las preguntas de una fase.',ITEM_ASSESSMENT:'Configurando evaluación y apoyos.',PEDAGOGICAL_WELCOME:'Preparando la bienvenida pedagógica.',STRUCTURE_VALIDATION:'Validando la propuesta.'}[op.stage]||'Daniela continúa trabajando.');
@@ -958,7 +959,7 @@ async function recoverLatestAuthoringOperation(draftId){
    while(operation.status==='PENDING'){
     await new Promise(resolve=>setTimeout(resolve,1800));
     operation=(await App.api.get(`/api/v1/authoring/operations/${encodeURIComponent(operation.id)}`,{timeout:45000})).operation;
-    if(!creatorContextIsCurrent(owner)||CR()?.draftId!==draftId)return;
+    if(!stillOwnsDraft())return;
     const node=document.querySelector('[data-testid="authoring-generation-recovery"] [data-role="message"]');if(node)node.textContent=label(operation);
    }
   }
@@ -979,7 +980,7 @@ async function recoverLatestAuthoringOperation(draftId){
    UI.toast(operation.status==='CANCELLED'?'El intento cancelado y sus etapas guardadas están disponibles en el diagnóstico del borrador.':'La operación histórica y sus etapas guardadas están disponibles en el diagnóstico del borrador.','warn');
   }
  }catch(error){
-  if(!creatorContextIsCurrent(owner)||CR()?.draftId!==draftId)return;
+  if(!stillOwnsDraft())return;
   if(App.ui.modal?.title==='Daniela está procesando tu taller')UI.close(true);
   UI.toast('No pude recuperar el estado de la generación. El borrador sigue guardado; vuelve a abrirlo para consultar el progreso.','warn');
  }
@@ -1015,10 +1016,10 @@ App.openAuthoringDraft=async(draftId,options={})=>{
   },true);
   rememberCreatorSection(nextCreator);
   const activeOwner=captureCreatorContext(nextCreator);
-  await loadWorkshopSources(true,draft.id);
-  if(!creatorContextIsCurrent(activeOwner))return;
   App.ui.f.crDirty=false;App.go('docente','create');
-  recoverLatestAuthoringOperation(draftId);
+  void recoverLatestAuthoringOperation(draftId);
+  await loadWorkshopSources(true,draft.id);
+  if(!creatorContextIsCurrent(activeOwner)&&creatorContextKey(CR())!==activeOwner.key)return;
  }catch(error){UI.toast(error.message||'No se pudo abrir el borrador en el editor.','err');throw error}
 };
 
@@ -3343,7 +3344,7 @@ App.act('crSbStart',async()=>{
  try{
   let draftId=c.draftId;
   if(draftId){
-   const saved=await App.api.put('/api/v1/authoring/drafts/'+encodeURIComponent(draftId),{title:c.title||'Borrador en vista previa',subjectId:sec.subjectId,offeringId:sec.offeringId||null,config:apiConfigFromEditor(c.cfg),publication:c.publication||{targetSectionIds:[sec.id],dueDate:Date.now()+864e5*14,weight:0,isGraded:false,evalMode:'Híbrida'},expectedRevision:c.revision});
+   const saved=await App.api.put('/api/v1/authoring/drafts/'+encodeURIComponent(draftId),{title:c.title||'Borrador en vista previa',subjectId:sec.subjectId,...(typeof sec.offeringId==='string'&&sec.offeringId.trim()?{offeringId:sec.offeringId.trim()}:{}),config:apiConfigFromEditor(c.cfg),publication:c.publication||{targetSectionIds:[sec.id],dueDate:Date.now()+864e5*14,weight:0,isGraded:false,evalMode:'Híbrida'},expectedRevision:c.revision});
    if(!saved?.draft)throw new Error('No se guardaron los cambios para la prueba.');
    c.revision=saved.draft.revision;
    const card=(App.ui.f.authoringDrafts||[]).find(row=>row.id===draftId);if(card)Object.assign(card,saved.draft);
@@ -3351,7 +3352,7 @@ App.act('crSbStart',async()=>{
   if(!draftId){
    const cleanCfg=apiConfigFromEditor(c.cfg);
    (cleanCfg.phases||[]).forEach(ph=>{(ph.items||[]).forEach(it=>{if(it.question&&it.q)delete it.q;if(it.expectedAnswerRegexes&&it.expect)delete it.expect;if(it.explanation&&it.explain)delete it.explain})});
-   const draftRes=await App.api.post('/api/v1/authoring/drafts',{title:c.title||'Borrador en vista previa',subjectId:sec.subjectId,offeringId:sec.offeringId||null,config:cleanCfg,publication:{targetSectionIds:[sec.id],dueDate:Date.now()+864e5*14,weight:0,isGraded:false,evalMode:'Híbrida'}});
+   const draftRes=await App.api.post('/api/v1/authoring/drafts',{title:c.title||'Borrador en vista previa',subjectId:sec.subjectId,...(typeof sec.offeringId==='string'&&sec.offeringId.trim()?{offeringId:sec.offeringId.trim()}:{}),config:cleanCfg,publication:{targetSectionIds:[sec.id],dueDate:Date.now()+864e5*14,weight:0,isGraded:false,evalMode:'Híbrida'}});
    if(draftRes&&(draftRes.draft||draftRes.draftId)){draftId=(draftRes.draft&&draftRes.draft.id)||draftRes.draftId;c.draftId=draftId;c.revision=(draftRes.draft&&draftRes.draft.revision)||1}
   }
   if(!draftId)throw new Error('El borrador no quedó guardado para la vista previa.');
@@ -3427,7 +3428,7 @@ App.act('crPub',async el=>{
   try{
    if(App.store&&App.store.server)App.store.server.loading('workshops');
    let draftResponse;
-   const draftContent={title:c.title,subjectId:sec.subjectId,offeringId:sec.offeringId||null,config:apiConfigFromEditor(cfg),publication};
+   const draftContent={title:c.title,subjectId:sec.subjectId,...(typeof sec.offeringId==='string'&&sec.offeringId.trim()?{offeringId:sec.offeringId.trim()}:{}),config:apiConfigFromEditor(cfg),publication};
    if(shouldSave){
     if(draftId){
      draftResponse=await App.api.put('/api/v1/authoring/drafts/'+encodeURIComponent(draftId),{...draftContent,expectedRevision:draftRevision});

@@ -20,6 +20,10 @@ Para usar Daniela completa, clona el backend con `git clone --recurse-submodules
 
 Este repositorio es el submódulo `mockup/` del backend; su Dockerfile compila los recursos estáticos desde esa ruta. Para alojar los recursos estáticos en otro servidor, configura un proxy de `/api/*` hacia el backend conservando el mismo origen público y las cookies. No habilites CORS indiscriminadamente ni incrustes credenciales en `config.json`.
 
+## Repositorio fuente y versiones
+
+Edita y versiona el frontend en este repositorio. El backend fija un commit exacto de este proyecto en `mockup/` para compilar y ejecutar E2E integradas; publica primero el cambio de frontend y luego actualiza ese gitlink en `DanielaBackend`. No uses una copia anidada en el backend como segundo origen editable. Las instrucciones coordinadas están en el README del backend, sección “Canonical repositories and coordinated frontend releases”.
+
 ## Preparación para Azure
 
 El flujo [Prepare Daniela frontend for Azure](.github/workflows/azure-frontend.yml) se ejecuta manualmente desde **Actions → Run workflow**, seleccionando `main`. Instala las dependencias del lockfile, compila y conserva durante siete días un artefacto con los archivos públicos del frontend. El resumen muestra el SHA completo que debe introducirse como `frontend_ref` al preparar el despliegue en [DanielaBackend](https://github.com/lmcorredor0221/DanielaBackend/actions).
