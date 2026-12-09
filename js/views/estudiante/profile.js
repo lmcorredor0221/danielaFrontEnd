@@ -130,6 +130,7 @@ App.reg('estudiante','profile',{
  },
  render(){
   const s=S(),me=App.me('estudiante');
+  const enrollmentState=App.store.server.get(academic.key());
   const resource=resources.get(profileKey());
   const secs=resource?.sections||[];
   const selected=academic.selected(),subjId=selected?.subject_id;
@@ -151,7 +152,9 @@ App.reg('estudiante','profile',{
   `<div style="margin-bottom:14px">${academic.selector()}</div>
    ${selected?`<div class="mut" data-testid="student-profile-context">${e(academic.label(selected))}</div>`:''}
    <div class="row" style="margin:8px 0 14px"><span class="sp"></span>${UI.btn('Actualizar','profileRetry',{kind:'sec',size:'sm',disabled:resource?.loading})}<span class="tag gr">Intentos totales: ${totA}</span><span class="tag gr">Ayudas recibidas: ${totH}</span></div>
-  ${!selected?UI.empty(academic.rows().length?'Selecciona una materia y su período para consultar un perfil aislado.':'No hay matrículas disponibles para esta cuenta.','book'):''}
+  ${!selected?(enrollmentState.status==='error'?`${UI.callout('No fue posible consultar tus matrículas; no se puede confirmar que estén vacías.','warn','alert')}${UI.btn('Reintentar','profileRetry',{kind:'sec',size:'sm'})}`:
+   ['idle','loading'].includes(enrollmentState.status)?UI.loading('Consultando tus matrículas…'):
+   UI.empty(academic.rows().length?'Selecciona una materia y su período para consultar un perfil aislado.':'No hay matrículas disponibles para esta cuenta.','book')):''}
   ${resource?.profileError?`<div role="alert">${e(resource.profileError)} ${UI.btn('Reintentar','profileRetry',{kind:'sec',size:'sm'})}</div>`:''}
   ${resource?.metadataError&&secs.length?`<div role="alert" data-profile-sections-error>${e(resource.metadataError)} ${UI.btn('Reintentar','profileRetry',{kind:'sec',size:'sm'})}</div>`:''}
   <div class="card" style="border-color:var(--brand)"><div class="row"><div><span class="tag">Siguiente recomendación</span><h3 style="margin:6px 0 2px">${e(rec.text)}</h3><small class="mut">La nota numérica no reemplaza tu perfil de aprendizaje.</small></div><span class="sp"></span>${nextAsg?UI.btn('Ir a practicar','estOpenWs',{icon:'play',data:{aid:nextAsg.id}}):''}</div></div>
