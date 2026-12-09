@@ -43,14 +43,17 @@ App.reg('docente','group',{label:'nav.group',icon:'chart',nav:1,order:8,mount(){
  const studentRows=students.map(student=>{
   const list=student.assignments||[],done=list.filter(item=>item.sessionStatus==='COMPLETED').length,grades=list.filter(item=>item.publishedGrade!=null).map(item=>Number(item.publishedGrade));
   const mean=grades.length?grades.reduce((a,b)=>a+b,0)/grades.length:null,last=Math.max(0,...list.map(item=>Number(item.lastActivityAt||0)));
+  const adjustedGrades=list.filter(item=>item.publishedGrade!=null&&item.calibration?.adjusted).length;
   const isActive=list.some(item=>item.sessionStatus==='ACTIVE'||item.sessionStatus==='PAUSED');
-  return `<tr><td><b>${e(student.name)}</b><br><small class="mut">${e(student.email||'')}</small></td><td>${done}/${list.length}</td><td>${mean==null?'<span class="mut">Sin nota publicada</span>':mean.toFixed(2)+' / 5'}</td><td class="hide-sm">${last?U.ago(last):'—'}</td><td>${isActive?UI.tag('En curso','info'):done?UI.tag('Completó talleres','ok'):UI.tag('Sin iniciar','gr')}</td><td>${UI.btn('Abrir resultados','openStudent',{size:'sm',kind:'sec',data:{id:student.id}})}</td></tr>`;
+  const reviewLinks=list.filter(item=>item.evaluationId&&item.assignmentId).map(item=>UI.btn('Abrir revisión','openStudentReview',{size:'sm',kind:'sec',data:{id:item.evaluationId,assignment:item.assignmentId,testid:'group-open-review'}})).join(' ');
+  return `<tr><td><b>${e(student.name)}</b><br><small class="mut">${e(student.email||'')}</small></td><td>${done}/${list.length}</td><td>${mean==null?'<span class="mut">Sin nota publicada</span>':mean.toFixed(2)+' / 5'}${adjustedGrades?`<br><small class="mut">${adjustedGrades} nota(s) con ajuste de cohorte</small>`:''}</td><td class="hide-sm">${last?U.ago(last):'—'}</td><td>${isActive?UI.tag('En curso','info'):done?UI.tag('Completó talleres','ok'):UI.tag('Sin iniciar','gr')}</td><td>${UI.btn('Abrir resultados','openStudent',{size:'sm',kind:'sec',data:{id:student.id}})}${reviewLinks?'<div class="row" style="margin-top:6px">'+reviewLinks+'</div>':''}</td></tr>`;
  }).join('');
  const workshopRows=assignments.map(assignment=>{
   const items=students.flatMap(student=>(student.assignments||[]).filter(item=>item.assignmentId===assignment.id));
   const done=items.filter(item=>item.sessionStatus==='COMPLETED').length,grades=items.filter(item=>item.publishedGrade!=null).map(item=>Number(item.publishedGrade));
   const mean=grades.length?grades.reduce((a,b)=>a+b,0)/grades.length:null;
-  return `<tr><td><b>${e(assignment.title)}</b><br><small class="mut">v${e(assignment.publishedVersion)} · ${assignment.isGraded?'Calificable':'Formativo'}</small></td><td>${done}/${items.length}</td><td>${mean==null?'<span class="mut">Sin notas publicadas</span>':mean.toFixed(2)+' / 5'}${grades.length?` <small class="mut">(${grades.length} notas)</small>`:''}</td></tr>`;
+  const adjusted=items.filter(item=>item.publishedGrade!=null&&item.calibration?.adjusted).length;
+  return `<tr><td><b>${e(assignment.title)}</b><br><small class="mut">v${e(assignment.publishedVersion)} · ${assignment.isGraded?'Calificable':'Formativo'}</small></td><td>${done}/${items.length}</td><td>${mean==null?'<span class="mut">Sin notas publicadas</span>':mean.toFixed(2)+' / 5'}${grades.length?` <small class="mut">(${grades.length} notas)</small>`:''}${adjusted?`<br><small class="mut">${adjusted} con ajuste de cohorte</small>`:''}</td></tr>`;
  }).join('');
  const masteryBody=analytics.isSuppressed?UI.callout('El grupo no alcanza el umbral institucional para mostrar analítica agregada por competencia. Las notas individuales autorizadas siguen disponibles abajo.','info'):
   analytics.error?UI.callout(e(analytics.error.message),'warn'):
@@ -64,5 +67,6 @@ App.reg('docente','group',{label:'nav.group',icon:'chart',nav:1,order:8,mount(){
 
 }});
 App.act('openStudent',el=>App.go('docente','student',el.dataset.id));
+App.act('openStudentReview',el=>{const rowId=el.dataset.id,assignmentId=el.dataset.assignment;if(!rowId||!assignmentId)return;App.ui.f.rv=rowId;App.go('docente','review',rowId,assignmentId)});
 App.act('groupResultsReload',el=>{const sectionId=el.dataset.id||Q.sectionOfTeacher()?.id;sectionId?loadSectionResults(sectionId,true):loadGroupResults(true)});
 })();

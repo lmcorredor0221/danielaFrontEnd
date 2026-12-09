@@ -2,6 +2,7 @@
 (()=>{
 const e=U.esc,S=()=>App.S(),Q=App.q;
 const academic=App.studentAcademicContext;
+const pendingLoads=new Map();
 const pathwayKey=(enrollment=academic?.selected())=>App.store.scopedKey('student-pathway',enrollment?{periodId:enrollment.period_id,offeringId:enrollment.offering_id,subjectId:enrollment.subject_id,sectionId:enrollment.section_id,draftId:enrollment.enrollment_id}:{});
 
 const STATUS_META={
@@ -21,16 +22,20 @@ App.loadStudentPathway = async (force=false) => {
  const enrollment=academic.selected();if(!enrollment){App.refresh();return}
  const key=pathwayKey(enrollment),cached=App.store.server.get(key);
  if(!force&&['loading','success','empty'].includes(cached.status))return;
+ if(pendingLoads.has(key))return pendingLoads.get(key);
  App.store.server.loading(key);
- try {
-  const res = await App.api.get('/api/v1/insight/pathway/' + encodeURIComponent(me.id)+'?sectionId='+encodeURIComponent(enrollment.section_id));
-  if (res && res.success) {
+ const request=(async()=>{
+  try {
+   const res = await App.api.get('/api/v1/insight/pathway/' + encodeURIComponent(me.id)+'?sectionId='+encodeURIComponent(enrollment.section_id));
+   if(!res?.success)throw new Error('La ruta de aprendizaje no quedó confirmada.');
    App.store.server.set(key,{...res,nodes:Array.isArray(res.nodes)?res.nodes:Array.isArray(res.pathway)?res.pathway:[]});
+  } catch (err) {
+   App.store.server.error(key,err);
   }
- } catch (err) {
-  App.store.server.error(key,err);
- }
- if(App.parse().key==='pathway'&&academic.selected()?.enrollment_id===enrollment.enrollment_id)App.refresh();
+  if(App.parse().key==='pathway'&&academic.selected()?.enrollment_id===enrollment.enrollment_id)App.refresh();
+ })();
+ pendingLoads.set(key,request);
+ try{return await request}finally{if(pendingLoads.get(key)===request)pendingLoads.delete(key)}
 };
 
 function renderSvgMap(nodes,selId){
@@ -74,7 +79,10 @@ App.reg('estudiante','pathway',{
  render(){
   const me=App.me('estudiante'),enrollments=academic.rows(),selected=academic.selected(),cacheStatus=App.store.server.get(pathwayKey(selected));
   if(App.store.server.get(academic.key()).status==='loading')return UI.page('Mi ruta de aprendizaje adaptativa','Consulta tu progreso en una materia y período.',UI.loading('Cargando tus ediciones académicas…'));
-  if(!selected)return UI.page('Mi ruta de aprendizaje adaptativa','Consulta tu progreso en una materia y período.',`${academic.selector()}${UI.empty(enrollments.length?'Selecciona una materia y su período para consultar una ruta aislada.':'No hay matrículas disponibles para esta cuenta.','book')}`);
+  if(!selected){const enrollmentState=App.store.server.get(academic.key());const state=enrollmentState.status==='error'?`${UI.callout('No fue posible consultar tus matrículas; no se puede confirmar que estén vacías.','warn','alert')}${UI.btn('Reintentar','pathwayRetry',{kind:'sec',size:'sm'})}`:
+    ['idle','loading'].includes(enrollmentState.status)?UI.loading('Consultando tus matrículas…'):
+    UI.empty(enrollments.length?'Selecciona una materia y su período para consultar una ruta aislada.':'No hay matrículas disponibles para esta cuenta.','book');
+   return UI.page('Mi ruta de aprendizaje adaptativa','Consulta tu progreso en una materia y período.',`${academic.selector()}${state}`)}
   if(cacheStatus.status==='loading')return UI.page('Mi ruta de aprendizaje adaptativa',academic.label(selected),`${academic.selector()}${UI.loading('Cargando la ruta de esta edición…')}`);
   if(cacheStatus.status==='error')return UI.page('Mi ruta de aprendizaje adaptativa',academic.label(selected),`${academic.selector()}${UI.callout('No fue posible cargar la ruta de esta edición: '+(cacheStatus.error?.message||'Error desconocido'),'err','alert')}${UI.btn('Reintentar','pathwayRetry',{kind:'sec',size:'sm'})}`);
   const nodes=cacheStatus.data?.nodes||[];

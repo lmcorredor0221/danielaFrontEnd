@@ -6,11 +6,16 @@ const tutorConfigKey=id=>'subject_tutor_config_'+S().session.tenantId+'_'+App.me
 const tutorSelectionKey=id=>`subjectTutorSelected:v1:${S().session.tenantId}:${App.me('docente')?.id||'docente'}:${id}`;
 const localGet=key=>{try{return localStorage.getItem(key)||''}catch{return ''}};
 const localSet=(key,value)=>{try{localStorage.setItem(key,value)}catch{}};
-let contextLoading=null,tutorConfigRequest=0,tutorConfigLoadingContext='',curriculumOfferingMode='LEGACY';
+let contextLoading=null,contextLoadingKey='',tutorConfigRequest=0,tutorConfigLoadingContext='',curriculumOfferingMode='LEGACY';
 let activeTutorId=null,activeTutorSubjectId=null,activeTutorConfig=null,activeTutorDraft={revision:0,baseVersionNumber:1,config:{}},activeTutorSources=[],activeTutorProfiles=[];
 let tutorLibrarySubjectId=null;
 let curriculumImportKey=0;
 const tutorLibraryKey=id=>`tutor_library_${S().session.tenantId}_${App.me('docente')?.id||'docente'}_${id}`;
+async function mapWithConcurrency(items,limit,mapper){
+ const result=new Array(items.length);let next=0;
+ await Promise.all(Array.from({length:Math.min(limit,items.length)},async()=>{while(true){const index=next++;if(index>=items.length)return;result[index]=await mapper(items[index],index)}}));
+ return result;
+}
 async function loadTutorLibrary(force=false,cursor=''){
  try{await App.loadTeacherTutorContext(false)}catch(err){return}
  const subjectId=curSubId();if(!subjectId)return;
@@ -26,9 +31,9 @@ App.loadTeacherTutorContext=async function(force=false){
  const prior=App.store.server.get(key);
  if(!force&&prior.status==='success')return;
  if(!force&&prior.status==='error')throw prior.error;
- if(contextLoading)return contextLoading;
+ if(contextLoading&&contextLoadingKey===key)return contextLoading;
  App.store.server.loading(key);
- contextLoading=(async()=>{
+ const request=(async()=>{
   try{
    const [subjectData,sectionData,capabilities,offeringData]=await Promise.all([App.api.get('/api/v1/academic/subjects'),App.api.get('/api/v1/academic/sections'),App.api.get('/api/v1/academic/offering-capabilities'),App.api.get('/api/v1/academic/subject-offerings')]);
    curriculumOfferingMode=capabilities.offeringMode||'LEGACY';
@@ -52,27 +57,33 @@ App.loadTeacherTutorContext=async function(force=false){
     const scope={offeringMode:curriculumOfferingMode,...(curriculumOfferingMode==='LEGACY'?{}:{offeringId:section.offeringId})};
     scopeKeys.set(`${section.subjectId}:${scope.offeringId||'legacy'}`,{subjectId:section.subjectId,...scope});
    }
-   const curricula=await Promise.all([...scopeKeys.values()].map(async scope=>{
+   const curricula=await mapWithConcurrency([...scopeKeys.values()],2,async scope=>{
     const query=new URLSearchParams({offeringMode:scope.offeringMode,...(scope.offeringId?{offeringId:scope.offeringId}:{})});
-    const [curriculum,competencies]=await Promise.all([App.api.get('/api/v1/academic/subjects/'+encodeURIComponent(scope.subjectId)+'/curriculum?'+query),App.api.get('/api/v1/academic/competencies?'+new URLSearchParams({subjectId:scope.subjectId,...(scope.offeringId?{offeringId:scope.offeringId}:{}),offeringMode:scope.offeringMode}))]);
+    const [curriculumResult,competenciesResult]=await Promise.allSettled([App.api.get('/api/v1/academic/subjects/'+encodeURIComponent(scope.subjectId)+'/curriculum?'+query),App.api.get('/api/v1/academic/competencies?'+new URLSearchParams({subjectId:scope.subjectId,...(scope.offeringId?{offeringId:scope.offeringId}:{}),offeringMode:scope.offeringMode}))]);
     const tag={subjectId:scope.subjectId,offeringId:scope.offeringId||null,offeringMode:scope.offeringMode};
+    if(curriculumResult.status==='rejected'||competenciesResult.status==='rejected')return {...tag,error:true};
+    const curriculum=curriculumResult.value,competencies=competenciesResult.value;
     return { ...tag, competencies:(competencies.competencies||[]).map(x=>({...x,...tag,subjectId:x.subjectId||x.subject_id||scope.subjectId})), concepts:(curriculum.concepts||[]).map(x=>({...x,...tag,compId:x.competencyId||x.competency_id,name:x.text||x.name,desc:x.description||''})), objectives:(curriculum.objectives||[]).map(x=>({...x,...tag,compId:x.competencyId||x.competency_id})), criteria:(curriculum.criteria||[]).map(x=>({...x,...tag,compId:x.competencyId||x.competency_id,minIndependent:x.minIndependent??x.min_independent_achievements??2})) };
-   }));
-   const comps=curricula.flatMap(c=>c.competencies),concepts=curricula.flatMap(c=>c.concepts),objectives=curricula.flatMap(c=>c.objectives),criteria=curricula.flatMap(c=>c.criteria);
+   });
+   const loaded=curricula.filter(c=>!c.error),curriculumErrors=curricula.filter(c=>c.error).map(c=>({subjectId:c.subjectId,offeringId:c.offeringId,message:'No fue posible cargar el currículo y las competencias de esta edición.'}));
+   const comps=loaded.flatMap(c=>c.competencies),concepts=loaded.flatMap(c=>c.concepts),objectives=loaded.flatMap(c=>c.objectives),criteria=loaded.flatMap(c=>c.criteria);
+   const loadedScopeKeys=new Set(loaded.map(c=>`${c.subjectId}:${c.offeringId||'legacy'}`));
+   const belongsToLoadedScope=row=>loadedScopeKeys.has(`${row.subjectId}:${row.offeringId||'legacy'}`);
    App.mutate(s=>{
     s.sections=s.sections.filter(x=>x.teacherId!==me.id&&!sections.some(real=>real.id===x.id)).concat(sections);
     s.subjects=s.subjects.filter(x=>!ids.has(x.id)).concat(subjects);
-    s.competencies=s.competencies.filter(x=>!ids.has(x.subjectId)).concat(comps);
-    s.concepts=(s.concepts||[]).filter(x=>!ids.has(x.subjectId)).concat(concepts);
-    s.learningObjectives=(s.learningObjectives||[]).filter(x=>!ids.has(x.subjectId)).concat(objectives);
-    s.achievementCriteria=(s.achievementCriteria||[]).filter(x=>!ids.has(x.subjectId)).concat(criteria);
+    s.competencies=s.competencies.filter(x=>!belongsToLoadedScope(x)).concat(comps);
+    s.concepts=(s.concepts||[]).filter(x=>!belongsToLoadedScope(x)).concat(concepts);
+    s.learningObjectives=(s.learningObjectives||[]).filter(x=>!belongsToLoadedScope(x)).concat(objectives);
+    s.achievementCriteria=(s.achievementCriteria||[]).filter(x=>!belongsToLoadedScope(x)).concat(criteria);
     if(!sections.some(x=>x.id===s.ctx.sectionId))s.ctx.sectionId=sections[0]?.id||null;
    },true);
-   App.store.server.set(key,{sections,subjects});App.refresh();
+   App.store.server.set(key,{sections,subjects,curriculumErrors});App.refresh();
   }catch(err){App.store.server.error(key,err);App.refresh();throw err}
-  finally{contextLoading=null}
+  finally{if(contextLoadingKey===key){contextLoading=null;contextLoadingKey=''}}
  })();
- return contextLoading;
+ contextLoading=request;contextLoadingKey=key;
+ return request;
 };
 async function loadTutorConfig(force,tutorId){
  try{await App.loadTeacherTutorContext(force)}catch(err){UI.toast(err.message||'No fue posible cargar las asignaturas docentes.','err');return}
@@ -157,6 +168,9 @@ App.reg('docente','pedagogy',{label:'nav.pedagogy',icon:'book',nav:1,order:5,mou
  if(!sec||!sub)return UI.page('Catálogo pedagógico','',UI.empty('No hay una sección docente cargada. Vuelve a Mis secciones para seleccionar una asignatura.'));
  const tab=UI.tabOf('ped','comp');
  const scope=currentCurriculumScope(),comps=s.competencies.filter(c=>c.subjectId===sub.id&&curriculumScopeMatches(c,scope));
+ const contextCache=App.store.server.get('teacher_tutor_context_'+tenantId+'_'+teacherId);
+ const contextError=(contextCache.data?.curriculumErrors||[]).find(error=>error.subjectId===scope.subjectId&&(error.offeringId||null)===(scope.offeringId||null));
+ const curriculumNotice=contextError?`${UI.callout(e(contextError.message),'warn','alert')}${UI.btn('Reintentar currículo','teacherCurriculumRetry',{kind:'sec',size:'sm'})}`:'';
  const concepts=(s.concepts||[]).filter(c=>c.subjectId===sub.id&&curriculumScopeMatches(c,scope));
  const objs=(s.learningObjectives||[]).filter(o=>o.subjectId===sub.id&&curriculumScopeMatches(o,scope));
  const crits=(s.achievementCriteria||[]).filter(a=>a.subjectId===sub.id&&curriculumScopeMatches(a,scope));
@@ -200,7 +214,7 @@ App.reg('docente','pedagogy',{label:'nav.pedagogy',icon:'book',nav:1,order:5,mou
 
  return UI.page('Catálogo pedagógico estructurado',`Competencias, conceptos, objetivos y criterios de logro de «${e(sub.name)}».`,
   `<div class="row" style="margin-bottom:14px;gap:10px;flex-wrap:wrap"><div class="grow">${App.secSelector()}</div>${UI.btn('Importar programa con IA','pedImportCurriculum',{kind:'pri',icon:'upload'})}</div>
-   ${UI.callout('El docente trabaja sobre <b>entidades pedagógicas estructuradas</b> (competencias, conceptos, objetivos y criterios). Las fuentes se comparten en el repositorio del curso; las reglas se configuran por tutor. El sistema compila automáticamente la <code>PromptSpecification</code> auditable.')}
+   ${curriculumNotice}${UI.callout('El docente trabaja sobre <b>entidades pedagógicas estructuradas</b> (competencias, conceptos, objetivos y criterios). Las fuentes se comparten en el repositorio del curso; las reglas se configuran por tutor. El sistema compila automáticamente la <code>PromptSpecification</code> auditable.')}
    ${UI.tabs('ped',[
     {k:'comp',l:'Competencias',n:comps.length},
     {k:'con',l:'Conceptos',n:concepts.length},
@@ -209,6 +223,7 @@ App.reg('docente','pedagogy',{label:'nav.pedagogy',icon:'book',nav:1,order:5,mou
     {k:'prm',l:'PromptSpecification',n:wss.length}],'comp')}
    ${tab==='comp'?compTab:tab==='con'?conceptTab:tab==='obj'?objTab:tab==='src'?srcTab:promptTab}`);
 }});
+App.act('teacherCurriculumRetry',()=>App.loadTeacherTutorContext(true).catch(()=>{}));
 
 const TUTOR_TABS=[['configuracion','Configuración'],['fuentes','Fuentes'],['estudiantes','Estudiantes'],['seguimiento','Seguimiento'],['prueba','Prueba y activación']];
 function tutorTabMarkup(profileId,current){return `<div class="tutor-tabs" role="tablist" aria-label="Secciones del tutor" id="tutor-tabs">${TUTOR_TABS.map(([key,label])=>`<button type="button" role="tab" id="tutor-tab-${key}" aria-controls="tutor-panel-${key}" aria-selected="${current===key}" tabindex="${current===key?'0':'-1'}" class="tab ${current===key?'on':''}" data-act="pedTutorTab" data-id="${e(profileId)}" data-tab="${key}">${label}</button>`).join('')}</div><label class="tutor-mobile-nav"><span>Sección del tutor</span><select data-chg="pedTutorTabSelect" data-profile-id="${e(profileId)}">${TUTOR_TABS.map(([key,label])=>`<option value="${key}" ${current===key?'selected':''}>${label}</option>`).join('')}</select></label>`}

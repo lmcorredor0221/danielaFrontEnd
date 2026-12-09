@@ -6,6 +6,12 @@ const resources=new Map();
 const academic=App.studentAcademicContext;
 const profileKey=(enrollment=academic?.selected())=>App.store.scopedKey('student-profile',enrollment?{periodId:enrollment.period_id,offeringId:enrollment.offering_id,subjectId:enrollment.subject_id,sectionId:enrollment.section_id,draftId:enrollment.enrollment_id}:{});
 const refreshProfile=key=>{if(profileKey()===key&&typeof App.refresh==='function')App.refresh()};
+App.invalidateStudentGradeProfile=({tenantId,sectionId}={})=>{
+ for(const key of resources.keys()){
+  const parts=key.split('|');
+  if(parts[0]==='student-profile'&&(!tenantId||decodeURIComponent(parts[1]||'')===tenantId)&&(!sectionId||decodeURIComponent(parts[6]||'')===sectionId))resources.delete(key);
+ }
+};
 const COURSE_STATES={READY:'Nota de asignatura disponible',PENDING_GRADES:'Pendiente de calificaciones publicadas',PENDING_CONFIGURATION:'Cortes guardados; pendiente de asignar talleres o completar su distribución',
  INVALID_WEIGHTS:'Los pesos de evaluación requieren revisión docente',NO_GRADED_ITEMS:'Aún no hay actividades calificadas',PARTIAL_COMPONENTS:'Aporte de talleres al período; faltan los demás componentes de evaluación'};
 function recoveryDetails(grade){
@@ -79,7 +85,9 @@ function officialGrades(resource){
  else content=resource.grades.length?`<div class="list">${resource.grades.map(g=>{
   const score=g.finalScoreExact??g.finalScore;
   const base=g.baseScoreExact??g.baseScore;
-  const scoreLabel=base!=null&&String(base)!==String(score)?`<b>Nota efectiva: ${e(String(score))}/5.0</b><br><small class="mut">Nota base publicada: ${e(String(base))}/5.0 · incluye créditos de recuperación publicados.</small>`:`<b>Nota final: ${score!=null?e(String(score))+'/5.0':'Sin nota numérica'}</b>`;
+  const sources=[];if((g.recoveryCredits||[]).length)sources.push('créditos de recuperación publicados');if(g.calibration?.adjusted)sources.push(`${Number(g.calibration.activeAdjustmentCount)||0} ajuste(s) de cohorte (+${e(String(g.calibration.activeDeltaExact))} puntos)`);
+  const attribution=sources.length?` · incluye ${sources.join(' y ')}`:'';
+  const scoreLabel=base!=null&&String(base)!==String(score)?`<b>Nota efectiva: ${e(String(score))}/5.0</b><br><small class="mut">Nota base publicada: ${e(String(base))}/5.0${attribution||' · conserva los componentes publicados vigentes'}.</small>`:`<b>Nota final: ${score!=null?e(String(score))+'/5.0':'Sin nota numérica'}</b>${g.calibration?.adjusted?`<br><small class="mut">Ajuste de cohorte docente: +${e(String(g.calibration.activeDeltaExact))} puntos.</small>`:''}`;
   return `<div class="li" data-official-grade="${e(g.id)}"><div class="grow"><div class="t">${e(g.workshopTitle)} · ${e(g.subjectName)}</div><div class="s">${scoreLabel}${g.teacherNote?`<br><small class="mut">Comentario docente: “${e(g.teacherNote)}”</small>`:''}${g.revisionPending?'<br><small class="mut">Corrección pendiente de publicación; se conserva la nota publicada.</small>':''}</div>${recoveryDetails(g)}</div><span class="tag ok">Publicada</span></div>`;
  }).join('')}</div>`:UI.empty('Aún no tienes calificaciones publicadas','file');
  return `<div data-profile-grades data-state="${e(resource?.gradesStatus||'loading')}">${UI.card('Calificaciones oficiales publicadas',content)}</div>`;
@@ -122,6 +130,7 @@ App.reg('estudiante','profile',{
  },
  render(){
   const s=S(),me=App.me('estudiante');
+  const enrollmentState=App.store.server.get(academic.key());
   const resource=resources.get(profileKey());
   const secs=resource?.sections||[];
   const selected=academic.selected(),subjId=selected?.subject_id;
@@ -143,7 +152,9 @@ App.reg('estudiante','profile',{
   `<div style="margin-bottom:14px">${academic.selector()}</div>
    ${selected?`<div class="mut" data-testid="student-profile-context">${e(academic.label(selected))}</div>`:''}
    <div class="row" style="margin:8px 0 14px"><span class="sp"></span>${UI.btn('Actualizar','profileRetry',{kind:'sec',size:'sm',disabled:resource?.loading})}<span class="tag gr">Intentos totales: ${totA}</span><span class="tag gr">Ayudas recibidas: ${totH}</span></div>
-  ${!selected?UI.empty(academic.rows().length?'Selecciona una materia y su período para consultar un perfil aislado.':'No hay matrículas disponibles para esta cuenta.','book'):''}
+  ${!selected?(enrollmentState.status==='error'?`${UI.callout('No fue posible consultar tus matrículas; no se puede confirmar que estén vacías.','warn','alert')}${UI.btn('Reintentar','profileRetry',{kind:'sec',size:'sm'})}`:
+   ['idle','loading'].includes(enrollmentState.status)?UI.loading('Consultando tus matrículas…'):
+   UI.empty(academic.rows().length?'Selecciona una materia y su período para consultar un perfil aislado.':'No hay matrículas disponibles para esta cuenta.','book')):''}
   ${resource?.profileError?`<div role="alert">${e(resource.profileError)} ${UI.btn('Reintentar','profileRetry',{kind:'sec',size:'sm'})}</div>`:''}
   ${resource?.metadataError&&secs.length?`<div role="alert" data-profile-sections-error>${e(resource.metadataError)} ${UI.btn('Reintentar','profileRetry',{kind:'sec',size:'sm'})}</div>`:''}
   <div class="card" style="border-color:var(--brand)"><div class="row"><div><span class="tag">Siguiente recomendación</span><h3 style="margin:6px 0 2px">${e(rec.text)}</h3><small class="mut">La nota numérica no reemplaza tu perfil de aprendizaje.</small></div><span class="sp"></span>${nextAsg?UI.btn('Ir a practicar','estOpenWs',{icon:'play',data:{aid:nextAsg.id}}):''}</div></div>
