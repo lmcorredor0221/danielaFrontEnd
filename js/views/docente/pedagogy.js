@@ -168,13 +168,13 @@ App.reg('docente','pedagogy',{label:'nav.pedagogy',icon:'book',nav:1,order:5,mou
  if(!sec||!sub)return UI.page('Catálogo pedagógico','',UI.empty('No hay una sección docente cargada. Vuelve a Mis secciones para seleccionar una asignatura.'));
  const tab=UI.tabOf('ped','comp');
  const scope=currentCurriculumScope(),comps=s.competencies.filter(c=>c.subjectId===sub.id&&curriculumScopeMatches(c,scope));
+ const library=App.ui.f.workshopLibrary,teacherId=App.me('docente')?.id||'',tenantId=s.session.tenantId;
  const contextCache=App.store.server.get('teacher_tutor_context_'+tenantId+'_'+teacherId);
  const contextError=(contextCache.data?.curriculumErrors||[]).find(error=>error.subjectId===scope.subjectId&&(error.offeringId||null)===(scope.offeringId||null));
  const curriculumNotice=contextError?`${UI.callout(e(contextError.message),'warn','alert')}${UI.btn('Reintentar currículo','teacherCurriculumRetry',{kind:'sec',size:'sm'})}`:'';
  const concepts=(s.concepts||[]).filter(c=>c.subjectId===sub.id&&curriculumScopeMatches(c,scope));
  const objs=(s.learningObjectives||[]).filter(o=>o.subjectId===sub.id&&curriculumScopeMatches(o,scope));
  const crits=(s.achievementCriteria||[]).filter(a=>a.subjectId===sub.id&&curriculumScopeMatches(a,scope));
- const library=App.ui.f.workshopLibrary,teacherId=App.me('docente')?.id||'',tenantId=s.session.tenantId;
  const libraryReady=!!(App.ui.f.workshopLibraryLoaded&&library&&library.tenantId===tenantId&&library.teacherId===teacherId&&library.subjectId===sub.id);
  const libraryError=App.ui.f.workshopLibraryOwner===`${tenantId}:${teacherId}:${sub.id}`?App.ui.f.workshopLibraryError:'';
  const wss=libraryReady?(library.workshops||[]).filter(w=>w.subjectId===sub.id&&(w.status==='PUBLISHED'||w.status==='Publicado')):[];
