@@ -179,10 +179,10 @@ const PAGES={
  },
  'docente/gauss':{
    title:'Analítica de Cohorte y Campana de Gauss',
-   what:'Visualiza la distribución normal de notas del grupo, métricas psicométricas (μ, σ, mediana) y permite calibrar notas con el Principio de No Perjuicio.',
-   why:'Permite identificar si el taller tuvo una dificultad anómala y aplicar ajustes estadísticos justificados sin perjudicar a los estudiantes destacados.',
-   when:'Al consolidar las notas de un taller o cohorte académica.',
-   effect:'Presenta el histograma de notas, la curva teórica normal N(μ, σ²) y permite aplicar calibración asistida respetando la decisión docente.'
+   what:'Muestra el promedio, la mediana, la dispersión y la distribución de las notas oficiales de un taller calificable.',
+   why:'Ayuda a interpretar cómo se distribuyeron los resultados y cuándo conviene revisarlos desde el contexto pedagógico del grupo.',
+   when:'Al revisar los resultados oficiales de una sección y un período académico.',
+   effect:'Presenta el histograma, una referencia normal y una tabla equivalente; los datos se ocultan si el grupo no alcanza el umbral de privacidad.'
   },
   'docente/review':{
   title:'Bandeja de revisión docente (Humano en el bucle)',
