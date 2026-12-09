@@ -218,7 +218,8 @@ App.reg('estudiante','workshop',{
  const questionHelp=ses.scoringPolicy==='QUESTION_HELP_V1',currentResult=ses.currentItemResult;
  const permitted=intent=>!tp&&ses.status==='En curso'&&ses.permittedIntents?.includes(intent);
  const evaluation=ses.evaluationStatus;
- const evaluationText=ses.evaluationError?'No se pudo consultar la evaluación.':evaluation?.finalScore!=null?`Nota oficial publicada: ${evaluation.finalScore} / 5${evaluation.revisionPending?' · Hay una nueva revisión pendiente.':''}`:evaluation?.status==='FAILED_TECHNICAL'?'La evaluación está pendiente por un fallo técnico.':evaluation?.status==='PENDING_REVIEW'?'Tu taller está pendiente de revisión docente.':'Taller entregado. La evaluación está pendiente.';
+ const calibrationNote=evaluation?.calibration?.adjusted?' · incluye un ajuste de cohorte aprobado por tu docente':'';
+ const evaluationText=ses.evaluationError?'No se pudo consultar la evaluación.':evaluation?.finalScore!=null?`Nota oficial publicada: ${evaluation.finalScore} / 5${calibrationNote}${evaluation.revisionPending?' · Hay una nueva revisión pendiente.':''}`:evaluation?.status==='FAILED_TECHNICAL'?'La evaluación está pendiente por un fallo técnico.':evaluation?.status==='PENDING_REVIEW'?'Tu taller está pendiente de revisión docente.':'Taller entregado. La evaluación está pendiente.';
  const results=ses.itemResults||[],resolved=new Set(['CORRECT','INCORRECT_EXHAUSTED','REVIEW_REQUIRED','CLOSED_ASSESSED']);
  const earlierResults=results.filter(item=>{const index=fl.findIndex(row=>row.item.id===item.itemId);return index>=0&&index<ses.cur&&resolved.has(item.status)});
  const completedCount=results.filter(item=>resolved.has(item.status)).length;

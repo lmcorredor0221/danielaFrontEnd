@@ -1,6 +1,7 @@
 /* Auditoría persistida; sin referencias a usuarios de semilla. */
 (()=>{
 const e=U.esc,S=()=>App.S(),key=()=>`admin_audit_${S().session?.tenantId}`;
+const actionLabel=action=>({COHORT_CALIBRATION_APPLIED:'Ajuste de cohorte aplicado',COHORT_CALIBRATION_REVERTED:'Ajuste de cohorte revertido',COHORT_POLICY_UPDATED:'Política de cohorte actualizada'})[action]||action;
 async function load(force=false){const k=key(),owner=S(),state=App.store.server.get(k);
  if(state.status==='loading'||(!force&&state.status!=='idle'))return;
  App.store.server.loading(k);
@@ -15,7 +16,7 @@ App.reg('admin','audit',{label:'nav.audit',icon:'shield',nav:1,order:7,mount(){l
  `<div class="card"><div class="chead"><h3>Registro de auditoría</h3><span class="sp"></span>${UI.btn('Actualizar','auditReload',{kind:'sec'})}</div>
  ${state.status==='error'?UI.callout(e(state.error?.message),'err'):state.status==='loading'?UI.loading('Consultando auditoría…'):''}
  <div class="row"><input aria-label="Buscar" data-in="auditFilter" value="${e(App.ui.f.aq||'')}" placeholder="Buscar acción, entidad o usuario…">${UI.sel('role',[['','Todos los roles'],['admin','Administrador'],['docente','Docente'],['estudiante','Estudiante']],role,{chg:'auditRole'})}</div>
- <div class="tbl"><table><thead><tr><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Entidad</th></tr></thead><tbody>${rows.map(a=>`<tr><td>${U.dt(a.timestamp)}</td><td>${e(a.actorId)}<br>${e(a.actorRole)}</td><td>${e(a.action)}</td><td>${e(a.entity)} ${e(a.entityId||'')}</td></tr>`).join('')||'<tr><td colspan="4">Sin registros para estos filtros.</td></tr>'}</tbody></table></div></div>`);
+ <div class="tbl"><table><thead><tr><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Entidad</th><th>Correlación</th></tr></thead><tbody>${rows.map(a=>`<tr><td>${U.dt(a.timestamp)}</td><td>${e(a.actorId)}<br>${e(a.actorRole)}</td><td>${e(actionLabel(a.action))}</td><td>${e(a.entity)} ${e(a.entityId||'')}</td><td><code>${e(a.correlationId||'—')}</code></td></tr>`).join('')||'<tr><td colspan="5">Sin registros para estos filtros.</td></tr>'}</tbody></table></div></div>`);
 }});
 App.loadAdminAudit=load;
 App.act('auditReload',()=>load(true));

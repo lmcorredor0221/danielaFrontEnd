@@ -203,6 +203,11 @@ function applyConfirmation(sec,assignment,op,preview){
 }
 async function operationFinished(sec,assignment,receipt){
  clearPending(sec,assignment.assignmentId);const op=operationFor(sec,assignment.assignmentId);op.receipt=receipt?.receipt||receipt;op.preview=null;op.conflict=false;
+ const tenantId=tenant(),teacherId=actor();
+ App.store.server.invalidate(`teacher_section_results_${tenantId}_${teacherId}_${sec.id}`);
+ App.store.server.invalidate(`teacher_reviews_${tenantId}_${teacherId}_${sec.id}`);
+ App.store.server.invalidate(`admin_analytics_${tenantId}`);
+ App.invalidateStudentGradeProfile?.({tenantId,sectionId:sec.id});
  await Promise.all([loadHistory(sec,assignment.assignmentId,true),loadAnalytics(sec,assignment.assignmentId,true)]);
  if(sectionIsCurrent(sec)&&selectedAssignment(sec)===assignment.assignmentId){UI.toast('La operación quedó registrada. Consulta el recibo en el historial.');App.refresh()}
 }

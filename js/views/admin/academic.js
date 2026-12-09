@@ -15,6 +15,7 @@ const sub=(rows,empty)=>rows.length?rows:`<tr><td colspan="9">${UI.empty(empty)}
 const policyKey=()=> 'assessment_policy_'+S().session.tenantId;
 const capacityPolicyKey=()=> 'capacity_policy_'+S().session.tenantId;
 const responseDefaultsKey=()=> 'response_policy_defaults_'+S().session.tenantId;
+const cohortPolicyKey=()=> 'cohort_calibration_policy_'+S().session.tenantId;
 async function loadCapacityPolicy(force=false){const key=capacityPolicyKey();if(!force&&['loading','success','error'].includes(App.store.server.get(key).status))return;
  App.store.server.loading(key);try{App.store.server.set(key,await App.api.get('/api/v1/academic/capacity-policy'))}catch(error){App.store.server.error(key,error)}App.refresh()}
 async function loadResponseDefaults(force=false){const key=responseDefaultsKey();if(!force&&['loading','success','error'].includes(App.store.server.get(key).status))return;
@@ -24,6 +25,29 @@ async function loadAssessmentPolicy(force=false){
  App.store.server.loading(key);
  try{App.store.server.set(key,await App.api.get('/api/v1/settings/assessment-policy'))}
  catch(error){App.store.server.error(key,error)}App.refresh();
+}
+async function loadCohortPolicy(force=false){
+ const key=cohortPolicyKey();if(!force&&['loading','success','error'].includes(App.store.server.get(key).status))return;
+ App.store.server.loading(key);try{App.store.server.set(key,await App.api.get('/api/v1/settings/cohort-policy'))}
+ catch(error){App.store.server.error(key,error)}App.refresh();
+}
+function renderCohortPolicy(){
+ const state=App.store.server.get(cohortPolicyKey());
+ if(state.status==='error')return UI.card('Ajustes de cohorte',UI.callout(e(state.error?.message||'No se pudo cargar la política.'),'err')+UI.btn('Reintentar','cohortPolicyReload'));
+ if(state.status!=='success')return UI.loading('Cargando política de calibración…');
+ const snapshot=state.data?.snapshot,policy=snapshot?.policy||{},checked=value=>value?'checked':'';
+ return UI.card('Política institucional de ajustes de cohorte',`<form data-testid="cohort-policy-form" data-submit="cohortPolicySave">
+  <p>${snapshot?'Revisión vigente: '+Number(snapshot.revision||0):'No hay cambios guardados; se aplican valores seguros y la función está deshabilitada.'}</p>
+  <p>Controla quién puede proponer ajustes, el tamaño mínimo para proteger la privacidad y si una reversión puede disminuir notas. La política inicial mantiene la función deshabilitada.</p>
+  <div class="grid g3">
+   ${UI.field('Permitir nuevas calibraciones',UI.sel('calibrationEnabled',[['false','No · deshabilitado'],['true','Sí · habilitado']],String(policy.calibrationEnabled===true)))}
+   ${UI.field('Mínimo de estudiantes (privacidad)',UI.input('minCohortSize',policy.minCohortSize??5,{type:'number',min:2,max:100000,step:1,req:1}))}
+   ${UI.field('Tamaño máximo de operación',UI.input('maxOperationSize',policy.maxOperationSize??1000,{type:'number',min:1,max:10000,step:1,req:1}))}
+   ${UI.field('Historial visible al estudiante',UI.sel('studentHistoryVisibility',[['OWN_SUMMARY','Solo resumen propio'],['OWN_DETAILED','Detalle propio']],policy.studentHistoryVisibility||'OWN_SUMMARY'))}
+   ${UI.field('Permitir disminución al revertir',UI.sel('allowDecreaseOnRevert',[['false','No'],['true','Sí, con confirmación docente']],String(policy.allowDecreaseOnRevert===true)))}
+   <fieldset class="field"><legend>Métodos de ajuste permitidos</legend><label><input type="checkbox" name="allowPositiveDelta" ${checked((policy.allowedModes||[]).includes('POSITIVE_DELTA'))}> Incremento positivo</label><label><input type="checkbox" name="allowTargetMean" ${checked((policy.allowedModes||[]).includes('TARGET_MEAN'))}> Media objetivo</label></fieldset>
+  </div><p id="cohort-policy-error" role="alert" class="mut"></p>
+  ${UI.btn('Guardar política','',{type:'submit',data:{testid:'cohort-policy-save'}})}</form>`);
 }
 function renderAssessmentPolicy(){
  const state=App.store.server.get(policyKey());
@@ -62,6 +86,28 @@ App.act('responseDefaultsSave',async(data,form)=>{const value=Number(data.attemp
  const button=form.querySelector('[type=submit]');button.disabled=true;try{await App.api.put('/api/v1/academic/response-policy-defaults',{defaultMaxAttemptsPerItem:value});await loadResponseDefaults(true);UI.toast('Predeterminado institucional de intentos actualizado.');}
  catch(error){form.querySelector('#response-defaults-error').textContent=error.message||'No se pudo guardar el predeterminado.';UI.toast(error.message||'No se pudo guardar el predeterminado.','err')}finally{button.disabled=false}});
 App.act('assessmentPolicyReload',()=>loadAssessmentPolicy(true));
+App.act('cohortPolicyReload',()=>loadCohortPolicy(true));
+App.act('cohortPolicySave',async(data,form)=>{
+ if(form.dataset.saving)return;
+ const allowedModes=[];if(data.allowPositiveDelta===true)allowedModes.push('POSITIVE_DELTA');if(data.allowTargetMean===true)allowedModes.push('TARGET_MEAN');
+ if(!allowedModes.length){UI.toast('Selecciona al menos un método de ajuste.','err');return}
+ const minCohortSize=Number(data.minCohortSize),maxOperationSize=Number(data.maxOperationSize);
+ if(!Number.isInteger(minCohortSize)||minCohortSize<2||minCohortSize>100000||!Number.isInteger(maxOperationSize)||maxOperationSize<1||maxOperationSize>10000){UI.toast('Verifica los límites de privacidad y tamaño de operación.','err');return}
+ const snapshot=App.store.server.get(cohortPolicyKey()).data?.snapshot;
+ const policy={schemaVersion:1,calibrationEnabled:data.calibrationEnabled==='true',minCohortSize,allowedModes,
+  allowDecreaseOnRevert:data.allowDecreaseOnRevert==='true',studentHistoryVisibility:data.studentHistoryVisibility,maxOperationSize};
+ const persist=async()=>{
+  const button=form.querySelector('[type=submit]');form.dataset.saving='true';if(button)button.disabled=true;
+  try{await App.api.put('/api/v1/settings/cohort-policy',{expectedRevision:Number(snapshot?.revision||0),policy});await loadCohortPolicy(true);UI.toast('Política de ajustes de cohorte guardada.','ok');return true}
+  catch(error){const target=form.querySelector('#cohort-policy-error');if(target)target.textContent=error.message||'No se pudo guardar la política.';UI.toast(error.message||'No se pudo guardar la política.','err');return false}
+  finally{delete form.dataset.saving;if(button)button.disabled=false}
+ };
+ if(policy.allowDecreaseOnRevert&&snapshot?.policy?.allowDecreaseOnRevert!==true){
+  UI.confirm('Al habilitar esta excepción, una reversión autorizada por un docente podrá reducir calificaciones oficiales. La política se versionará y cada reversión seguirá exigiendo una confirmación docente y un motivo.',persist,{title:'Permitir disminuciones al revertir',ok:'Habilitar excepción',danger:true});
+  return;
+ }
+ await persist();
+});
 App.act('assessmentPolicySave',async(data,form)=>{
  if(form.dataset.saving)return;
  const booleanFields=['allowAutomaticEvaluation','allowAutomaticPublication','delegateHelpFactors','delegateMinConfidence','delegateHelpPenaltyBasis'];
@@ -238,6 +284,7 @@ App.reg('admin','academic',{
  mount(){
   App.loadAcademicData();
   loadAssessmentPolicy();
+  loadCohortPolicy();
   loadCapacityPolicy();
   loadResponseDefaults();
   loadRolloverData();
@@ -245,13 +292,14 @@ App.reg('admin','academic',{
  render(){
   const s=S(),tab=UI.tabOf('ac','sec');
   const academicState=App.store.server.get(academicKey());
-  if(tab!=='policy'&&academicState.status==='error')return UI.page('Estructura académica','',UI.callout(e(academicState.error?.message||'No se pudo cargar la estructura académica.'),'err'),UI.btn('Reintentar','academicReload'));
-  if(tab!=='policy'&&academicState.status!=='success')return UI.page('Estructura académica','',UI.loading('Cargando estructura académica…'));
+  if(!['policy','cohort'].includes(tab)&&academicState.status==='error')return UI.page('Estructura académica','',UI.callout(e(academicState.error?.message||'No se pudo cargar la estructura académica.'),'err'),UI.btn('Reintentar','academicReload'));
+  if(!['policy','cohort'].includes(tab)&&academicState.status!=='success')return UI.page('Estructura académica','',UI.loading('Cargando estructura académica…'));
   const un=s.sections.filter(x=>!x.teacherId).length,pend=s.enrollments.filter(x=>!x.sectionId).length;
-  const T=[{k:'fac',l:'Facultades',n:s.faculties.length},{k:'per',l:'Períodos',n:s.periods.length},{k:'sub',l:'Materias',n:s.subjects.length},{k:'sec',l:'Secciones',n:s.sections.length},{k:'enr',l:'Inscripciones',n:s.enrollments.length},{k:'rollover',l:'Preparar período'},{k:'capacity',l:'Cupos'},{k:'policy',l:'Política de evaluación'}];
+  const T=[{k:'fac',l:'Facultades',n:s.faculties.length},{k:'per',l:'Períodos',n:s.periods.length},{k:'sub',l:'Materias',n:s.subjects.length},{k:'sec',l:'Secciones',n:s.sections.length},{k:'enr',l:'Inscripciones',n:s.enrollments.length},{k:'rollover',l:'Preparar período'},{k:'capacity',l:'Cupos'},{k:'policy',l:'Política de evaluación'},{k:'cohort',l:'Ajustes de cohorte'}];
   let body='';
   if(tab==='rollover')body=renderRolloverPanel(s);
   if(tab==='policy')body=renderAssessmentPolicy();
+  if(tab==='cohort')body=renderCohortPolicy();
   if(tab==='capacity')body=renderCapacityPolicy();
   if(tab==='fac')body=`<div class="card"><div class="chead"><h3>Facultades</h3><span class="sp"></span>${UI.btn('Nueva facultad','facEdit',{icon:'plus',size:'sm'})}</div><div class="tbl"><table><thead><tr><th>Nombre</th><th>Materias</th><th></th></tr></thead><tbody>${sub(s.faculties.map(f=>`<tr><td><b>${e(f.name)}</b></td><td>${s.subjects.filter(x=>x.facultyId===f.id).length}</td><td style="text-align:right">${UI.btn('','facEdit',{kind:'ghost',size:'sm',icon:'edit',title:'Editar',data:{id:f.id}})}${UI.btn('','facDel',{kind:'ghost',size:'sm',icon:'trash',title:'Eliminar',data:{id:f.id}})}</td></tr>`).join(''),'Sin facultades')}</tbody></table></div></div>`;
   if(tab==='per')body=`<div class="card"><div class="chead"><h3>Períodos académicos</h3><span class="sp"></span>${UI.btn('Nuevo período','perEdit',{icon:'plus',size:'sm'})}</div><div class="tbl"><table><thead><tr><th>Período</th><th>Secciones</th><th>Estado</th><th></th></tr></thead><tbody>${s.periods.map(p=>`<tr><td><b>${e(p.name)}</b></td><td>${s.sections.filter(x=>x.periodId===p.id).length}</td><td>${p.current?UI.tag('Vigente','ok'):UI.tag('Cerrado','gr')}</td><td style="text-align:right">${p.current?'':UI.btn('Marcar vigente','perCur',{size:'sm',kind:'sec',data:{id:p.id}})}</td></tr>`).join('')}</tbody></table></div></div>`;
