@@ -479,3 +479,36 @@ body.help-mode .hbadge{opacity:1;color:var(--brand-600);font-weight:700}
 .product-help-menu>summary:focus-visible,.product-help-menu-popover>.btn:focus-visible{outline:3px solid var(--brand-100);outline-offset:2px}
 .product-help-menu-popover{position:absolute;z-index:80;right:0;top:calc(100% + 6px);width:min(260px,calc(100vw - 32px));display:grid;gap:4px;padding:8px;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:var(--sh-lg)}
 .product-help-menu-popover>.btn{justify-content:flex-start;text-align:left;white-space:normal}
+
+/* Analítica de cohorte: chart scrolls inside its own region on narrow screens. */
+.cohort-gauss-page{max-width:1440px;margin-inline:auto}
+.cohort-gauss-controls{display:grid;grid-template-columns:minmax(240px,1fr) minmax(240px,1fr);align-items:end;gap:14px;margin:0 0 14px;padding:14px;background:var(--surface,#fff);border:1px solid var(--line);border-radius:12px}
+.cohort-gauss-controls>.field{min-width:0;margin:0}
+.cohort-gauss-controls select{width:100%;min-width:0}
+.cohort-gauss-help{grid-column:1/-1;color:var(--mut);line-height:1.45}
+.cohort-gauss-period{display:flex;justify-content:flex-end;margin:-4px 0 10px}
+.cohort-gauss-results{display:grid;gap:14px;min-width:0}
+.cohort-gauss-kpis{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.cohort-gauss-chart-card{min-width:0;overflow:hidden}
+.cohort-gauss-chart-card .chead{align-items:flex-start}
+.cohort-gauss-chart-card .chead h2{margin:0 0 4px;font-size:18px}
+.cohort-gauss-chart-card .chead .sub{display:block;line-height:1.45}
+.cohort-gauss-chart-scroll,.cohort-gauss-table-scroll{max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain}
+.cohort-gauss-chart-scroll{margin:8px 0 14px;padding:8px 4px 0;border:1px solid var(--line);border-radius:10px;background:var(--surface,#fff)}
+.cohort-gauss-chart-scroll:focus-visible,.cohort-gauss-table-scroll:focus-visible{outline:3px solid var(--brand-100,#c7d2fe);outline-offset:2px}
+.cohort-gauss-chart{display:block;width:100%;min-width:560px;height:auto;overflow:visible}
+.cohort-gauss-axis{stroke:#667085;stroke-width:1.4}
+.cohort-gauss-gridline{stroke:#e4e7ec;stroke-width:1;stroke-dasharray:3 4}
+.cohort-gauss-axis-label,.cohort-gauss-axis-title,.cohort-gauss-legend text{fill:#475467;font:12px system-ui,sans-serif}
+.cohort-gauss-axis-title{font-weight:600}
+.cohort-gauss-bar{fill:var(--brand-100,#c7d2fe);stroke:var(--brand-600,#4338ca);stroke-width:1}
+.cohort-gauss-normal{fill:none;stroke:#b54708;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.cohort-gauss-legend-box{fill:var(--brand-100,#c7d2fe);stroke:var(--brand-600,#4338ca);stroke-width:1}
+.cohort-gauss-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.cohort-gauss-table caption{padding:8px;text-align:left;color:var(--mut);font-size:12px}
+.cohort-gauss-table th,.cohort-gauss-table td{padding:9px 12px;border-bottom:1px solid var(--line);text-align:left}
+.cohort-gauss-table thead th{color:var(--mut);font-size:12px}
+.cohort-gauss-method{max-width:900px;color:var(--mut);font-size:13px;line-height:1.5}
+@media(max-width:760px){.cohort-gauss-controls{grid-template-columns:minmax(0,1fr)}.cohort-gauss-help{grid-column:auto}.cohort-gauss-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:420px){.cohort-gauss-kpis{gap:8px}.cohort-gauss-kpis .card{min-width:0;padding:10px}.cohort-gauss-kpis .kpi .v{font-size:20px}.cohort-gauss-chart-card{padding:12px}}
+@media(prefers-reduced-motion:reduce){.cohort-gauss-chart-scroll{scroll-behavior:auto}}
