@@ -164,8 +164,15 @@ async function loadRolloverData(force=false){
  const offerKey=rolloverOfferingsKey(),existing=App.store.server.get(offerKey);
  if(force||!['success','empty','loading'].includes(existing.status)){
   App.store.server.loading(offerKey);
-  try{const data=await App.api.academicRollovers.offerings();App.store.server.set(offerKey,{offerings:data.offerings||[]});}
-  catch(error){App.store.server.error(offerKey,error)}
+  try{
+   const data=await App.api.academicRollovers.offerings();
+   App.store.server.set(offerKey,{offerings:data.offerings||[]});
+   const route=App.parse();if(route.role==='admin'&&route.key==='academic'&&UI.tabOf('ac','sec')==='rollover')App.refresh();
+  }
+  catch(error){
+   App.store.server.error(offerKey,error);
+   const route=App.parse();if(route.role==='admin'&&route.key==='academic'&&UI.tabOf('ac','sec')==='rollover')App.refresh();
+  }
  }
  const id=rolloverId();
  if(id){
