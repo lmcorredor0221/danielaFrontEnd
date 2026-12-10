@@ -36,9 +36,9 @@ function recoveryDetails(grade){
 
 App.loadStudentProfile=async(force=false)=>{
  const me=App.me('estudiante');
- try{await academic.load(force)}catch{App.refresh();return}
+ try{await academic.load(force)}catch{return}
  const enrollment=academic.selected(),key=profileKey(enrollment),previous=resources.get(key);
- if(!enrollment){resources.set(key,{loading:false,selectionRequired:academic.rows().length>1,profile:null,profileError:null,grades:[],gradesStatus:'idle',sections:[],assignmentSections:{},metadataError:null,courses:{}});App.refresh();return}
+ if(!enrollment){resources.set(key,{loading:false,selectionRequired:academic.rows().length>1,profile:null,profileError:null,grades:[],gradesStatus:'idle',sections:[],assignmentSections:{},metadataError:null,courses:{}});return}
  const section={id:enrollment.section_id,subjectId:enrollment.subject_id,subjectName:enrollment.subject_name,groupName:enrollment.group_name,periodId:enrollment.period_id,periodName:enrollment.period_name,enrollmentId:enrollment.enrollment_id,isCurrent:enrollment.is_current};
  if(previous&&(previous.loading||(!force&&Object.hasOwn(previous.courses,section.id))))return;
  const resource={loading:true,selectionRequired:false,enrollment,profile:null,profileError:null,grades:[],gradesStatus:'loading',sections:[section],assignmentSections:{},metadataError:null,courses:{[section.id]:{loading:true}}};

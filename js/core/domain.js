@@ -23,6 +23,14 @@ Q.studentSections=sid=>S().enrollments.filter(e=>e.studentId===sid&&e.sectionId)
 App.studentAcademicContext=(()=>{
  const cacheKey=()=>App.store.scopedKey('student-academic-enrollments');
  const pendingLoads=new Map();
+ let lastPublishedState='';
+ const publishState=key=>{
+  const route=App.parse?.(),state=App.store.server.get(key);
+  if(route?.role!=='estudiante'||!['profile','pathway'].includes(route.key))return;
+  const signature=`${key}:${state.status}:${state.updatedAt}`;
+  if(signature===lastPublishedState)return;
+  lastPublishedState=signature;App.refresh?.();
+ };
  const rows=()=>App.store.server.get(cacheKey()).data?.enrollments||[];
  const selected=()=>{
   const all=rows(),picked=all.find(row=>row.enrollment_id===App.ui.f.studentEnrollmentId);
@@ -36,14 +44,15 @@ App.studentAcademicContext=(()=>{
   async load(force=false){
    const key=cacheKey(),cached=App.store.server.get(key);
    if(!force&&['success','empty'].includes(cached.status))return cached.data?.enrollments||[];
+   if(!force&&cached.status==='error')throw cached.error||new Error('No se pudo consultar el contexto académico.');
    if(pendingLoads.has(key))return pendingLoads.get(key);
    if(!App.api?.get)throw new Error('No se puede consultar el contexto académico.');
    App.store.server.loading(key);
    const request=(async()=>{
     try{const result=await App.api.get('/api/v1/student/enrollments');
      if(!result?.success||!Array.isArray(result.enrollments))throw new Error('La lista de matrículas no es válida.');
-     App.store.server.set(key,result);return result.enrollments;
-    }catch(error){App.store.server.error(key,error);throw error}
+     App.store.server.set(key,result);publishState(key);return result.enrollments;
+    }catch(error){App.store.server.error(key,error);publishState(key);throw error}
    })();
    pendingLoads.set(key,request);
    try{return await request}finally{if(pendingLoads.get(key)===request)pendingLoads.delete(key)}
@@ -64,7 +73,6 @@ App.studentAcademicContext=(()=>{
 })();
 App.act('studentAcademicSelect',el=>{
  if(!App.studentAcademicContext.select(el.value))return;
- if(App.parse().key==='profile')App.loadStudentProfile?.(true);
  App.refresh();
 });
 Q.weightSum=secId=>U.sum(Q.secAssignments(secId).filter(a=>a.type==='Calificable'&&a.status!=='Archivado').map(a=>+a.weight||0));
