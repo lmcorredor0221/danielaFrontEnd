@@ -2,6 +2,7 @@
 /* Build the static Daniela frontend without demo seed or repository metadata. */
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const ROOT = path.resolve(__dirname, '..');
 const SRC_DIR = ROOT;
 const DIST_DIR = path.join(ROOT, 'dist');
@@ -22,4 +23,16 @@ function walk(sourceDir, targetDir) {
   }
 }
 walk(SRC_DIR, DIST_DIR);
+const roleManifestPath = path.join(SRC_DIR, 'js', 'role-manifest.json');
+const roleManifest = JSON.parse(fs.readFileSync(roleManifestPath, 'utf8'));
+const versionedScripts = scripts => scripts.map(scriptPath => {
+  const absolutePath = path.join(SRC_DIR, scriptPath);
+  if (!fs.existsSync(absolutePath)) throw new Error(`[build-web] No existe el módulo del manifiesto: ${scriptPath}`);
+  const hash = crypto.createHash('sha256').update(fs.readFileSync(absolutePath)).digest('hex').slice(0, 16);
+  return { path: scriptPath, hash };
+});
+fs.writeFileSync(path.join(DIST_DIR, 'js', 'role-manifest.json'), JSON.stringify({
+  shared: versionedScripts(roleManifest.shared || []),
+  roles: Object.fromEntries(Object.entries(roleManifest.roles || {}).map(([role, scripts]) => [role, versionedScripts(scripts)]))
+}, null, 2) + '\n');
 console.log(`[build-web] ${copied} archivos estáticos preparados en dist/`);

@@ -1,0 +1,39 @@
+{
+  "shared": [
+    "js/views/shared/notifications.js",
+    "js/views/shared/guide.js"
+  ],
+  "roles": {
+    "admin": [
+      "js/views/admin/dashboard.js",
+      "js/views/admin/branding.js",
+      "js/views/admin/auth.js",
+      "js/views/admin/roster-import.js",
+      "js/views/admin/academic.js",
+      "js/views/admin/users.js",
+      "js/views/admin/analytics.js",
+      "js/views/admin/audit.js",
+      "js/views/admin/templates.js",
+      "js/views/admin/platform.js"
+    ],
+    "docente": [
+      "js/views/docente/sections.js",
+      "js/views/docente/workshops.js",
+      "js/views/docente/pedagogy.js",
+      "js/views/docente/workshop-grading.js",
+      "js/views/docente/creator.js",
+      "js/views/docente/weights.js",
+      "js/views/docente/group.js",
+      "js/views/docente/gauss.js",
+      "js/views/docente/student.js",
+      "js/views/docente/review.js"
+    ],
+    "estudiante": [
+      "js/views/estudiante/home.js",
+      "js/views/estudiante/session.js",
+      "js/views/estudiante/pathway.js",
+      "js/views/estudiante/profile.js",
+      "js/views/estudiante/tutor.js"
+    ]
+  }
+}

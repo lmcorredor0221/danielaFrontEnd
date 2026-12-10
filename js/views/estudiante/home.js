@@ -1,26 +1,34 @@
 /* Estudiante · Materias y talleres publicados desde el contexto autorizado del servidor. */
 (()=>{
 const e=U.esc,S=()=>App.S();
+const loadingPages=new Set(),pageErrors=new Map();
 
 function assignmentsKey(){
  const session=S().session||{};
  return 'student_assignments_'+(session.tenantId||'')+'_'+(session.userId||'');
 }
 
-function loadAssignments(force=false){
+function loadAssignments(force=false,cursor=null){
  const key=assignmentsKey(),cache=App.store.server.get(key);
- if(!force&&['loading','success','empty','error'].includes(cache.status))return;
+ const requestKey=key+':'+(cursor||'first');
+ if(loadingPages.has(requestKey))return;
+ if(!cursor&&!force&&['loading','success','empty','error'].includes(cache.status))return;
  if(!App.api||typeof App.api.get!=='function'){
   App.store.server.error(key,new Error('El servicio de talleres no está disponible.'));
   App.refresh();
   return;
  }
- App.store.server.loading(key);
- App.api.get('/api/v1/student/assignments').then(response=>{
+ if(!cursor)App.store.server.loading(key);
+ loadingPages.add(requestKey);pageErrors.delete(key);App.refresh();
+ const query=new URLSearchParams({limit:'20'});if(cursor)query.set('cursor',cursor);
+ App.api.get('/api/v1/student/assignments?'+query,{routeScoped:true}).then(response=>{
   if(!response||!Array.isArray(response.assignments))throw new Error('El servicio devolvió una lista de talleres inválida.');
-  App.store.server.set(key,response);
-  App.refresh();
- }).catch(error=>{App.store.server.error(key,error);App.refresh()});
+  const current=App.store.server.get(key).data||{},prior=cursor?(current.assignments||[]):[];
+  App.store.server.set(key,{...response,assignments:[...prior,...response.assignments]});
+ }).catch(error=>{
+  if(cursor)pageErrors.set(key,error.message||'No se pudo cargar la página siguiente.');
+  else App.store.server.error(key,error);
+ }).finally(()=>{loadingPages.delete(requestKey);App.refresh()});
 }
 
 function statusLabel(row){
@@ -57,10 +65,13 @@ App.reg('estudiante','subjects',{
     <div class="row" style="margin-top:12px"><small class="mut">${e(dueLabel(row.due_date))} · ${e(weight)}</small><span class="sp"></span><button type="button" class="btn ${completed?'sec':'pri'} sm" data-act="estOpenWs" data-aid="${e(row.assignment_id)}">${completed?'Ver resultado':status==='En progreso'||status==='Pausado'?'Continuar':'Iniciar taller'}</button></div>
    </article>`;
   }).join('');
-  return UI.page('Hola, '+e(App.me('estudiante').name.split(' ')[0])+' 👋','Tus talleres publicados y su estado actual.',`<section class="grid g2" data-testid="student-assignments">${cards}</section>`);
+  const page=cache.data?.page,loadingNext=loadingPages.has(assignmentsKey()+':'+(page?.nextCursor||'')),pageError=pageErrors.get(assignmentsKey());
+  const more=page?.hasMore?`<div class="row" style="margin-top:14px">${pageError?UI.callout(e(pageError),'warn','alert'):''}${UI.btn(loadingNext?'Cargando…':'Cargar más talleres','studentAssignmentsMore',{kind:'sec',size:'sm',disabled:loadingNext,data:{cursor:page.nextCursor}})}</div>`:'';
+  return UI.page('Hola, '+e(App.me('estudiante').name.split(' ')[0])+' 👋','Tus talleres publicados y su estado actual.',`<section class="grid g2" data-testid="student-assignments">${cards}</section>${more}`);
  }
 });
 
 App.act('studentAssignmentsRetry',()=>loadAssignments(true));
+App.act('studentAssignmentsMore',el=>loadAssignments(false,el.dataset.cursor));
 App.act('estOpenWs',el=>App.go('estudiante','workshop',el.dataset.aid));
 })();

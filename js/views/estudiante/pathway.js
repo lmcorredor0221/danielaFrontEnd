@@ -73,6 +73,8 @@ App.reg('estudiante','pathway',{
  icon:'compass',
  nav:1,
  order:1.5,
+ mountOnChange:true,
+ mountContextKey:()=>academic.selected()?.enrollment_id||'sin-seleccion',
   mount(){
   App.loadStudentPathway();
  },

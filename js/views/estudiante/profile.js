@@ -6,6 +6,20 @@ const resources=new Map();
 const academic=App.studentAcademicContext;
 const profileKey=(enrollment=academic?.selected())=>App.store.scopedKey('student-profile',enrollment?{periodId:enrollment.period_id,offeringId:enrollment.offering_id,subjectId:enrollment.subject_id,sectionId:enrollment.section_id,draftId:enrollment.enrollment_id}:{});
 const refreshProfile=key=>{if(profileKey()===key&&typeof App.refresh==='function')App.refresh()};
+async function loadRemediationPlans(resource,cursor=null){
+ if(!resource?.enrollment||resource.plansLoading)return;
+ resource.plansLoading=true;resource.plansError='';
+ try{
+  const query=new URLSearchParams({sectionId:resource.enrollment.section_id,subjectId:resource.enrollment.subject_id,limit:'20'});
+  if(cursor)query.set('cursor',cursor);
+  const response=await App.api.getResource('/api/v1/remediation/plans?'+query,{ttlMs:15000,routeScoped:true});
+  if(!response?.success||!Array.isArray(response.plans)||!response.page)throw new Error('Los planes no quedaron confirmados.');
+  if(cursor){const known=new Set((resource.remediationPlans||[]).map(plan=>plan.id));resource.remediationPlans.push(...response.plans.filter(plan=>!known.has(plan.id)))}
+  else resource.remediationPlans=response.plans;
+  resource.plansPage=response.page;resource.plansStatus='success';
+ }catch(error){resource.plansStatus='error';resource.plansError=error.message||'No fue posible consultar los planes de refuerzo.'}
+ finally{resource.plansLoading=false;refreshProfile(resource.key)}
+}
 App.invalidateStudentGradeProfile=({tenantId,sectionId}={})=>{
  for(const key of resources.keys()){
   const parts=key.split('|');
@@ -38,41 +52,40 @@ App.loadStudentProfile=async(force=false)=>{
  const me=App.me('estudiante');
  try{await academic.load(force)}catch{return}
  const enrollment=academic.selected(),key=profileKey(enrollment),previous=resources.get(key);
- if(!enrollment){resources.set(key,{loading:false,selectionRequired:academic.rows().length>1,profile:null,profileError:null,grades:[],gradesStatus:'idle',sections:[],assignmentSections:{},metadataError:null,courses:{}});return}
+ if(!enrollment){resources.set(key,{key,loading:false,selectionRequired:academic.rows().length>1,profile:null,profileError:null,grades:[],gradesStatus:'idle',sections:[],assignments:[],metadataError:null,courses:{}});return}
  const section={id:enrollment.section_id,subjectId:enrollment.subject_id,subjectName:enrollment.subject_name,groupName:enrollment.group_name,periodId:enrollment.period_id,periodName:enrollment.period_name,enrollmentId:enrollment.enrollment_id,isCurrent:enrollment.is_current};
  if(previous&&(previous.loading||(!force&&Object.hasOwn(previous.courses,section.id))))return;
- const resource={loading:true,selectionRequired:false,enrollment,profile:null,profileError:null,grades:[],gradesStatus:'loading',sections:[section],assignmentSections:{},metadataError:null,courses:{[section.id]:{loading:true}}};
+ const resource={key,loading:true,selectionRequired:false,enrollment,profile:null,profileError:null,grades:[],gradesStatus:'loading',remediationPlans:[],plansStatus:'loading',plansLoading:false,sections:[section],assignments:[],metadataError:null,courses:{[section.id]:{loading:true}}};
  resources.set(key,resource);
  if(!App.api?.get){resource.loading=false;resource.profileError='No se puede consultar el perfil en este momento.';resource.metadataError='No se puede consultar la edición seleccionada.';resource.gradesStatus='error';resource.courses[section.id]={error:'No se puede consultar la nota de asignatura.'};refreshProfile(key);return}
  const requests=[(async()=>{
   try{
-   const qs=new URLSearchParams({sectionId:section.id,subjectId:section.subjectId});
-   const res=await App.api.get('/api/v1/insight/student/'+encodeURIComponent(me.id)+'?'+qs.toString());
+   const qs=new URLSearchParams({sectionId:section.id,subjectId:section.subjectId,view:'summary'});
+   const res=await App.api.getResource('/api/v1/insight/student/'+encodeURIComponent(me.id)+'?'+qs.toString(),{ttlMs:15000,force,routeScoped:true});
    if(!res?.success)throw new Error('Perfil no confirmado.');
    resource.profile=res;
   }catch(_error){resource.profileError='No fue posible cargar las recomendaciones del perfil.'}
  })().finally(()=>refreshProfile(key)),(async()=>{
   try{
-   const res=await App.api.get('/api/v1/evaluator/my-grades?sectionId='+encodeURIComponent(section.id));
+   const res=await App.api.get('/api/v1/evaluator/my-grades?'+new URLSearchParams({sectionId:section.id,limit:'20'}),{routeScoped:true});
    if(!res?.success||!Array.isArray(res.grades))throw new Error('Calificaciones no confirmadas.');
-   resource.grades=res.grades;resource.gradesStatus='success';
+   resource.grades=res.grades;resource.gradesPage=res.page||null;resource.gradesStatus='success';
   }catch(_error){resource.gradesStatus='error'}
  })().finally(()=>refreshProfile(key)),(async()=>{
   // The selected enrollment supplies the only section whose grade is requested.
   try{
-   const res=await App.api.get('/api/v1/student/assignments');
+   const res=await App.api.get('/api/v1/student/assignments?'+new URLSearchParams({sectionId:section.id,limit:'1'}),{routeScoped:true});
    if(!res?.success||!Array.isArray(res.assignments))throw new Error('Asignaturas no confirmadas.');
-   for(const assignment of res.assignments.filter(row=>row.section_id===section.id&&row.subject_id===section.subjectId))
-    if(assignment.assignment_id)resource.assignmentSections[assignment.assignment_id]=assignment.section_id;
+   resource.assignments=res.assignments.filter(row=>row.section_id===section.id&&row.subject_id===section.subjectId);
   }catch(_error){resource.metadataError='No fue posible cargar tus asignaturas. Puedes volver a intentarlo.'}
   refreshProfile(key);
   try{
-   const res=await App.api.get('/api/v1/evaluator/sections/'+encodeURIComponent(section.id)+'/students/'+encodeURIComponent(me.id)+'/course-grade');
+   const res=await App.api.get('/api/v1/evaluator/sections/'+encodeURIComponent(section.id)+'/students/'+encodeURIComponent(me.id)+'/course-grade',{routeScoped:true});
    if(!res?.success||!Object.hasOwn(COURSE_STATES,res.status)||(res.status==='READY'&&(res.exactScore==null&&res.score==null)))throw new Error('Nota de asignatura no confirmada.');
    resource.courses[section.id]={data:res};
   }catch(_error){resource.courses[section.id]={error:'No fue posible cargar la nota de esta asignatura.'}}
   finally{refreshProfile(key)}
- })()];
+ })(),loadRemediationPlans(resource)];
  await Promise.allSettled(requests);
  resource.loading=false;
  refreshProfile(key);
@@ -90,21 +103,24 @@ function officialGrades(resource){
   const scoreLabel=base!=null&&String(base)!==String(score)?`<b>Nota efectiva: ${e(String(score))}/5.0</b><br><small class="mut">Nota base publicada: ${e(String(base))}/5.0${attribution||' · conserva los componentes publicados vigentes'}.</small>`:`<b>Nota final: ${score!=null?e(String(score))+'/5.0':'Sin nota numérica'}</b>${g.calibration?.adjusted?`<br><small class="mut">Ajuste de cohorte docente: +${e(String(g.calibration.activeDeltaExact))} puntos.</small>`:''}`;
   return `<div class="li" data-official-grade="${e(g.id)}"><div class="grow"><div class="t">${e(g.workshopTitle)} · ${e(g.subjectName)}</div><div class="s">${scoreLabel}${g.teacherNote?`<br><small class="mut">Comentario docente: “${e(g.teacherNote)}”</small>`:''}${g.revisionPending?'<br><small class="mut">Corrección pendiente de publicación; se conserva la nota publicada.</small>':''}</div>${recoveryDetails(g)}</div><span class="tag ok">Publicada</span></div>`;
  }).join('')}</div>`:UI.empty('Aún no tienes calificaciones publicadas','file');
- return `<div data-profile-grades data-state="${e(resource?.gradesStatus||'loading')}">${UI.card('Calificaciones oficiales publicadas',content)}</div>`;
+ const paging=resource?.gradesPage?.hasMore?`${resource.gradesMoreError?`<div role="alert">${e(resource.gradesMoreError)}</div>`:''}${UI.btn(resource.gradesMoreLoading?'Cargando…':'Cargar más calificaciones','profileGradesMore',{kind:'sec',size:'sm',disabled:resource.gradesMoreLoading})}`:'';
+ return `<div data-profile-grades data-state="${e(resource?.gradesStatus||'loading')}">${UI.card('Calificaciones oficiales publicadas',content+paging)}</div>`;
 }
 const PLAN_STATUS={WAITING_REVIEW:'Pendiente de revisión docente',ACTIVE:'Plan activo',AWAITING_APPROVAL:'Taller de refuerzo pendiente de aprobación',COMPLETED:'Completado',SUPERSEDED:'Reemplazado por una revisión nueva'};
 function remediationPlans(resource){
- const plans=resource?.profile?.remediationPlans||[];
- if(!resource||resource.loading&&!resource.profile)return UI.card('Planes de refuerzo individuales',UI.loading('Consultando diagnóstico y planes…'));
- if(resource.profileError&&!resource.profile)return UI.card('Planes de refuerzo individuales',UI.callout('No se pudo confirmar el estado de los planes de refuerzo.','warn','alert'));
+ const plans=resource?.remediationPlans||[];
+ if(!resource||resource.plansStatus==='loading'&&!plans.length)return UI.card('Planes de refuerzo individuales',UI.loading('Consultando diagnóstico y planes…'));
+ if(resource.plansStatus==='error'&&!plans.length)return UI.card('Planes de refuerzo individuales',UI.callout('No se pudo confirmar el estado de los planes de refuerzo. '+e(resource.plansError||''),'warn','alert')+UI.btn('Reintentar','profilePlansRetry',{kind:'sec',size:'sm'}));
  if(!plans.length)return UI.card('Planes de refuerzo individuales',UI.empty('Todavía no hay un plan de refuerzo asociado a tus talleres.','book'));
+ const paging=resource.plansPage?.hasMore?`${resource.plansError?`<div role="alert">${e(resource.plansError)}</div>`:''}${UI.btn(resource.plansLoading?'Cargando…':'Cargar más planes','profilePlansMore',{kind:'sec',size:'sm',disabled:resource.plansLoading})}`:'';
  return UI.card('Planes de refuerzo individuales',`<div class="list">${plans.map(plan=>{
   const active=plan.status==='ACTIVE',canTutor=active||plan.status==='AWAITING_APPROVAL'||(plan.status==='WAITING_REVIEW'&&Array.isArray(plan.gaps)&&plan.gaps.length>0),history=Array.isArray(plan.tutorHistory)?plan.tutorHistory:[],learningStates=Array.isArray(plan.learningStates)?plan.learningStates:[];
   const gaps=(plan.gaps||[]).map(g=>`<li><b>${e((g.competencyIds||[]).map(id=>Q.comp(id)?.name||id).join(', ')||'Brecha confirmada')}</b>${g.reason?` · ${e(g.reason)}`:''}</li>`).join('');
   const learningProgress=learningStates.length?`<div class="card" style="margin-top:8px;padding:10px" data-testid="reinforcement-learning-progress"><b>Avance formativo · no modifica tu nota</b>${learningStates.map(state=>`<div class="s">Objetivo ${e(state.objectiveId)} · ${state.stage==='READY'?'Preparación alcanzada':state.stage==='DIAGNOSE'?'Diagnóstico en curso':'Práctica en curso'} · comprensión formativa ${Math.round(Number(state.comprehensionBps||0)/100)}% · ${Number(state.independentChecks||0)} comprobaciones independientes${state.transferPassed?' · transferencia lograda':''}</div>`).join('')}</div>`:'';
-  const chat=canTutor?`<div class="card" style="margin-top:10px;padding:12px" data-remediation-chat="${e(plan.id)}"><div class="list" data-testid="remediation-history">${history.length?history.map(message=>`<div class="msg ${message.role==='me'?'me':'ai'}">${message.role==='me'?'<span class="who">Tú</span>':UI.danielaIdentity('tutor','Daniela · Tutor de refuerzo')}${e(message.text)}</div>`).join(''):'<small class="mut">Daniela te guiará con preguntas y pistas sobre estas brechas. El chat no asigna puntos.</small>'}${plan.turnPending?`<div class="msg ai" role="status" aria-live="polite">${UI.danielaIdentity('thinking','Daniela está analizando tu consulta…')}</div>`:''}</div><form data-submit="remTutorTurn" data-testid="remediation-turn-form"><input type="hidden" name="planId" value="${e(plan.id)}"><div class="row" style="gap:8px;margin-top:10px;align-items:flex-end"><textarea name="studentMessage" rows="2" maxlength="4000" required placeholder="Escribe una duda o explica cómo resolverías un ejercicio…" data-testid="remediation-message" style="flex:1"></textarea><button class="btn btn-pri" type="submit" data-testid="remediation-send" ${plan.turnPending?'disabled':''}>${plan.turnPending?'Daniela está pensando…':'Preguntar a Daniela'}</button></div></form></div>`:'';
-  return `<div class="li" data-remediation-plan="${e(plan.id)}" data-plan-status="${e(plan.status)}"><div class="grow"><div class="row"><div class="t">Refuerzo de ${e(Q.subject(plan.subjectId)?.name||'la asignatura')}</div><span class="tag ${active?'ok':plan.status==='WAITING_REVIEW'?'warn':'info'}">${e(PLAN_STATUS[plan.status]||'Estado pendiente')}</span></div><div class="s">Revisión del taller: ${e(String(plan.sourceRevision))}${gaps?`<ul>${gaps}</ul>`:''}${plan.pendingItems?.length?`<small class="mut">${e(String(plan.pendingItems.length))} ítem(s) esperan revisión docente; no se agregan al refuerzo hasta quedar confirmados.</small>`:''}</div>${learningProgress}${chat}</div></div>`;
- }).join('')}</div>`);
+  const chat=canTutor&&plan.chatOpen?`<div class="card" style="margin-top:10px;padding:12px" data-remediation-chat="${e(plan.id)}"><div class="list" data-testid="remediation-history">${history.length?history.map(message=>`<div class="msg ${message.role==='me'?'me':'ai'}">${message.role==='me'?'<span class="who">Tú</span>':UI.danielaIdentity('tutor','Daniela · Tutor de refuerzo')}${e(message.text)}</div>`).join(''):'<small class="mut">Daniela te guiará con preguntas y pistas sobre estas brechas. El chat no asigna puntos.</small>'}${plan.turnPending?`<div class="msg ai" role="status" aria-live="polite">${UI.danielaIdentity('thinking','Daniela está analizando tu consulta…')}</div>`:''}</div><form data-submit="remTutorTurn" data-testid="remediation-turn-form"><input type="hidden" name="planId" value="${e(plan.id)}"><div class="row" style="gap:8px;margin-top:10px;align-items:flex-end"><textarea name="studentMessage" rows="2" maxlength="4000" required placeholder="Escribe una duda o explica cómo resolverías un ejercicio…" data-testid="remediation-message" style="flex:1"></textarea><button class="btn btn-pri" type="submit" data-testid="remediation-send" ${plan.turnPending?'disabled':''}>${plan.turnPending?'Daniela está pensando…':'Preguntar a Daniela'}</button></div></form></div>`:'';
+  const openChat=canTutor&&!plan.chatOpen?(plan.chatLoading?UI.loading('Consultando la conversación…'):UI.btn(plan.chatError?'Reintentar conversación':'Abrir conversación','profileOpenRemediation',{kind:'sec',size:'sm',data:{planId:plan.id}})+(plan.chatError?`<div role="alert">${e(plan.chatError)}</div>`:'')):'';
+  return `<div class="li" data-remediation-plan="${e(plan.id)}" data-plan-status="${e(plan.status)}"><div class="grow"><div class="row"><div class="t">Refuerzo de ${e(Q.subject(plan.subjectId)?.name||'la asignatura')}</div><span class="tag ${active?'ok':plan.status==='WAITING_REVIEW'?'warn':'info'}">${e(PLAN_STATUS[plan.status]||'Estado pendiente')}</span></div><div class="s">Revisión del taller: ${e(String(plan.sourceRevision))}${gaps?`<ul>${gaps}</ul>`:''}${plan.pendingItems?.length?`<small class="mut">${e(String(plan.pendingItems.length))} ítem(s) esperan revisión docente; no se agregan al refuerzo hasta quedar confirmados.</small>`:''}</div>${learningProgress}${openChat}${chat}</div></div>`;
+ }).join('')}</div>${paging}`);
 }
 function courseGrades(resource,sections){
  if(!sections.length)return UI.card('Nota de asignatura',resource?.metadataError?
@@ -125,6 +141,8 @@ App.reg('estudiante','profile',{
  icon:'chart',
  nav:1,
  order:2,
+ mountOnChange:true,
+ mountContextKey:()=>academic.selected()?.enrollment_id||'sin-seleccion',
  mount(){
   App.loadStudentProfile();
  },
@@ -134,30 +152,27 @@ App.reg('estudiante','profile',{
   const resource=resources.get(profileKey());
   const secs=resource?.sections||[];
   const selected=academic.selected(),subjId=selected?.subject_id;
-  const serverRec=resource?.profile?.recommendation;
+  const suggested=(resource?.profile?.insight?.recommendations||[]).find(item=>item.target==='STUDENT');
+  const serverRec=resource?.profile?.recommendation|| (suggested?{text:suggested.suggestedAction}:null);
   const pr=subjId?Q.profile(me.id,subjId):[],rec=serverRec?.text?serverRec:{text:resource?.loading?'Consultando tus recomendaciones…':'Aún no hay una recomendación disponible.'};
   const mastery=resource?.profile?.profile?.competencies;
   const progress=Array.isArray(mastery)?mastery.map(item=>({comp:{name:item.competencyName||item.competencyCode},level:item.status==='CONFIRMED_TEACHER'?item.currentLevel:null,
    pendingLevel:item.status==='AI_PROPOSAL_PENDING'?item.currentLevel:null,independent:Number(item.independentEvidenceCount||0)>0,levelForUi:item.currentLevel,status:item.status})):pr;
   const sectionId=selected?.section_id;
   const myEv=Q.evOf(x=>sectionId!=null&&x.studentId===me.id&&x.review?.status!=='dis'&&Q.asg(x.assignmentId)?.sectionId===sectionId);
-  const mySes=(s.sessions||[]).filter(x=>{
-   const assignment=Q.asg(x.assignmentId),sectionId=assignment?.sectionId||resource?.assignmentSections[x.assignmentId];
-   return x.studentId===me.id&&selected?.section_id===sectionId;
-  });
-  const totH=U.sum(mySes.map(x=>x.tH||0)),totA=U.sum(mySes.map(x=>x.tA||0));
-  const nextAsg=(s.assignments||[]).find(a=>a.sectionId===selected?.section_id&&a.status==='Publicado');
+  const summary=resource?.profile?.profile?.summary,totH=summary?.totalHints??null,totA=summary?.totalAttempts??null;
+  const nextAsg=(resource?.assignments||[]).find(a=>a.session_status!=='COMPLETED')||(resource?.assignments||[])[0];
 
   return UI.page('Mi perfil de aprendizaje','Qué estás desarrollando, con qué evidencias y cuál es el siguiente paso.',
   `<div style="margin-bottom:14px">${academic.selector()}</div>
    ${selected?`<div class="mut" data-testid="student-profile-context">${e(academic.label(selected))}</div>`:''}
-   <div class="row" style="margin:8px 0 14px"><span class="sp"></span>${UI.btn('Actualizar','profileRetry',{kind:'sec',size:'sm',disabled:resource?.loading})}<span class="tag gr">Intentos totales: ${totA}</span><span class="tag gr">Ayudas recibidas: ${totH}</span></div>
+   <div class="row" style="margin:8px 0 14px"><span class="sp"></span>${UI.btn('Actualizar','profileRetry',{kind:'sec',size:'sm',disabled:resource?.loading})}<span class="tag gr">Intentos totales: ${totA==null?'—':totA}</span><span class="tag gr">Ayudas recibidas: ${totH==null?'—':totH}</span></div>
   ${!selected?(enrollmentState.status==='error'?`${UI.callout('No fue posible consultar tus matrículas; no se puede confirmar que estén vacías.','warn','alert')}${UI.btn('Reintentar','profileRetry',{kind:'sec',size:'sm'})}`:
    ['idle','loading'].includes(enrollmentState.status)?UI.loading('Consultando tus matrículas…'):
    UI.empty(academic.rows().length?'Selecciona una materia y su período para consultar un perfil aislado.':'No hay matrículas disponibles para esta cuenta.','book')):''}
   ${resource?.profileError?`<div role="alert">${e(resource.profileError)} ${UI.btn('Reintentar','profileRetry',{kind:'sec',size:'sm'})}</div>`:''}
   ${resource?.metadataError&&secs.length?`<div role="alert" data-profile-sections-error>${e(resource.metadataError)} ${UI.btn('Reintentar','profileRetry',{kind:'sec',size:'sm'})}</div>`:''}
-  <div class="card" style="border-color:var(--brand)"><div class="row"><div><span class="tag">Siguiente recomendación</span><h3 style="margin:6px 0 2px">${e(rec.text)}</h3><small class="mut">La nota numérica no reemplaza tu perfil de aprendizaje.</small></div><span class="sp"></span>${nextAsg?UI.btn('Ir a practicar','estOpenWs',{icon:'play',data:{aid:nextAsg.id}}):''}</div></div>
+  <div class="card" style="border-color:var(--brand)"><div class="row"><div><span class="tag">Siguiente recomendación</span><h3 style="margin:6px 0 2px">${e(rec.text)}</h3><small class="mut">La nota numérica no reemplaza tu perfil de aprendizaje.</small></div><span class="sp"></span>${nextAsg?UI.btn('Ir a practicar','estOpenWs',{icon:'play',data:{aid:nextAsg.assignment_id}}):''}</div></div>
   ${officialGrades(resource)}
   ${remediationPlans(resource)}
   ${courseGrades(resource,secs.filter(section=>section.subjectId===subjId))}
@@ -180,8 +195,35 @@ App.reg('estudiante','profile',{
 }});
 App.act('profSub',el=>{App.ui.f.psub=el.value;App.refresh()});
 App.act('profileRetry',()=>App.loadStudentProfile(true));
+App.act('profileGradesMore',async()=>{
+ const key=profileKey(),resource=resources.get(key),page=resource?.gradesPage;
+ if(!resource||!page?.hasMore||resource.gradesMoreLoading)return;
+ resource.gradesMoreLoading=true;resource.gradesMoreError='';refreshProfile(key);
+ try{
+  const query=new URLSearchParams({sectionId:resource.enrollment.section_id,limit:String(page.limit||20),cursor:page.nextCursor});
+  const response=await App.api.get('/api/v1/evaluator/my-grades?'+query,{routeScoped:true});
+  if(!response?.success||!Array.isArray(response.grades)||!response.page)throw new Error('La página de calificaciones no quedó confirmada.');
+  const known=new Set(resource.grades.map(grade=>grade.id));resource.grades.push(...response.grades.filter(grade=>!known.has(grade.id)));
+  resource.gradesPage=response.page;
+ }catch(error){resource.gradesMoreError=error.message||'No fue posible cargar más calificaciones.'}
+ finally{resource.gradesMoreLoading=false;refreshProfile(key)}
+});
+App.act('profilePlansRetry',()=>loadRemediationPlans(resources.get(profileKey())));
+App.act('profilePlansMore',()=>{const resource=resources.get(profileKey()),cursor=resource?.plansPage?.nextCursor;if(cursor)loadRemediationPlans(resource,cursor)});
+App.act('profileOpenRemediation',async el=>{
+ const key=profileKey(),resource=resources.get(key),plan=(resource?.remediationPlans||[]).find(item=>item.id===el.dataset.planId);
+ if(!plan||plan.chatLoading)return;
+ plan.chatLoading=true;plan.chatError='';refreshProfile(key);
+ try{
+  const result=await App.api.get('/api/v1/remediation/plans/'+encodeURIComponent(plan.id),{routeScoped:true});
+  if(!result?.success||result.plan?.id!==plan.id)throw new Error('No fue posible confirmar el historial de esta conversación.');
+  plan.tutorHistory=Array.isArray(result.plan.tutorHistory)?result.plan.tutorHistory:[];
+  plan.chatOpen=true;
+ }catch(error){plan.chatError=error.message||'No fue posible cargar la conversación.'}
+ finally{plan.chatLoading=false;refreshProfile(key)}
+});
 App.act('remTutorTurn',async(data,form)=>{
- const resource=resources.get(profileKey()),plan=(resource?.profile?.remediationPlans||[]).find(item=>item.id===data.planId);
+ const resource=resources.get(profileKey()),plan=(resource?.remediationPlans||[]).find(item=>item.id===data.planId);
  const message=String(data.studentMessage||'').trim();
  if(!plan||!(['ACTIVE','AWAITING_APPROVAL'].includes(plan.status)||(plan.status==='WAITING_REVIEW'&&Array.isArray(plan.gaps)&&plan.gaps.length>0))){UI.toast('Este plan no tiene una brecha confirmada disponible para conversar con el tutor.','err');return}
  if(!message){UI.toast('Escribe una duda o respuesta para Daniela.','err');return}

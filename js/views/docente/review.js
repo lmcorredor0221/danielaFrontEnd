@@ -4,7 +4,8 @@ const e=U.esc,S=()=>App.S(),Q=App.q;
 const labels={PENDING_REVIEW:'Pendiente de revisión',FAILED_TECHNICAL:'Fallo técnico',APPROVED:'Aprobada',MODIFIED:'Corregida',PUBLISHED:'Publicada',CONFIRMED:'Confirmada'};
 const key=()=>{const sec=Q.sectionOfTeacher();return 'teacher_reviews_'+S().session.tenantId+'_'+App.me('docente').id+'_'+(sec?.id||'none')};
 const cache=()=>App.store.server.get(key());
-const evaluation=id=>(cache().data?.evaluations||[]).find(row=>row.id===id);
+const reviewDetails=new Map(),detailRequests=new Map(),detailErrors=new Map();
+const evaluation=id=>reviewDetails.get(id);
 const remediationKey=studentId=>'teacher_remediation_'+S().session.tenantId+'_'+App.me('docente').id+'_'+studentId;
 const recoveryKey=sessionId=>'teacher_recovery_'+S().session.tenantId+'_'+App.me('docente').id+'_'+sessionId;
 function mathClarificationContext(row){
@@ -38,16 +39,51 @@ const point=value=>value==null?'Pendiente':e(String(value));
 let reviewLoading=false;
 async function loadReviews(force=false){
  if(reviewLoading||(!force&&['loading','success','error'].includes(cache().status)))return;
- reviewLoading=true;App.store.server.loading(key());App.refresh();
+ reviewLoading=true;if(force){reviewDetails.clear();detailRequests.clear();detailErrors.clear()}App.store.server.loading(key());App.refresh();
  try{
   await App.loadTeacherTutorContext(force);
-  const sec=Q.sectionOfTeacher();if(!sec){App.store.server.set(key(),{evaluations:[],interventions:[],mathTraces:[]});return}
+  const sec=Q.sectionOfTeacher();if(!sec){App.store.server.set(key(),{evaluations:[],interventions:[],mathTraces:[],supportLoading:false,supportReady:true});return}
   const target=key();App.store.server.loading(target);
-  const [reviews,interventions,mathTraces]=await Promise.all([App.api.get('/api/v1/evaluator/reviews/section/'+encodeURIComponent(sec.id)),
-   App.api.get('/api/v1/tutor/interventions'),App.api.get('/api/v1/tutor/math-traces?sectionId='+encodeURIComponent(sec.id))]);
-  App.store.server.set(target,{evaluations:reviews.evaluations||[],interventions:(interventions.interventions||[]).filter(row=>row.status==='OPEN'),mathTraces:mathTraces.traces||[]});
+  const reviews=await App.api.get('/api/v1/evaluator/reviews/section/'+encodeURIComponent(sec.id)+'?limit=20',{routeScoped:true});
+  App.store.server.set(target,{evaluations:reviews.evaluations||[],page:reviews.page||null,interventions:[],mathTraces:[],supportLoading:false,supportReady:false});
+  loadReviewSupport(sec.id,target);
  }catch(error){App.store.server.error(key(),error)}
  finally{reviewLoading=false;App.refresh()}
+}
+async function loadReviewSupport(sectionId,target=key()){
+ const current=App.store.server.get(target).data;if(!current||current.supportLoading)return;
+ App.store.server.set(target,{...current,supportLoading:true,supportError:null});App.refresh();
+ const [interventions,mathTraces]=await Promise.allSettled([
+  App.api.get('/api/v1/tutor/interventions',{routeScoped:true}),
+  App.api.get('/api/v1/tutor/math-traces?sectionId='+encodeURIComponent(sectionId),{routeScoped:true})
+ ]);
+ const latest=App.store.server.get(target).data||{};
+ App.store.server.set(target,{...latest,supportLoading:false,supportReady:true,
+  interventions:interventions.status==='fulfilled'?(interventions.value.interventions||[]).filter(row=>row.status==='OPEN'):[],
+  mathTraces:mathTraces.status==='fulfilled'?(mathTraces.value.traces||[]):[],
+  supportError:[interventions,mathTraces].some(result=>result.status==='rejected')?'No fue posible cargar todos los recursos auxiliares de revisión.':null});
+ App.refresh();
+}
+async function loadReviewDetail(id,force=false){
+ if(!id||detailRequests.has(id)||(!force&&reviewDetails.has(id)))return detailRequests.get(id);
+ detailErrors.delete(id);
+ const pending=App.api.get('/api/v1/evaluator/evaluations/'+encodeURIComponent(id),{routeScoped:true})
+  .then(result=>{if(!result?.success||result.evaluation?.id!==id)throw new Error('El servidor no confirmó el detalle de la evaluación.');reviewDetails.set(id,result.evaluation);detailErrors.delete(id);return result.evaluation})
+  .catch(error=>{detailErrors.set(id,error?.message||'No fue posible cargar esta evaluación.');return null})
+  .finally(()=>{detailRequests.delete(id);App.refresh()});
+ detailRequests.set(id,pending);App.refresh();return pending;
+}
+async function loadMoreReviews(){
+ const state=cache(),page=state.data?.page;if(!page?.hasMore||state.data.pageLoading)return;
+ App.store.server.set(key(),{...state.data,pageLoading:true,pageError:null});App.refresh();
+ try{
+  const query=new URLSearchParams({limit:String(page.limit||20),cursor:page.nextCursor});
+  const result=await App.api.get('/api/v1/evaluator/reviews/section/'+encodeURIComponent(Q.sectionOfTeacher()?.id||'')+'?'+query,{routeScoped:true});
+  if(!Array.isArray(result?.evaluations)||!result.page)throw new Error('La página de evaluaciones no quedó confirmada.');
+  const current=cache().data||{},known=new Set((current.evaluations||[]).map(row=>row.id));
+  App.store.server.set(key(),{...current,evaluations:[...(current.evaluations||[]),...result.evaluations.filter(row=>!known.has(row.id))],page:result.page,pageLoading:false,pageError:null});
+ }catch(error){const current=cache().data||{};App.store.server.set(key(),{...current,pageLoading:false,pageError:error.message||'No fue posible cargar más evaluaciones.'})}
+ App.refresh();
 }
 App.loadTeacherReviews=loadReviews;
 App.reg('docente','review',{label:'nav.review',icon:'eye',nav:1,order:7,mount(){loadReviews()},render(){
@@ -56,20 +92,28 @@ App.reg('docente','review',{label:'nav.review',icon:'eye',nav:1,order:7,mount(){
  if(state.status==='error')return UI.page('Revisión docente','',UI.callout(e(state.error?.message||'No se pudo cargar la bandeja.'),'err'),UI.btn('Reintentar','rvRefresh'));
  if(state.status!=='success')return UI.page('Revisión docente','',UI.loading('Cargando evaluaciones e intervenciones…'));
  const route=App.parse(),routeSelection=rows.find(row=>row.id===route.param&&(!route.subparam||row.assignmentId===route.subparam));
- const selected=routeSelection||rows.find(row=>row.id===App.ui.f.rv)||rows[0];
- const inbox=UI.card('Intervenciones pendientes',interventions.length?'<div class="list">'+interventions.map(row=>'<div class="li" data-intervention-id="'+e(row.id)+'"><div class="grow"><b>'+e(row.title||'Taller')+' · '+e(Q.user(row.studentId)?.name||row.studentId)+'</b><p>'+e(row.studentResponse||'Sin respuesta textual')+'</p>'+mathClarificationContext(row)+'<small>'+e(row.reason||'Requiere una decisión docente')+'</small></div>'+UI.btn('Resolver','rvResolve',{data:{id:row.id,testid:'intervention-resolve'}})+'</div>').join('')+'</div>':UI.empty('No hay intervenciones pendientes.'));
+ if(state.data&&!state.data.supportReady&&!state.data.supportLoading)loadReviewSupport(sec.id);
+ const selectedSummary=routeSelection||rows.find(row=>row.id===App.ui.f.rv)||rows[0],selectedId=selectedSummary?.id||route.param||'';
+ if(selectedId&&!reviewDetails.has(selectedId)&&!detailRequests.has(selectedId)&&!detailErrors.has(selectedId))loadReviewDetail(selectedId);
+ const selected=selectedId?reviewDetails.get(selectedId):null;
+ const supportError=state.data?.supportError?UI.callout(e(state.data.supportError),'warn','alert')+UI.btn('Reintentar recursos','rvSupportRetry',{kind:'sec',size:'sm'}):'';
+ const inboxBody=state.data?.supportLoading?UI.loading('Consultando intervenciones pendientes…'):interventions.length?'<div class="list">'+interventions.map(row=>'<div class="li" data-intervention-id="'+e(row.id)+'"><div class="grow"><b>'+e(row.title||'Taller')+' · '+e(Q.user(row.studentId)?.name||row.studentId)+'</b><p>'+e(row.studentResponse||'Sin respuesta textual')+'</p>'+mathClarificationContext(row)+'<small>'+e(row.reason||'Requiere una decisión docente')+'</small></div>'+UI.btn('Resolver','rvResolve',{data:{id:row.id,testid:'intervention-resolve'}})+'</div>').join('')+'</div>':UI.empty('No hay intervenciones pendientes.');
+ const inbox=UI.card('Intervenciones pendientes',supportError+inboxBody);
  const traceDetail=App.ui.mathTraceDetail?.sectionId===sec.id?App.ui.mathTraceDetail:null;
- const mathTraceCard=UI.card('Trazas de fallos matemáticos',mathTraces.length?'<div class="list">'+mathTraces.map(row=>'<div class="li" data-math-trace-id="'+e(row.traceId)+'"><div class="grow"><b>'+e(row.itemId)+' · intento '+e(String(row.attemptNumber))+'</b><p>'+e(row.traceId)+'</p><small>'+e(row.createdAt)+' · '+e(String(row.eventCount))+' eventos · revisión técnica: '+e(row.reviewStatus||'OPEN')+(row.truncated?' · traza truncada':'')+'</small></div>'+UI.btn('Ver etapas','rvMathTrace',{data:{id:row.traceId,section:sec.id,testid:'math-trace-open'}})+'</div>').join('')+'</div>':UI.empty('No hay fallos matemáticos retenidos para esta sección.'));
+ const traceBody=state.data?.supportLoading?UI.loading('Consultando trazas disponibles…'):mathTraces.length?'<div class="list">'+mathTraces.map(row=>'<div class="li" data-math-trace-id="'+e(row.traceId)+'"><div class="grow"><b>'+e(row.itemId)+' · intento '+e(String(row.attemptNumber))+'</b><p>'+e(row.traceId)+'</p><small>'+e(row.createdAt)+' · '+e(String(row.eventCount))+' eventos · revisión técnica: '+e(row.reviewStatus||'OPEN')+(row.truncated?' · traza truncada':'')+'</small></div>'+UI.btn('Ver etapas','rvMathTrace',{data:{id:row.traceId,section:sec.id,testid:'math-trace-open'}})+'</div>').join('')+'</div>':UI.empty('No hay fallos matemáticos retenidos para esta sección.');
+ const mathTraceCard=UI.card('Trazas de fallos matemáticos',supportError+traceBody);
  const traceReviewStatus=traceDetail?.review?.status||'OPEN';
  const traceReviewAction=traceReviewStatus==='OPEN'?UI.btn('Registrar revisión técnica','rvMathTraceReview',{data:{id:traceDetail?.trace.traceId,section:sec.id,status:'REVIEWED',testid:'math-trace-review'}})
   :traceReviewStatus==='REVIEWED'?UI.btn('Cerrar revisión técnica','rvMathTraceReview',{data:{id:traceDetail?.trace.traceId,section:sec.id,status:'CLOSED',testid:'math-trace-close'}})
   :'<span class="tag ok" data-testid="math-trace-closed">Cierre técnico registrado</span>';
  const mathTraceDetail=traceDetail?UI.card('Detalle de traza · '+e(traceDetail.trace.traceId),'<dl class="kv"><dt>Resultado</dt><dd>'+e(traceDetail.trace.terminalStatus)+'</dd><dt>Sesión / ítem</dt><dd>'+e(traceDetail.trace.binding.sessionId)+' / '+e(traceDetail.trace.binding.itemId)+'</dd><dt>Intento</dt><dd>'+e(String(traceDetail.trace.binding.attemptNumber))+'</dd><dt>Duración</dt><dd>'+e(String(traceDetail.trace.durationMs))+' ms</dd><dt>Revisión técnica</dt><dd data-testid="math-trace-review-status">'+e(traceReviewStatus)+'</dd></dl><ol data-testid="math-trace-events">'+(traceDetail.trace.events||[]).map(event=>'<li><b>'+e(event.stage)+' · '+e(event.event)+'</b> · '+e(String(event.elapsedMs))+' ms<pre>'+e(JSON.stringify(event.data||{},null,2))+'</pre></li>').join('')+'</ol><details><summary>Entrada privada para replay</summary><pre>'+e(JSON.stringify(traceDetail.replayInput||{},null,2))+'</pre></details><label>Nota técnica opcional (máximo 500 caracteres)<textarea data-testid=\"math-trace-review-note\" maxlength=\"500\" placeholder=\"Hallazgo técnico o motivo de cierre\">'+e(traceDetail.review?.note||'')+'</textarea></label><p>El registro técnico es independiente y no modifica respuestas ni calificaciones.</p>'+traceReviewAction+UI.btn('Exportar JSON','rvMathTraceExport',{kind:'sec',data:{id:traceDetail.trace.traceId,testid:'math-trace-export'}}),{sub:'Visible solo para el docente autorizado de esta sección.'}):'';
- const list=UI.card('Evaluaciones del taller',rows.length?'<div class="list">'+rows.map(row=>'<div class="li" data-evaluation-id="'+e(row.id)+'"><div class="grow"><b>'+e(Q.user(row.studentId)?.name||row.studentId)+'</b><div>'+e(row.workshopTitle||Q.ws(Q.asg(row.assignmentId)?.workshopId)?.title||'Taller')+'</div><small>'+e(labels[row.status]||row.status)+' · Revisión '+(row.revision??'—')+'</small></div>'+UI.btn('Abrir revisión','rvPick',{kind:'sec',size:'sm',data:{id:row.id,testid:'review-open'}})+'</div>').join('')+'</div>':UI.empty('Todavía no hay evaluaciones globales. Las entregas aparecerán cuando se procesen.'));
+ const paging=state.data?.page?.hasMore?`${state.data.pageError?`<div role="alert">${e(state.data.pageError)}</div>`:''}${UI.btn(state.data.pageLoading?'Cargando…':'Cargar más evaluaciones','rvMore',{kind:'sec',size:'sm',disabled:state.data.pageLoading})}`:'';
+ const list=UI.card('Evaluaciones del taller',rows.length?'<div class="list">'+rows.map(row=>'<div class="li" data-evaluation-id="'+e(row.id)+'"><div class="grow"><b>'+e(row.studentName||row.studentId)+'</b><div>'+e(row.workshopTitle||'Taller')+'</div><small>'+e(labels[row.status]||row.status)+' · Revisión '+(row.revision??'—')+'</small></div>'+UI.btn('Abrir revisión','rvPick',{kind:'sec',size:'sm',data:{id:row.id,testid:'review-open'}})+'</div>').join('')+'</div>'+paging:UI.empty('Todavía no hay evaluaciones globales. Las entregas aparecerán cuando se procesen.')+paging);
  if(selected){loadRemediationPlans(selected.studentId);loadRecovery(selected.sessionId)}
  const remediation=selected?App.store.server.get(remediationKey(selected.studentId)):null;
  const recovery=selected?App.store.server.get(recoveryKey(selected.sessionId)):null;
- return UI.page('Revisión docente',Q.secName(sec),inbox+mathTraceCard+mathTraceDetail+'<div class="split" style="margin-top:16px">'+list+(selected?renderEvaluation(selected,remediation,recovery):'')+'</div>',App.secSelector()+UI.btn('Actualizar bandeja','rvRefresh',{kind:'sec'}));
+ const detailPanel=selected?renderEvaluation(selected,remediation,recovery):selectedId?(detailRequests.has(selectedId)?UI.card('Detalle de evaluación',UI.loading('Consultando una evaluación…')):UI.card('Detalle de evaluación',UI.callout(e(detailErrors.get(selectedId)||'No fue posible consultar esta evaluación.'),'warn','alert')+UI.btn('Reintentar','rvDetailRetry',{kind:'sec',data:{id:selectedId}}))):'';
+ return UI.page('Revisión docente',Q.secName(sec),inbox+mathTraceCard+mathTraceDetail+'<div class="split" style="margin-top:16px">'+list+detailPanel+'</div>',App.secSelector()+UI.btn('Actualizar bandeja','rvRefresh',{kind:'sec'}));
 }});
 function renderEvaluation(row,remediationState,recoveryState){
  const proposal=row.proposal,qhelp=row.scoringPolicy==='QUESTION_HELP_V1',suggested=proposal?.publishedGradeExact??proposal?.suggestedScore??row.aiSuggestedScore;
@@ -124,6 +168,9 @@ async function postReview(row,action,payload){
  finally{App.ui.reviewBusy=false}
 }
 App.act('rvRefresh',()=>loadReviews(true));
+App.act('rvMore',()=>loadMoreReviews());
+App.act('rvDetailRetry',el=>loadReviewDetail(el.dataset.id,true));
+App.act('rvSupportRetry',()=>{const sec=Q.sectionOfTeacher();if(sec)loadReviewSupport(sec.id)});
 App.act('rvMathTrace',async el=>{
  const sectionId=el.dataset.section||Q.sectionOfTeacher()?.id;if(!sectionId)return;
  App.ui.mathTraceLoading=el.dataset.id;App.refresh();
@@ -147,7 +194,7 @@ App.act('rvMathTraceExport',el=>{
  const url=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=url;anchor.download='math-trace-'+detail.trace.traceId+'.json';anchor.click();
  setTimeout(()=>URL.revokeObjectURL(url),0);
 });
-App.act('rvPick',el=>{App.ui.f.rv=el.dataset.id;const row=evaluation(el.dataset.id);if(row){loadRemediationPlans(row.studentId);loadRecovery(row.sessionId,true);App.go('docente','review',row.id,row.assignmentId)}else App.refresh()});
+App.act('rvPick',el=>{App.ui.f.rv=el.dataset.id;const summary=(cache().data?.evaluations||[]).find(row=>row.id===el.dataset.id);if(summary){App.go('docente','review',summary.id,summary.assignmentId);loadReviewDetail(summary.id)}else App.refresh()});
 App.act('rvLoadRemediation',el=>loadRemediationPlans(el.dataset.student,true));
 App.act('rvLoadRecovery',el=>loadRecovery(el.dataset.session,true));
 App.act('rvRevertRecoveryCredit',el=>{
