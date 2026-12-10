@@ -167,7 +167,7 @@ App.reg('estudiante','workshop',{
   App.store.server.loading(key);
   try{
    const known=Q.sessionOf(App.me('estudiante').id,aid);
-   const available=await App.api.get('/api/v1/student/assignments');
+   const available=await App.api.get('/api/v1/student/assignments?assignmentId='+encodeURIComponent(aid),{routeScoped:true});
    const assignmentSession=available?.assignments?.find(row=>(row.assignment_id||row.assignmentId)===aid);
    const knownId=known?.id||assignmentSession?.session_id||assignmentSession?.sessionId;
    const existing=knownId?await App.api.get('/api/v1/tutor/sessions/'+encodeURIComponent(knownId)).catch(error=>{if(error.status===404)return null;throw error}):null;

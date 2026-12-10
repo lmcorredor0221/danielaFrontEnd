@@ -10,7 +10,7 @@ async function loadStudent(id,sectionId,force=false){
  App.store.server.loading(key);
  try{
   const [dashboard,insight]=await Promise.all([
-   App.api.get('/api/v1/evaluator/sections/'+encodeURIComponent(sectionId)+'/results'),
+   App.api.get('/api/v1/evaluator/sections/'+encodeURIComponent(sectionId)+'/results?studentId='+encodeURIComponent(id),{routeScoped:true}),
    App.api.get('/api/v1/insight/student/'+encodeURIComponent(id)+'?sectionId='+encodeURIComponent(sectionId)).catch(error=>({error:{message:error.message||'Perfil no disponible'}}))
   ]);
   const student=(dashboard.students||[]).find(row=>row.id===id);

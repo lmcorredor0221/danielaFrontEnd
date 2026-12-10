@@ -6,16 +6,11 @@ const tutorConfigKey=id=>'subject_tutor_config_'+S().session.tenantId+'_'+App.me
 const tutorSelectionKey=id=>`subjectTutorSelected:v1:${S().session.tenantId}:${App.me('docente')?.id||'docente'}:${id}`;
 const localGet=key=>{try{return localStorage.getItem(key)||''}catch{return ''}};
 const localSet=(key,value)=>{try{localStorage.setItem(key,value)}catch{}};
-let contextLoading=null,contextLoadingKey='',tutorConfigRequest=0,tutorConfigLoadingContext='',curriculumOfferingMode='LEGACY';
+let contextLoading=null,contextLoadingKey='',curriculumAccessLoading=null,curriculumAccessKey='',curriculumAccess=null,curriculumAccessRequest=0,curriculumLoading=new Map(),tutorConfigRequest=0,tutorConfigLoadingContext='',curriculumOfferingMode='LEGACY';
 let activeTutorId=null,activeTutorSubjectId=null,activeTutorConfig=null,activeTutorDraft={revision:0,baseVersionNumber:1,config:{}},activeTutorSources=[],activeTutorProfiles=[];
 let tutorLibrarySubjectId=null;
 let curriculumImportKey=0;
 const tutorLibraryKey=id=>`tutor_library_${S().session.tenantId}_${App.me('docente')?.id||'docente'}_${id}`;
-async function mapWithConcurrency(items,limit,mapper){
- const result=new Array(items.length);let next=0;
- await Promise.all(Array.from({length:Math.min(limit,items.length)},async()=>{while(true){const index=next++;if(index>=items.length)return;result[index]=await mapper(items[index],index)}}));
- return result;
-}
 async function loadTutorLibrary(force=false,cursor=''){
  try{await App.loadTeacherTutorContext(false)}catch(err){return}
  const subjectId=curSubId();if(!subjectId)return;
@@ -29,64 +24,119 @@ async function loadTutorLibrary(force=false,cursor=''){
 App.loadTeacherTutorContext=async function(force=false){
  const me=App.me('docente'),key='teacher_tutor_context_'+S().session.tenantId+'_'+me.id;
  const prior=App.store.server.get(key);
- if(!force&&prior.status==='success')return;
+ if(!force&&prior.status==='success'&&Date.now()-(prior.data?.loadedAt||0)<60000)return;
  if(!force&&prior.status==='error')throw prior.error;
  if(contextLoading&&contextLoadingKey===key)return contextLoading;
  App.store.server.loading(key);
  const request=(async()=>{
   try{
-   const [subjectData,sectionData,capabilities,offeringData]=await Promise.all([App.api.get('/api/v1/academic/subjects'),App.api.get('/api/v1/academic/sections'),App.api.get('/api/v1/academic/offering-capabilities'),App.api.get('/api/v1/academic/subject-offerings')]);
-   curriculumOfferingMode=capabilities.offeringMode||'LEGACY';
-   const offeringById=new Map((offeringData.offerings||[]).map(offering=>[offering.id,offering]));
+   const [subjectData,sectionData]=await Promise.all([
+    App.api.getResource('/api/v1/academic/subjects',{ttlMs:60000,force,routeScoped:true}),
+    App.api.getResource('/api/v1/academic/sections',{ttlMs:60000,force,routeScoped:true})
+   ]);
    const sections=(sectionData.sections||[]).filter(x=>(x.teacherId||x.teacher_id)===me.id).map(x=>{
     const schedule=typeof x.schedule==='string'?JSON.parse(x.schedule):x.schedule||{};
     return {...x,subjectId:x.subjectId||x.subject_id,offeringId:x.offeringId||x.offering_id||null,teacherId:x.teacherId||x.teacher_id,group:x.group||x.groupName||x.group_name,periodId:x.periodId||x.period_id,days:schedule.days||'',start:schedule.start||'',end:schedule.end||'',room:schedule.room||''};
    });
    const ids=new Set(sections.map(x=>x.subjectId)),subjects=(subjectData.subjects||[]).filter(x=>ids.has(x.id));
-   const scopeKeys=new Map();
-   for(const section of sections){
-    if(curriculumOfferingMode!=='LEGACY'&&!section.offeringId)throw new Error('La sección no tiene una edición académica asociada. Selecciona una sección vigente o solicita su configuración.');
-    if(curriculumOfferingMode!=='LEGACY'){
-     const offering=offeringById.get(section.offeringId);
-     const expectedStatus=curriculumOfferingMode==='PREPARING'?'PREPARING':'ACTIVE';
-     // A section remains visible during preparation, but its curriculum is not
-     // readable once the tenant gate is ACTIVE and this offering is PREPARING.
-     // Do not let that one expected 409 discard every section in the context.
-     if(!offering||offering.status!==expectedStatus)continue;
-    }
-    const scope={offeringMode:curriculumOfferingMode,...(curriculumOfferingMode==='LEGACY'?{}:{offeringId:section.offeringId})};
-    scopeKeys.set(`${section.subjectId}:${scope.offeringId||'legacy'}`,{subjectId:section.subjectId,...scope});
-   }
-   const curricula=await mapWithConcurrency([...scopeKeys.values()],2,async scope=>{
-    const query=new URLSearchParams({offeringMode:scope.offeringMode,...(scope.offeringId?{offeringId:scope.offeringId}:{})});
-    const [curriculumResult,competenciesResult]=await Promise.allSettled([App.api.get('/api/v1/academic/subjects/'+encodeURIComponent(scope.subjectId)+'/curriculum?'+query),App.api.get('/api/v1/academic/competencies?'+new URLSearchParams({subjectId:scope.subjectId,...(scope.offeringId?{offeringId:scope.offeringId}:{}),offeringMode:scope.offeringMode}))]);
-    const tag={subjectId:scope.subjectId,offeringId:scope.offeringId||null,offeringMode:scope.offeringMode};
-    if(curriculumResult.status==='rejected'||competenciesResult.status==='rejected')return {...tag,error:true};
-    const curriculum=curriculumResult.value,competencies=competenciesResult.value;
-    return { ...tag, competencies:(competencies.competencies||[]).map(x=>({...x,...tag,subjectId:x.subjectId||x.subject_id||scope.subjectId})), concepts:(curriculum.concepts||[]).map(x=>({...x,...tag,compId:x.competencyId||x.competency_id,name:x.text||x.name,desc:x.description||''})), objectives:(curriculum.objectives||[]).map(x=>({...x,...tag,compId:x.competencyId||x.competency_id})), criteria:(curriculum.criteria||[]).map(x=>({...x,...tag,compId:x.competencyId||x.competency_id,minIndependent:x.minIndependent??x.min_independent_achievements??2})) };
-   });
-   const loaded=curricula.filter(c=>!c.error),curriculumErrors=curricula.filter(c=>c.error).map(c=>({subjectId:c.subjectId,offeringId:c.offeringId,message:'No fue posible cargar el currículo y las competencias de esta edición.'}));
-   const comps=loaded.flatMap(c=>c.competencies),concepts=loaded.flatMap(c=>c.concepts),objectives=loaded.flatMap(c=>c.objectives),criteria=loaded.flatMap(c=>c.criteria);
-   const loadedScopeKeys=new Set(loaded.map(c=>`${c.subjectId}:${c.offeringId||'legacy'}`));
-   const belongsToLoadedScope=row=>loadedScopeKeys.has(`${row.subjectId}:${row.offeringId||'legacy'}`);
    App.mutate(s=>{
     s.sections=s.sections.filter(x=>x.teacherId!==me.id&&!sections.some(real=>real.id===x.id)).concat(sections);
     s.subjects=s.subjects.filter(x=>!ids.has(x.id)).concat(subjects);
-    s.competencies=s.competencies.filter(x=>!belongsToLoadedScope(x)).concat(comps);
-    s.concepts=(s.concepts||[]).filter(x=>!belongsToLoadedScope(x)).concat(concepts);
-    s.learningObjectives=(s.learningObjectives||[]).filter(x=>!belongsToLoadedScope(x)).concat(objectives);
-    s.achievementCriteria=(s.achievementCriteria||[]).filter(x=>!belongsToLoadedScope(x)).concat(criteria);
     if(!sections.some(x=>x.id===s.ctx.sectionId))s.ctx.sectionId=sections[0]?.id||null;
    },true);
-   App.store.server.set(key,{sections,subjects,curriculumErrors});App.refresh();
+   App.store.server.set(key,{sections,subjects,curriculumErrors:[],loadedAt:Date.now()});App.refresh();
   }catch(err){App.store.server.error(key,err);App.refresh();throw err}
   finally{if(contextLoadingKey===key){contextLoading=null;contextLoadingKey=''}}
  })();
  contextLoading=request;contextLoadingKey=key;
  return request;
 };
+App.loadTeacherCurriculumContext=async function(force=false,sectionId=null){
+ await App.loadTeacherTutorContext(false);
+ const me=App.me('docente'),tenantId=S().session.tenantId,section=(sectionId&&Q.section(sectionId))||Q.sectionOfTeacher();
+ if(!section)return false;
+ const subjectId=section.subjectId||section.subject_id,offeringId=section.offeringId||section.offering_id||null;
+ const accessKey=`${tenantId}:${me.id}`;
+ if(force){curriculumAccessRequest++;curriculumAccessLoading=null;curriculumAccess=null;curriculumAccessKey=''}
+ if(!curriculumAccess||curriculumAccessKey!==accessKey||Date.now()-(curriculumAccess.loadedAt||0)>=60000){
+  if(curriculumAccessLoading&&curriculumAccessKey===accessKey)await curriculumAccessLoading;
+  else{
+   curriculumAccessKey=accessKey;
+   const requestId=++curriculumAccessRequest;
+   const accessRequest=(async()=>{
+    const [capabilities,offerings]=await Promise.all([
+     App.api.getResource('/api/v1/academic/offering-capabilities',{ttlMs:60000,force,routeScoped:true}),
+     App.api.getResource('/api/v1/academic/subject-offerings',{ttlMs:60000,force,routeScoped:true})
+    ]);
+    const loaded={mode:capabilities.offeringMode||'LEGACY',offerings:new Map((offerings.offerings||[]).map(item=>[item.id,item])),loadedAt:Date.now()};
+    if(requestId===curriculumAccessRequest&&curriculumAccessKey===accessKey){curriculumAccess=loaded;curriculumOfferingMode=loaded.mode}
+   })();
+   curriculumAccessLoading=accessRequest;
+   try{await accessRequest}catch(error){if(requestId===curriculumAccessRequest)curriculumAccessLoading=null;throw error}
+   if(requestId===curriculumAccessRequest)curriculumAccessLoading=null;
+  }
+ }
+ if(curriculumAccessKey!==accessKey||!curriculumAccess)return false;
+ const mode=curriculumAccess.mode;
+ if(mode!=='LEGACY'&&!offeringId)throw new Error('La sección no tiene una edición académica asociada. Selecciona una sección vigente o solicita su configuración.');
+ if(mode!=='LEGACY'){
+  const offering=curriculumAccess.offerings.get(offeringId),expectedStatus=mode==='PREPARING'?'PREPARING':'ACTIVE';
+  if(!offering||offering.status!==expectedStatus)return false;
+ }
+ const scope={offeringMode:mode,...(mode==='LEGACY'?{}:{offeringId})};
+ const scopeKey=`${subjectId}:${scope.offeringId||'legacy'}:${mode}`,cacheKey=`teacher_curriculum_${tenantId}_${me.id}_${scopeKey}`;
+ const prior=App.store.server.get(cacheKey);
+ const snapshot=()=>({subjectId,offeringId:scope.offeringId||null,offeringMode:mode,
+  competencies:(S().competencies||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
+  concepts:(S().concepts||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
+  objectives:(S().learningObjectives||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
+  criteria:(S().achievementCriteria||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode)});
+ if(!force&&prior.status==='success'&&Date.now()-(prior.data?.loadedAt||0)<60000)return snapshot();
+ const loadingKey=`${tenantId}:${me.id}:${scopeKey}`;
+ if(curriculumLoading.has(loadingKey))return curriculumLoading.get(loadingKey);
+ const contextKey='teacher_tutor_context_'+tenantId+'_'+me.id;
+ const request=(async()=>{
+  App.store.server.loading(cacheKey);
+  try{
+   const query=new URLSearchParams({offeringMode:mode,...(scope.offeringId?{offeringId:scope.offeringId}:{})});
+   const [curriculum,competencies]=await Promise.all([
+    App.api.getResource('/api/v1/academic/subjects/'+encodeURIComponent(subjectId)+'/curriculum?'+query,{ttlMs:60000,force,routeScoped:true}),
+    App.api.getResource('/api/v1/academic/competencies?'+new URLSearchParams({subjectId,...(scope.offeringId?{offeringId:scope.offeringId}:{}),offeringMode:mode}),{ttlMs:60000,force,routeScoped:true})
+   ]);
+   const current=Q.sectionOfTeacher(),currentScope={subjectId:current?.subjectId||current?.subject_id,offeringId:current?.offeringId||current?.offering_id||null};
+   if(current?.id!==section.id||currentScope.subjectId!==subjectId||currentScope.offeringId!==offeringId){App.store.server.set(cacheKey,null,'idle');return null}
+   const tag={subjectId,offeringId:scope.offeringId||null,offeringMode:mode};
+   const comps=(competencies.competencies||[]).map(x=>({...x,...tag,subjectId:x.subjectId||x.subject_id||subjectId}));
+   const concepts=(curriculum.concepts||[]).map(x=>({...x,...tag,compId:x.competencyId||x.competency_id,name:x.text||x.name,desc:x.description||''}));
+   const objectives=(curriculum.objectives||[]).map(x=>({...x,...tag,compId:x.competencyId||x.competency_id}));
+   const criteria=(curriculum.criteria||[]).map(x=>({...x,...tag,compId:x.competencyId||x.competency_id,minIndependent:x.minIndependent??x.min_independent_achievements??2}));
+   const belongs=row=>row.subjectId===subjectId&&(row.offeringId||null)===(tag.offeringId||null)&&(row.offeringMode||mode)===mode;
+   App.mutate(s=>{
+    s.competencies=(s.competencies||[]).filter(x=>!belongs(x)).concat(comps);
+    s.concepts=(s.concepts||[]).filter(x=>!belongs(x)).concat(concepts);
+    s.learningObjectives=(s.learningObjectives||[]).filter(x=>!belongs(x)).concat(objectives);
+    s.achievementCriteria=(s.achievementCriteria||[]).filter(x=>!belongs(x)).concat(criteria);
+   },true);
+   const context=App.store.server.get(contextKey).data||{};
+   const errors=(context.curriculumErrors||[]).filter(x=>x.subjectId!==subjectId||(x.offeringId||null)!==(tag.offeringId||null));
+   App.store.server.set(contextKey,{...context,curriculumErrors:errors});
+   App.store.server.set(cacheKey,{subjectId,...scope,loadedAt:Date.now()});
+   App.refresh();return snapshot();
+  }catch(error){
+   const context=App.store.server.get(contextKey).data||{};
+   const message='No fue posible cargar el currículo y las competencias de esta edición.';
+   const errors=(context.curriculumErrors||[]).filter(x=>x.subjectId!==subjectId||(x.offeringId||null)!==(scope.offeringId||null));
+   errors.push({subjectId,offeringId:scope.offeringId||null,message});
+   App.store.server.set(contextKey,{...context,curriculumErrors:errors});
+   App.store.server.error(cacheKey,error);App.refresh();throw error;
+  }finally{curriculumLoading.delete(loadingKey)}
+ })();
+ curriculumLoading.set(loadingKey,request);
+ App.refresh();
+ return request;
+};
 async function loadTutorConfig(force,tutorId){
- try{await App.loadTeacherTutorContext(force)}catch(err){UI.toast(err.message||'No fue posible cargar las asignaturas docentes.','err');return}
+ try{await App.loadTeacherTutorContext(false)}catch(err){UI.toast(err.message||'No fue posible cargar las asignaturas docentes.','err');return}
  const id=curSubId(),key=tutorConfigKey(id),cache=App.store.server.get(key);
  if(!id)return;
  if(!force&&cache.status==='success'&&(!tutorId||activeTutorId===tutorId))return;
@@ -125,7 +175,7 @@ App.loadSubjectTutorConfig=loadTutorConfig;
 let semanticPoll;
 async function loadCourseSources(force=false){
  clearTimeout(semanticPoll);
- try{await App.loadTeacherTutorContext(force)}catch(err){UI.toast(err.message||'No fue posible cargar las materias docentes.','err');return}
+ try{await App.loadTeacherTutorContext(false)}catch(err){UI.toast(err.message||'No fue posible cargar las materias docentes.','err');return}
  const subjectId=curSubId();if(!subjectId)return;
  const key=`course_knowledge_${S().session.tenantId}_${subjectId}`,cache=App.store.server.get(key);
  if(!force&&['loading','success','error'].includes(cache.status))return;
@@ -161,8 +211,8 @@ async function saveTutorConfig(patch){
  finally{App.ui.f.tutorSavePending=false;if(App.parse().param===profileId)App.refresh()}
 }
 
-App.reg('docente','pedagogy',{label:'nav.pedagogy',icon:'book',nav:1,order:5,mount(){
- Promise.resolve(App.loadTeacherTutorContext()).then(()=>App.loadWorkshopsData()).catch(()=>{});
+App.reg('docente','pedagogy',{label:'nav.pedagogy',icon:'book',nav:1,order:5,mountOnChange:true,mountContextKey:()=>Q.sectionOfTeacher()?.id||'sin-seccion',mount(){
+ Promise.resolve(App.loadTeacherTutorContext()).then(()=>Promise.all([App.loadTeacherCurriculumContext(),App.loadWorkshopsData()])).catch(()=>{});
 },render(){
  const s=S(),sec=Q.sectionOfTeacher(),subId=sec?.subjectId,sub=Q.subject(subId);
  if(!sec||!sub)return UI.page('Catálogo pedagógico','',UI.empty('No hay una sección docente cargada. Vuelve a Mis secciones para seleccionar una asignatura.'));
@@ -170,8 +220,9 @@ App.reg('docente','pedagogy',{label:'nav.pedagogy',icon:'book',nav:1,order:5,mou
  const scope=currentCurriculumScope(),comps=s.competencies.filter(c=>c.subjectId===sub.id&&curriculumScopeMatches(c,scope));
  const library=App.ui.f.workshopLibrary,teacherId=App.me('docente')?.id||'',tenantId=s.session.tenantId;
  const contextCache=App.store.server.get('teacher_tutor_context_'+tenantId+'_'+teacherId);
+ const curriculumCache=App.store.server.get(`teacher_curriculum_${tenantId}_${teacherId}_${sub.id}:${scope.offeringId||'legacy'}:${scope.offeringMode}`);
  const contextError=(contextCache.data?.curriculumErrors||[]).find(error=>error.subjectId===scope.subjectId&&(error.offeringId||null)===(scope.offeringId||null));
- const curriculumNotice=contextError?`${UI.callout(e(contextError.message),'warn','alert')}${UI.btn('Reintentar currículo','teacherCurriculumRetry',{kind:'sec',size:'sm'})}`:'';
+ const curriculumNotice=contextError?`${UI.callout(e(contextError.message),'warn','alert')}${UI.btn('Reintentar currículo','teacherCurriculumRetry',{kind:'sec',size:'sm'})}`:curriculumCache.status==='loading'?UI.loading('Cargando el currículo de esta edición…'):'';
  const concepts=(s.concepts||[]).filter(c=>c.subjectId===sub.id&&curriculumScopeMatches(c,scope));
  const objs=(s.learningObjectives||[]).filter(o=>o.subjectId===sub.id&&curriculumScopeMatches(o,scope));
  const crits=(s.achievementCriteria||[]).filter(a=>a.subjectId===sub.id&&curriculumScopeMatches(a,scope));
@@ -223,7 +274,7 @@ App.reg('docente','pedagogy',{label:'nav.pedagogy',icon:'book',nav:1,order:5,mou
     {k:'prm',l:'PromptSpecification',n:wss.length}],'comp')}
    ${tab==='comp'?compTab:tab==='con'?conceptTab:tab==='obj'?objTab:tab==='src'?srcTab:promptTab}`);
 }});
-App.act('teacherCurriculumRetry',()=>App.loadTeacherTutorContext(true).catch(()=>{}));
+App.act('teacherCurriculumRetry',()=>App.loadTeacherCurriculumContext(true).catch(()=>{}));
 
 const TUTOR_TABS=[['configuracion','Configuración'],['fuentes','Fuentes'],['estudiantes','Estudiantes'],['seguimiento','Seguimiento'],['prueba','Prueba y activación']];
 function tutorTabMarkup(profileId,current){return `<div class="tutor-tabs" role="tablist" aria-label="Secciones del tutor" id="tutor-tabs">${TUTOR_TABS.map(([key,label])=>`<button type="button" role="tab" id="tutor-tab-${key}" aria-controls="tutor-panel-${key}" aria-selected="${current===key}" tabindex="${current===key?'0':'-1'}" class="tab ${current===key?'on':''}" data-act="pedTutorTab" data-id="${e(profileId)}" data-tab="${key}">${label}</button>`).join('')}</div><label class="tutor-mobile-nav"><span>Sección del tutor</span><select data-chg="pedTutorTabSelect" data-profile-id="${e(profileId)}">${TUTOR_TABS.map(([key,label])=>`<option value="${key}" ${current===key?'selected':''}>${label}</option>`).join('')}</select></label>`}
@@ -477,7 +528,7 @@ function openCurriculumProposalReview(importData){
   const subjectId=curSubId();
   if(subjectId!==importData.subjectId||!sameCurriculumScope(importData.scope,currentCurriculumScope())){UI.toast('La materia, sección o período cambió mientras revisabas el programa. No se aplicó la propuesta; vuelve a cargarla desde el contexto actual.','err');return false}
   const result=await App.api.post('/api/v1/academic/subjects/'+encodeURIComponent(importData.subjectId)+'/curriculum/import/proposals',{...curriculumScopeBody(importData.scope),competencies,concepts,objectives,criteria},{timeout:30000});
-  await App.loadTeacherTutorContext(true);
+  await App.loadTeacherCurriculumContext(true);
   UI.toast(`Catálogo actualizado: ${result.createdCounts.competencies} competencias, ${result.createdCounts.concepts} conceptos, ${result.createdCounts.objectives} objetivos y ${result.createdCounts.criteria} criterios.`);
   return true;
  }});
@@ -847,7 +898,7 @@ App.act('pedAddSrc',openCourseSourceModal);
 App.act('pedSourcePickFile',()=>document.getElementById('ped-src-file')?.click());
 
 document.addEventListener('change',ev=>{
- if(ev.target&&ev.target.id==='ctx-sec'&&['pedagogy','knowledge'].includes(App.parse().key)){setTimeout(()=>{if(App.parse().key==='knowledge')loadCourseSources(true);else App.loadTeacherTutorContext(true).catch(()=>{})},0)}
+ if(ev.target&&ev.target.id==='ctx-sec'&&['pedagogy','knowledge'].includes(App.parse().key)){setTimeout(()=>{if(App.parse().key==='knowledge')loadCourseSources(true);else Promise.all([App.loadTeacherCurriculumContext(true),App.loadWorkshopsData()]).catch(()=>{})},0)}
  if(ev.target&&ev.target.id==='ped-src-file'&&ev.target.files&&ev.target.files[0]){
   handlePedSourceFile(ev.target.files[0]);
   ev.target.value='';

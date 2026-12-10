@@ -2,6 +2,7 @@
 (()=>{
 const e=U.esc,S=()=>App.S(),$=s=>document.querySelector(s);
 const ROLES=['admin','docente','estudiante'];
+let pendingViewRole='';
 
 function navBadge(role,k,s,unread,sec){
  if(k==='notifs'&&unread)return `<span class="tag err cnt">${unread}</span>`;
@@ -71,14 +72,33 @@ App.refresh=function(){
  if(s.brand.favicon&&/^data:image\//.test(s.brand.favicon)){if(!favicon){favicon=document.createElement('link');favicon.rel='icon';favicon.dataset.brandIcon='true';document.head.append(favicon)}favicon.href=s.brand.favicon}else if(favicon)favicon.remove();
  document.documentElement.lang=s.lang;
  let key;
- if(App.ui.authLanding||!s.session.auth){App.ui.lastKey='login';$('#root').innerHTML=U.html`${U.raw(App.loginView())}`}
+ if(App.ui.authLanding||!s.session.auth){if(prevKey&&prevKey!=='login')App.api?.cancelRouteRequests?.();App.ui.lastKey='login';$('#root').innerHTML=U.html`${U.raw(App.loginView())}`}
  else{
   const role=s.session.role;
-  if(p.role!==role||!App.routes[role][p.key]){return App.go(role,App.START[role])}
+  if(p.role!==role){return App.go(role,App.START[role])}
+  if(!App.routes[role][p.key]){
+   if(!App.routeViewsLoaded?.has(role)){
+    $('#root').innerHTML=U.html`${U.raw(UI.page('Preparando Daniela','Cargando las herramientas de tu perfil.',App.routeViewsLoadError?`${UI.callout(e(App.routeViewsLoadError.message||'No se pudieron cargar las pantallas.'),'err','alert')}${UI.btn('Reintentar','routeViewsRetry',{kind:'sec'})}`:UI.loading('Preparando tu espacio…')))}`;
+    if(!App.routeViewsLoadError&&pendingViewRole!==role){
+     pendingViewRole=role;
+     App.loadRoleViews(role).then(()=>{pendingViewRole='';App.refresh()}).catch(()=>{pendingViewRole='';App.refresh()});
+    }
+    return;
+   }
+   return App.go(role,App.START[role]);
+  }
   key=role+'/'+p.key+'/'+(p.param||'');
+   if(prevKey&&prevKey!==key)App.api?.cancelRouteRequests?.();
   $('#root').innerHTML=U.html`${U.raw(shell(role,p.key,p.param))}`;
   App.ui.lastKey=key;
-  const d=App.routes[role][p.key];if(d.mount)d.mount(p.param);
+  const d=App.routes[role][p.key];
+  if(d.mount){
+   const session=S().session||{},mountContext=typeof d.mountContextKey==='function'?d.mountContextKey(p.param):'';
+   const mountKey=`${key}|${session.tenantId||''}|${session.userId||''}|${mountContext||''}`;
+   const contextChanged=d.mountOnChange&&prevKey===key&&App.ui.lastMountKey&&App.ui.lastMountKey!==mountKey;
+   if(contextChanged)App.api?.cancelRouteRequests?.();
+   if(!d.mountOnChange||prevKey!==key||App.ui.lastMountKey!==mountKey){d.mount(p.param);App.ui.lastMountKey=mountKey}
+  }
  }
  const v2=$('#view');if(v2&&prevKey===App.ui.lastKey)v2.scrollTop=prevTop;
  document.querySelectorAll('.chat').forEach(c=>{const state=c.id?chatTops[c.id]:null;UI.restoreChatPosition(c,prevKey===App.ui.lastKey?state:null,c.dataset.keep)});
@@ -91,6 +111,12 @@ App.refresh=function(){
   if(refreshPending){refreshPending=false;queueMicrotask(()=>App.refresh())}
  }
 };
+App.act('routeViewsRetry',async()=>{
+ const role=S().session?.role;if(!ROLES.includes(role)||pendingViewRole)return;
+ App.routeViewsLoadError=null;pendingViewRole=role;
+ try{await App.loadRoleViews(role)}catch{}
+ finally{pendingViewRole='';App.refresh()}
+});
 
 /* ---- Delegación de eventos ---- */
 document.addEventListener('click',ev=>{
@@ -331,6 +357,7 @@ App.initSession = async () => {
    const me = await App.api.get('/api/v1/auth/me');
    const role = me && me.role;
    if (me && me.id && me.tenantId && ROLES.includes(role)) {
+    await App.loadRoleViews?.(role);
     App.mutate(s => {
      s.session.auth = true;
      s.session.role = role;

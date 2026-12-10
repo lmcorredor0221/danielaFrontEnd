@@ -123,7 +123,8 @@ App.act('assessmentPolicySave',async(data,form)=>{
  finally{delete form.dataset.saving;button.disabled=false}
 });
 
-const academicKey=()=> 'academic_'+S().session.tenantId+'_'+App.me(S().session.role)?.id;
+const academicKey=(tab=UI.tabOf('ac','sec'))=> 'academic_'+S().session.tenantId+'_'+App.me(S().session.role)?.id+'_'+tab;
+const academicSummaryKey=()=> 'academic_summary_'+S().session.tenantId+'_'+App.me(S().session.role)?.id;
 const rolloverScope=()=>({tenantId:S().session.tenantId,userId:S().session.userId});
 const rolloverCacheKey=()=>App.store.scopedKey('academic-rollover',rolloverScope());
 const rolloverOfferingsKey=()=>App.store.scopedKey('academic-rollover-offerings',rolloverScope());
@@ -200,78 +201,50 @@ function renderRolloverPanel(s){
   <fieldset style="margin:14px 0;padding:12px;border:1px solid var(--border);border-radius:10px"><legend>Recursos que se copiarán</legend><div class="grid g3">${flags.map(([key,label])=>`<label class="row" style="gap:8px"><input type="checkbox" data-in="rolloverSelectionChange" data-key="${key}" ${selections[key]?'checked':''}> ${e(label)}</label>`).join('')}</div></fieldset>
   <div class="row">${UI.btn('Generar vista previa','academicRolloverPreview',{icon:'eye',kind:'sec',dis:!selectedSource||!selectedTarget||selectedSource===selectedTarget})}<span class="mut">La vista previa no ejecuta la copia.</span></div>${preview}`);
 }
+const academicTabData={fac:['faculties','subjects'],per:['periods','sections'],sub:['faculties','subjects','sections'],sec:['subjects','sections','periods','enrollments','users'],enr:['subjects','sections','enrollments','users']};
+const academicEndpoints={faculties:'/api/v1/academic/faculties',subjects:'/api/v1/academic/subjects',sections:'/api/v1/academic/sections',periods:'/api/v1/academic/periods',enrollments:'/api/v1/academic/enrollments',users:'/api/v1/academic/users'};
+const academicSummaryPending=new Map();
+async function loadAcademicSummary(force=false){
+ const key=academicSummaryKey(),state=App.store.server.get(key);
+ if(!force&&state.status==='success'&&Date.now()-state.updatedAt<30000)return state.data;
+ if(!force&&state.status==='error')return null;
+ if(academicSummaryPending.has(key))return academicSummaryPending.get(key);
+ const pending=App.api.getResource('/api/v1/academic/dashboard-summary',{ttlMs:30000,force})
+  .then(result=>{if(!result?.summary)throw new Error('El resumen académico no quedó confirmado.');App.store.server.set(key,result.summary);if(App.parse().role==='admin'&&App.parse().key==='academic')App.refresh();return result.summary})
+  .catch(error=>{App.store.server.error(key,error);return null}).finally(()=>{if(academicSummaryPending.get(key)===pending)academicSummaryPending.delete(key)});
+ academicSummaryPending.set(key,pending);return pending;
+}
+const academicRequestEpoch=new Map();
 App.loadAcademicData = async (force=false) => {
  if (!App.api || typeof App.api.get !== 'function') return;
- const key=academicKey(),owner=S();
- if(!force&&['loading','success','error'].includes(App.store.server.get(key).status))return;
- App.store.server.loading(key);
+ const tab=UI.tabOf('ac','sec'),datasets=academicTabData[tab];
+ if(!datasets)return;
+ const key=academicKey(tab),owner=S(),cache=App.store.server.get(key);
+ if(!force&&(cache.status==='loading'||cache.status==='error'||(cache.status==='success'&&Date.now()-cache.updatedAt<30000)))return;
+ if(force){App.api.invalidateResourceCache?.();for(const other of Object.keys(academicTabData))if(other!==tab){const otherKey=academicKey(other);App.store.server.invalidate(otherKey);academicRequestEpoch.set(otherKey,(academicRequestEpoch.get(otherKey)||0)+1)}}
+ const epoch=(academicRequestEpoch.get(key)||0)+1;academicRequestEpoch.set(key,epoch);App.store.server.loading(key);
  try {
-  const [facRes, subRes, secRes, perRes, enrRes, userRes] = await Promise.allSettled([
-   App.api.get('/api/v1/academic/faculties'),
-   App.api.get('/api/v1/academic/subjects'),
-   App.api.get('/api/v1/academic/sections'),
-   App.api.get('/api/v1/academic/periods'),
-   App.api.get('/api/v1/academic/enrollments'),
-   App.api.get('/api/v1/academic/users')
+  const [results]=await Promise.all([
+   Promise.all(datasets.map(name=>App.api.getResource(academicEndpoints[name],{ttlMs:30000,force,routeScoped:true}))),
+   loadAcademicSummary(force)
   ]);
-  if(S()!==owner)return;
-  const failed=[facRes,subRes,secRes,perRes,enrRes,userRes].find(result=>result.status==='rejected');
-  if(failed)throw failed.reason;
-  const s = S();
-  let updated = false;
-
-  if (facRes.status === 'fulfilled' && facRes.value && Array.isArray(facRes.value.faculties)) {
-   s.faculties = facRes.value.faculties;
-   updated = true;
-  }
-  if (userRes.status === 'fulfilled' && userRes.value && Array.isArray(userRes.value.users)) {
-   s.users = userRes.value.users.map(u => ({
-    id: u.id, name: u.name, email: u.email, role: u.role,
-    provider: u.provider || 'institutional', status: u.status === 'ACTIVE' ? 'Activo' : (u.status || 'Activo')
-   }));
-   updated = true;
-  }
-
-  if (subRes.status === 'fulfilled' && subRes.value && Array.isArray(subRes.value.subjects)) {
-   s.subjects = subRes.value.subjects;
-   updated = true;
-  }
-  if (secRes.status === 'fulfilled' && secRes.value && Array.isArray(secRes.value.sections)) {
-   s.sections = secRes.value.sections.map(x => ({
-    id: x.id,
-    subjectId: x.subjectId || x.subject_id,
-    group: x.groupName || x.group_name || x.group || 'A',
-    periodId: x.periodId || x.period_id,
-    offeringId: x.offeringId || x.offering_id || null,
-    days: (x.schedule && x.schedule.days) ? (Array.isArray(x.schedule.days) ? x.schedule.days.join('/') : x.schedule.days) : (x.days || 'Lun/Mié'),
-    start: (x.schedule && x.schedule.startTime) || x.start || '08:00',
-    end: (x.schedule && x.schedule.endTime) || x.end || '10:00',
-    room: (x.schedule && x.schedule.room) || x.room || 'Aula 101',
-    teacherId: x.teacherId || x.teacher_id || null,
-    capacity: x.capacity || 30
-   }));
-   updated = true;
-  }
-  if (perRes.status === 'fulfilled' && perRes.value && Array.isArray(perRes.value.periods)) {
-   s.periods = perRes.value.periods;
-   updated = true;
-  }
-  if (enrRes.status === 'fulfilled' && enrRes.value && Array.isArray(enrRes.value.enrollments)) {
-   s.enrollments = enrRes.value.enrollments.map(x => ({
-    id: x.id,
-    studentId: x.studentId || x.student_id,
-    subjectId: x.subjectId || x.subject_id,
-    sectionId: x.sectionId || x.section_id || null
-   }));
-   updated = true;
-  }
-
-  if (App.store && App.store.server) {
-   App.store.server.set(key, { faculties: s.faculties, users: s.users, subjects: s.subjects, sections: s.sections, periods: s.periods, enrollments: s.enrollments });
-  }
-  if (updated && App.parse().role==='admin' && ['academic','home'].includes(App.parse().key)) App.refresh();
+  if(S()!==owner||academicRequestEpoch.get(key)!==epoch)return;
+  const s=S(),byName=Object.fromEntries(datasets.map((name,index)=>[name,results[index]]));
+  if(byName.faculties&&Array.isArray(byName.faculties.faculties))s.faculties=byName.faculties.faculties;
+  if(byName.users&&Array.isArray(byName.users.users))s.users=byName.users.users.map(u=>({id:u.id,name:u.name,email:u.email,role:u.role,provider:u.provider||'institutional',status:u.status==='ACTIVE'?'Activo':(u.status||'Activo')}));
+  if(byName.subjects&&Array.isArray(byName.subjects.subjects))s.subjects=byName.subjects.subjects;
+  if(byName.sections&&Array.isArray(byName.sections.sections))s.sections=byName.sections.sections.map(x=>({
+   id:x.id,subjectId:x.subjectId||x.subject_id,group:x.groupName||x.group_name||x.group||'A',periodId:x.periodId||x.period_id,offeringId:x.offeringId||x.offering_id||null,
+   days:(x.schedule&&x.schedule.days)?(Array.isArray(x.schedule.days)?x.schedule.days.join('/'):x.schedule.days):(x.days||'Lun/Mié'),
+   start:(x.schedule&&x.schedule.startTime)||x.start||'08:00',end:(x.schedule&&x.schedule.endTime)||x.end||'10:00',room:(x.schedule&&x.schedule.room)||x.room||'Aula 101',
+   teacherId:x.teacherId||x.teacher_id||null,capacity:x.capacity||30
+  }));
+  if(byName.periods&&Array.isArray(byName.periods.periods))s.periods=byName.periods.periods;
+  if(byName.enrollments&&Array.isArray(byName.enrollments.enrollments))s.enrollments=byName.enrollments.enrollments.map(x=>({id:x.id,studentId:x.studentId||x.student_id,subjectId:x.subjectId||x.subject_id,sectionId:x.sectionId||x.section_id||null}));
+  App.store.server.set(key,{datasets});
+  if(App.parse().role==='admin'&&['academic','home'].includes(App.parse().key))App.refresh();
  } catch (err) {
-  if(S()!==owner)return;App.store.server.error(key, err);if(['academic','home'].includes(App.parse().key)&&App.parse().role==='admin')App.refresh();
+  if(S()!==owner||academicRequestEpoch.get(key)!==epoch)return;App.store.server.error(key,err);if(['academic','home'].includes(App.parse().key)&&App.parse().role==='admin')App.refresh();
  }
 };
 App.act('academicReload',()=>App.loadAcademicData(true));
@@ -283,19 +256,21 @@ App.reg('admin','academic',{
  order:4,
  mount(){
   App.loadAcademicData();
-  loadAssessmentPolicy();
-  loadCohortPolicy();
-  loadCapacityPolicy();
-  loadResponseDefaults();
-  loadRolloverData();
+  loadAcademicSummary();
  },
  render(){
   const s=S(),tab=UI.tabOf('ac','sec');
-  const academicState=App.store.server.get(academicKey());
-  if(!['policy','cohort'].includes(tab)&&academicState.status==='error')return UI.page('Estructura académica','',UI.callout(e(academicState.error?.message||'No se pudo cargar la estructura académica.'),'err'),UI.btn('Reintentar','academicReload'));
-  if(!['policy','cohort'].includes(tab)&&academicState.status!=='success')return UI.page('Estructura académica','',UI.loading('Cargando estructura académica…'));
+  const dataTab=Object.hasOwn(academicTabData,tab),academicState=App.store.server.get(academicKey(tab));
+  if(dataTab&&academicState.status==='idle')App.loadAcademicData();
+  if(dataTab&&academicState.status==='error')return UI.page('Estructura académica','',UI.callout(e(academicState.error?.message||'No se pudo cargar esta sección académica.'),'err'),UI.btn('Reintentar','academicReload'));
+  if(dataTab&&academicState.status!=='success')return UI.page('Estructura académica','',UI.loading('Cargando los datos necesarios para esta sección…'));
+  if(tab==='rollover')loadRolloverData();
+  if(tab==='policy')loadAssessmentPolicy();
+  if(tab==='cohort')loadCohortPolicy();
+  if(tab==='capacity'){loadCapacityPolicy();loadResponseDefaults()}
   const un=s.sections.filter(x=>!x.teacherId).length,pend=s.enrollments.filter(x=>!x.sectionId).length;
-  const T=[{k:'fac',l:'Facultades',n:s.faculties.length},{k:'per',l:'Períodos',n:s.periods.length},{k:'sub',l:'Materias',n:s.subjects.length},{k:'sec',l:'Secciones',n:s.sections.length},{k:'enr',l:'Inscripciones',n:s.enrollments.length},{k:'rollover',l:'Preparar período'},{k:'capacity',l:'Cupos'},{k:'policy',l:'Política de evaluación'},{k:'cohort',l:'Ajustes de cohorte'}];
+  const summary=App.store.server.get(academicSummaryKey()).data||{};
+  const T=[{k:'fac',l:'Facultades',n:summary.faculties??s.faculties.length},{k:'per',l:'Períodos',n:summary.periods??s.periods.length},{k:'sub',l:'Materias',n:summary.subjects??s.subjects.length},{k:'sec',l:'Secciones',n:summary.sections??s.sections.length},{k:'enr',l:'Inscripciones',n:summary.enrollments??s.enrollments.length},{k:'rollover',l:'Preparar período'},{k:'capacity',l:'Cupos'},{k:'policy',l:'Política de evaluación'},{k:'cohort',l:'Ajustes de cohorte'}];
   let body='';
   if(tab==='rollover')body=renderRolloverPanel(s);
   if(tab==='policy')body=renderAssessmentPolicy();

@@ -35,7 +35,8 @@
  App.act('grCurriculum',async el=>{
   const cfg=creator().cfg,item=cfg.phases[Number(el.dataset.pi)]?.items[Number(el.dataset.ii)],section=App.q.section(creator().sectionId)||App.q.sectionOfTeacher();if(!item||!section)return;
   try{
-   const catalog=await App.api.get('/api/v1/academic/subjects/'+encodeURIComponent(section.subjectId)+'/curriculum'),competencies=App.S().competencies.filter(c=>c.subjectId===section.subjectId);
+   const context=await App.loadTeacherCurriculumContext(false,section.id);if(!context)throw new Error('Selecciona la sección del taller para cargar su currículo.');
+   const catalog={concepts:context.concepts,objectives:context.objectives},competencies=context.competencies;
    const options=rows=>[['','Seleccionar'],...rows.map(row=>[row.id,row.text||row.name])];
    UI.modal({title:'Vínculo curricular de la pregunta',submit:'Guardar vínculo',body:UI.field('Competencia',UI.sel('competency',options(competencies),item.curriculum?.competencyIds?.[0]||''))+UI.field('Objetivo de aprendizaje',UI.sel('objective',options(catalog.objectives),item.curriculum?.learningObjectiveIds?.[0]||''))+UI.field('Concepto',UI.sel('concept',options(catalog.concepts),item.curriculum?.conceptIds?.[0]||''))+UI.field('Criterio de la rúbrica del taller',UI.sel('criterion',options(cfg.rubricCriteria||[]),item.curriculum?.criterionIds?.[0]||'')),onSubmit:data=>{
     if(!data.competency||!data.criterion||catalog.objectives.find(o=>o.id===data.objective)?.competencyId!==data.competency||catalog.concepts.find(c=>c.id===data.concept)?.competencyId!==data.competency){UI.toast('Selecciona objetivo y concepto de la misma competencia y un criterio.','err');return false}

@@ -33,6 +33,18 @@ let refreshPromise = null;
 let sessionEpoch = 0;
 let authTransitionQueue = Promise.resolve();
 const identityRequests = new Set();
+const routeRequests = new Set();
+const pendingGetRequests = new Map();
+const resourceCache = new Map();
+const resourceRequests = new Map();
+const MAX_RESOURCE_CACHE_ENTRIES = 100;
+const MAX_SHARED_READS = 6;
+const clientRequestMetrics = new Map();
+const MAX_CLIENT_METRIC_KEYS = 60;
+const MAX_CLIENT_METRIC_SAMPLES = 200;
+let activeSharedReads = 0;
+let routeEpoch = 0;
+const sharedReadQueue = [];
 const tabId = generateRequestId();
 const remoteAuthTransitions = new Map();
 const AUTH_CHANNEL = 'daniela-auth-session-v1';
@@ -44,6 +56,34 @@ function normalizeUrl(path) {
   const cleanBase = base.replace(/\/+$/, '');
   const cleanPath = path.startsWith('/') ? path : '/' + path;
   return cleanBase + cleanPath;
+}
+
+function metricRoute(path) {
+  try {
+    const pathname = new URL(normalizeUrl(path), typeof location !== 'undefined' ? location.origin : 'http://localhost').pathname;
+    return pathname.split('/').map(segment => /^(?:usr|sub|sec|per|off|asg|rem|ses|wrk|tnt|evl)_[A-Za-z0-9_-]+$/i.test(segment) || /^[A-F0-9-]{24,}$/i.test(segment) ? ':id' : segment).join('/');
+  } catch { return '[unknown]'; }
+}
+
+function recordClientRequest(method, path, status, durationMs) {
+  const key = `${String(method).toUpperCase()} ${metricRoute(path)} ${status || 0}`;
+  let entry = clientRequestMetrics.get(key);
+  if (!entry) {
+    if (clientRequestMetrics.size >= MAX_CLIENT_METRIC_KEYS) clientRequestMetrics.delete(clientRequestMetrics.keys().next().value);
+    entry = { count: 0, samples: [] }; clientRequestMetrics.set(key, entry);
+  }
+  entry.count++;
+  entry.samples.push(Math.max(0, Math.round(durationMs)));
+  if (entry.samples.length > MAX_CLIENT_METRIC_SAMPLES) entry.samples.shift();
+}
+
+function getClientRequestMetrics() {
+  return [...clientRequestMetrics.entries()].map(([route, entry]) => {
+    const values = [...entry.samples].sort((a, b) => a - b), total = values.reduce((sum, value) => sum + value, 0);
+    return { route, count: entry.count, p50Ms: values[Math.floor(values.length * .5)] || 0,
+      p95Ms: values[Math.min(values.length - 1, Math.floor(values.length * .95))] || 0,
+      averageMs: values.length ? Math.round(total / values.length) : 0 };
+  });
 }
 
 function generateRequestId() {
@@ -91,12 +131,81 @@ function broadcastAuth(message) {
 
 function invalidateIdentityContext({ broadcast = true } = {}) {
   sessionEpoch += 1;
+  resourceCache.clear();
+  resourceRequests.clear();
   for (const controller of [...identityRequests]) {
     try { controller.abort(); } catch {}
   }
   identityRequests.clear();
   if (broadcast) broadcastAuth({ type: 'identity-invalidated' });
   return sessionEpoch;
+}
+
+function scheduleSharedRead(run, expectedEpoch, expectedRouteEpoch = null) {
+  return new Promise((resolve, reject) => {
+    sharedReadQueue.push({ run, expectedEpoch, expectedRouteEpoch, resolve, reject });
+    pumpSharedReads();
+  });
+}
+
+function pumpSharedReads() {
+  while (activeSharedReads < MAX_SHARED_READS && sharedReadQueue.length) {
+    const job = sharedReadQueue.shift();
+    if (job.expectedEpoch !== sessionEpoch) {
+      job.reject(new ErrorInfo(409, 'SESSION_CONTEXT_CHANGED', 'La institución o la sesión cambió; se descartó esta solicitud.'));
+      continue;
+    }
+    if (job.expectedRouteEpoch !== null && job.expectedRouteEpoch !== routeEpoch) {
+      job.reject(new ErrorInfo(409, 'ROUTE_CONTEXT_CHANGED', 'La vista cambió; se descartó esta solicitud.'));
+      continue;
+    }
+    activeSharedReads++;
+    Promise.resolve().then(job.run).then(job.resolve, job.reject).finally(() => {
+      activeSharedReads--;
+      pumpSharedReads();
+    });
+  }
+}
+
+function cloneResource(value) {
+  if (value == null || typeof value !== 'object') return value;
+  try { return structuredClone(value); }
+  catch { return JSON.parse(JSON.stringify(value)); }
+}
+
+function resourceIdentity(path) {
+  const session = App.S?.()?.session || {};
+  return JSON.stringify([sessionEpoch, session.tenantId || '', session.userId || '', session.role || '', normalizeUrl(path)]);
+}
+
+async function getResource(path, { ttlMs = 30000, force = false, routeScoped = false } = {}) {
+  const ttl = Math.max(0, Math.min(300000, Number(ttlMs) || 0));
+  if (!ttl) return getShared(path, routeScoped ? { routeScoped: true } : undefined);
+  const key = resourceIdentity(path), now = Date.now(), cached = resourceCache.get(key);
+  if (!force && cached && cached.expiresAt > now) {
+    resourceCache.delete(key); resourceCache.set(key, cached);
+    return cloneResource(cached.value);
+  }
+  const routeKey = routeScoped ? String(App.ui?.lastKey || '') : '';
+  const requestKey = routeScoped ? `${key}|route:${routeKey}` : key;
+  if (resourceRequests.has(requestKey)) return cloneResource(await resourceRequests.get(requestKey));
+  const epoch = sessionEpoch;
+  const pending = getShared(path, routeScoped ? { routeScoped: true } : undefined).then(value => {
+    if (epoch === sessionEpoch && (!routeScoped || routeKey === String(App.ui?.lastKey || ''))) {
+      resourceCache.set(key, { value: cloneResource(value), expiresAt: Date.now() + ttl });
+      while (resourceCache.size > MAX_RESOURCE_CACHE_ENTRIES) resourceCache.delete(resourceCache.keys().next().value);
+    }
+    return value;
+  });
+  resourceRequests.set(requestKey, pending);
+  try { return cloneResource(await pending); }
+  finally { if (resourceRequests.get(requestKey) === pending) resourceRequests.delete(requestKey); }
+}
+
+function cancelRouteRequests() {
+  routeEpoch++;
+  for (const controller of [...routeRequests]) { try { controller.abort(); } catch {} }
+  routeRequests.clear();
 }
 
 function notifyIdentityChanged() {
@@ -137,6 +246,7 @@ if (authChannel) {
     } else if (message.type === 'transition-end' && typeof message.transitionId === 'string') {
       remoteAuthTransitions.delete(message.transitionId);
     } else if (message.type === 'identity-invalidated' || message.type === 'identity-changed') {
+      invalidateIdentityContext({ broadcast: false });
       if (App.store && typeof App.store.resetDomain === 'function') {
         App.store.resetDomain({ navigate: false, broadcast: false });
       }
@@ -150,8 +260,10 @@ if (authChannel) {
 }
 
 async function request(method, path, body, options = {}) {
+  const startedAt = Date.now();
   const url = normalizeUrl(path);
   const requestEpoch = sessionEpoch;
+  const requestRouteEpoch = routeEpoch;
   const timeoutProfile = options.timeoutProfile;
   const configuredInteractive = Number(App.config?.timeoutProfiles?.aiInteractiveMs);
   const configuredMinimum = Math.max(45000, Number(App.config?.timeoutProfiles?.aiMinimumMs) || 45000);
@@ -186,6 +298,7 @@ async function request(method, path, body, options = {}) {
   if (typeof AbortController !== 'undefined') {
     controller = new AbortController();
     if (identityBound) identityRequests.add(controller);
+    if (options.routeScoped) routeRequests.add(controller);
     timer = setTimeout(() => {
       controller.abort();
     }, timeoutMs);
@@ -209,11 +322,13 @@ async function request(method, path, body, options = {}) {
     // The operation deadline covers the full response, including a delayed body.
     rawText = await res.text();
   } catch (err) {
+    recordClientRequest(method, path, 0, Date.now() - startedAt);
     if (timer) clearTimeout(timer);
     if (controller) identityRequests.delete(controller);
     if (requestEpoch !== sessionEpoch && identityBound) {
       throw new ErrorInfo(409, 'SESSION_CONTEXT_CHANGED', 'La institución o la sesión cambió; se descartó esta respuesta.');
     }
+    if (options.routeScoped && requestRouteEpoch !== routeEpoch) throw new ErrorInfo(409, 'ROUTE_CONTEXT_CHANGED', 'La vista cambió; se descartó esta solicitud.');
     if (err && err.name === 'AbortError') {
       throw new ErrorInfo(408, 'TIMEOUT', `La solicitud a ${url} excedió el tiempo límite (${timeoutMs}ms).`);
     }
@@ -228,10 +343,12 @@ async function request(method, path, body, options = {}) {
   } finally {
     if (timer) clearTimeout(timer);
     if (controller) identityRequests.delete(controller);
+    if (controller) routeRequests.delete(controller);
   }
   if (requestEpoch !== sessionEpoch && identityBound) {
     throw new ErrorInfo(409, 'SESSION_CONTEXT_CHANGED', 'La institución o la sesión cambió; se descartó esta respuesta.');
   }
+  if (options.routeScoped && requestRouteEpoch !== routeEpoch) throw new ErrorInfo(409, 'ROUTE_CONTEXT_CHANGED', 'La vista cambió; se descartó esta respuesta.');
   let parsed = null;
   if (rawText) {
     try {
@@ -242,6 +359,7 @@ async function request(method, path, body, options = {}) {
   }
 
   if (!res.ok) {
+    recordClientRequest(method, path, res.status, Date.now() - startedAt);
     // El refresh se declara por contrato. Las mutaciones nunca se reproducen automáticamente.
     if (res.status === 401 && !options.noRefresh && !options.authPublic && !options._isRetry && !options.identityTransition) {
       try {
@@ -276,13 +394,45 @@ async function request(method, path, body, options = {}) {
     throw normalizeError(res.status, parsed, rawText);
   }
 
+  recordClientRequest(method, path, res.status, Date.now() - startedAt);
   return parsed;
+}
+
+async function getShared(path, options) {
+  // Sólo se comparten lecturas idénticas sin opciones especiales (p. ej. CSRF,
+  // headers o timeouts propios). No se conserva respuesta después de resolver.
+  const specialOptions = options && Object.keys(options).some(key => key !== 'routeScoped');
+  if (specialOptions) return request('GET', path, null, options);
+  const session = App.S?.()?.session || {};
+  const key = JSON.stringify([
+    sessionEpoch,
+    session.tenantId || '',
+    session.userId || '',
+    session.role || '',
+    options?.routeScoped ? String(App.ui?.lastKey || '') : '',
+    normalizeUrl(path)
+  ]);
+  const existing = pendingGetRequests.get(key);
+  if (existing) return existing;
+  const expectedEpoch = sessionEpoch;
+  const expectedRouteEpoch = options?.routeScoped ? routeEpoch : null;
+  const pending = scheduleSharedRead(() => request('GET', path, null, options), expectedEpoch, expectedRouteEpoch);
+  pendingGetRequests.set(key, pending);
+  try {
+    return await pending;
+  } finally {
+    if (pendingGetRequests.get(key) === pending) pendingGetRequests.delete(key);
+  }
 }
 
 App.api = {
   ErrorInfo,
   request,
-  get: (path, options) => request('GET', path, null, options),
+  get: getShared,
+  getResource,
+  invalidateResourceCache: () => resourceCache.clear(),
+  cancelRouteRequests,
+  performanceSnapshot: getClientRequestMetrics,
   post: (path, body, options) => request('POST', path, body, options),
   put: (path, body, options) => request('PUT', path, body, options),
   patch: (path, body, options) => request('PATCH', path, body, options),

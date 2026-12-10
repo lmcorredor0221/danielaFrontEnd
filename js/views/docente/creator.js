@@ -1160,6 +1160,7 @@ App.reg('docente','create',{label:'nav.createWorkshop',icon:'spark',nav:1,order:
   if(typeof App.loadTeacherTutorContext==='function')await App.loadTeacherTutorContext();
   const preferred=readActiveTeacherSectionPreference(),assigned=(S().sections||[]).some(section=>String(section.id)===String(preferred)&&String(section.teacherId||section.teacher_id)===String(App.me('docente')?.id));
   if(preferred&&assigned)switchCreatorSection(preferred);
+  if(typeof App.loadTeacherCurriculumContext==='function')await App.loadTeacherCurriculumContext(false,preferred&&assigned?preferred:null);
   loadAuthoringDrafts();
   loadWorkshopSources();
  };
