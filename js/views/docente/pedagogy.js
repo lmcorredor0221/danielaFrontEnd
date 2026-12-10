@@ -31,8 +31,8 @@ App.loadTeacherTutorContext=async function(force=false){
  const request=(async()=>{
   try{
    const [subjectData,sectionData]=await Promise.all([
-    App.api.getResource('/api/v1/academic/subjects',{ttlMs:60000,force,routeScoped:true}),
-    App.api.getResource('/api/v1/academic/sections',{ttlMs:60000,force,routeScoped:true})
+    App.api.getResource('/api/v1/academic/subjects',{ttlMs:60000,force}),
+    App.api.getResource('/api/v1/academic/sections',{ttlMs:60000,force})
    ]);
    const sections=(sectionData.sections||[]).filter(x=>(x.teacherId||x.teacher_id)===me.id).map(x=>{
     const schedule=typeof x.schedule==='string'?JSON.parse(x.schedule):x.schedule||{};
@@ -65,8 +65,8 @@ App.loadTeacherCurriculumContext=async function(force=false,sectionId=null){
    const requestId=++curriculumAccessRequest;
    const accessRequest=(async()=>{
     const [capabilities,offerings]=await Promise.all([
-     App.api.getResource('/api/v1/academic/offering-capabilities',{ttlMs:60000,force,routeScoped:true}),
-     App.api.getResource('/api/v1/academic/subject-offerings',{ttlMs:60000,force,routeScoped:true})
+     App.api.getResource('/api/v1/academic/offering-capabilities',{ttlMs:60000,force}),
+     App.api.getResource('/api/v1/academic/subject-offerings',{ttlMs:60000,force})
     ]);
     const loaded={mode:capabilities.offeringMode||'LEGACY',offerings:new Map((offerings.offerings||[]).map(item=>[item.id,item])),loadedAt:Date.now()};
     if(requestId===curriculumAccessRequest&&curriculumAccessKey===accessKey){curriculumAccess=loaded;curriculumOfferingMode=loaded.mode}
@@ -100,8 +100,8 @@ App.loadTeacherCurriculumContext=async function(force=false,sectionId=null){
   try{
    const query=new URLSearchParams({offeringMode:mode,...(scope.offeringId?{offeringId:scope.offeringId}:{})});
    const [curriculum,competencies]=await Promise.all([
-    App.api.getResource('/api/v1/academic/subjects/'+encodeURIComponent(subjectId)+'/curriculum?'+query,{ttlMs:60000,force,routeScoped:true}),
-    App.api.getResource('/api/v1/academic/competencies?'+new URLSearchParams({subjectId,...(scope.offeringId?{offeringId:scope.offeringId}:{}),offeringMode:mode}),{ttlMs:60000,force,routeScoped:true})
+    App.api.getResource('/api/v1/academic/subjects/'+encodeURIComponent(subjectId)+'/curriculum?'+query,{ttlMs:60000,force}),
+    App.api.getResource('/api/v1/academic/competencies?'+new URLSearchParams({subjectId,...(scope.offeringId?{offeringId:scope.offeringId}:{}),offeringMode:mode}),{ttlMs:60000,force})
    ]);
    const current=Q.sectionOfTeacher(),currentScope={subjectId:current?.subjectId||current?.subject_id,offeringId:current?.offeringId||current?.offering_id||null};
    if(current?.id!==section.id||currentScope.subjectId!==subjectId||currentScope.offeringId!==offeringId){App.store.server.set(cacheKey,null,'idle');return null}
