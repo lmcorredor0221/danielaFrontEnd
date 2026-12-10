@@ -18,8 +18,8 @@ App.loadStudentPathway = async (force=false) => {
  if (!App.api || typeof App.api.get !== 'function') return;
  const me = App.me('estudiante');
  if (!me || !me.id) return;
- try{await academic.load(force)}catch{App.refresh();return}
- const enrollment=academic.selected();if(!enrollment){App.refresh();return}
+ try{await academic.load(force)}catch{return}
+ const enrollment=academic.selected();if(!enrollment)return;
  const key=pathwayKey(enrollment),cached=App.store.server.get(key);
  if(!force&&['loading','success','empty'].includes(cached.status))return;
  if(pendingLoads.has(key))return pendingLoads.get(key);
