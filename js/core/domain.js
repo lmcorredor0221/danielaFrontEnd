@@ -10,7 +10,13 @@ Q.ws=id=>S().workshops.find(w=>w.id===id);
 Q.asg=id=>S().assignments.find(a=>a.id===id);
 Q.period=id=>S().periods.find(p=>p.id===id);
 App.workshopCompetencySelection=cfg=>App.workshopPresentation?App.workshopPresentation.competencySelection(cfg):{ids:Array.isArray(cfg?.competencyIds)?cfg.competencyIds:Array.isArray(cfg?.compIds)?cfg.compIds:[],source:Array.isArray(cfg?.competencyIds)?'competencyIds':Array.isArray(cfg?.compIds)?'compIds':'none',conflict:false,invalidCanonical:false,invalidLegacy:false};
-Q.secName=s=>s?`${Q.subject(s.subjectId).name} · Grupo ${s.group}`:'—';
+Q.catalogSubjectName=subject=>{
+ const name=subject?.name||'—';
+ if(typeof isGradeCatalog!=='function'||!isGradeCatalog())return name;
+ const level=subject?.gradeLevel||subject?.grade_level||Q.faculty(subject?.facultyId)?.name;
+ return level&&!name.toLowerCase().includes(level.toLowerCase())?name+' · '+level:name;
+};
+Q.secName=s=>s?`${Q.catalogSubjectName(Q.subject(s.subjectId))} · Grupo ${s.group}`:'—';
 Q.sched=s=>`${s.days} ${s.start}–${s.end} · ${s.room}`;
 Q.teacherName=s=>s.teacherId?Q.user(s.teacherId).name:'Sin asignar';
 Q.secStudents=id=>S().enrollments.filter(e=>e.sectionId===id).map(e=>Q.user(e.studentId));
@@ -371,7 +377,7 @@ Q.studentPathway=(sid,subjectId)=>{
 /* Construcción de TutorPromptVersion (TutorAgent) con bloque estático cacheable por sección */
 App.buildPrompt=cfg=>{
  const comps=App.workshopCompetencySelection(cfg).ids.map(id=>{const c=Q.comp&&Q.comp(id);return c?c.name:id});
- const L=cfg.lang==='en'?'inglés':'español';
+ const language=({es:'español',en:'inglés',fr:'francés',pt:'portugués'})[cfg.language||cfg.lang]||'español';
  const s=App.S();
  const sec=(cfg.sectionId&&Q.section&&Q.section(cfg.sectionId))||(s&&s.me&&s.me.docente&&Q.sectionOfTeacher&&Q.sectionOfTeacher());
  const subId=cfg.subjectId||(sec&&sec.subjectId);
@@ -379,7 +385,7 @@ App.buildPrompt=cfg=>{
  const instRulesText=rules.length?`REGLAS INSTITUCIONALES HEREDADAS DE LA MATERIA (TutorRule · ${rules.length} activas)\n`+rules.map(r=>`- [${(r.kind||'Regla').toUpperCase()}] ${r.rule}`).join('\n'):'';
  return [
  `=== [BLOQUE 1: PREFIJO ESTÁTICO CACHEABLE POR SECCIÓN · TutorPromptSpec] ===`,
- `AGENTE: TutorAgent (Acompañamiento socrático · Prohibido asignar calificaciones)\nIdioma de respuesta: ${L}.`,
+ `AGENTE: TutorAgent (Acompañamiento socrático · Prohibido asignar calificaciones)\nIdioma de respuesta del taller: ${language}. Responde y redacta todos los mensajes pedagógicos para el estudiante en ese idioma, conservando sin traducir citas, nombres propios, fórmulas, unidades y datos de fuentes.`,
  `OBJETIVO DE APRENDIZAJE\n${cfg.objective||'(pendiente)'}`,
  `COMPETENCIAS\n${comps.join('; ')||'(pendiente)'}${cfg.concepts?'\nConceptos: '+cfg.concepts:''}`,
  `REQUISITOS PREVIOS\n${cfg.prereq||'(no especificados)'}`,

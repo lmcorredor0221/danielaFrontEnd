@@ -320,14 +320,24 @@ App.loadInstitutionBranding = async (force = false) => {
     ? [...new Set(branding.langs.filter(lang => typeof lang === 'string' && lang.trim()))]
     : [];
    const langs = serverLangs.length ? serverLangs : (Array.isArray(current.langs) && current.langs.length ? current.langs : ['es']);
+   const supportedWorkshopLanguages = ['es','en','fr','pt'];
+   const serverWorkshopLanguages = Array.isArray(branding.workshopLanguages)
+    ? [...new Set(branding.workshopLanguages.filter(lang => supportedWorkshopLanguages.includes(lang)))]
+    : (Array.isArray(current.workshopLanguages) && current.workshopLanguages.length ? current.workshopLanguages : supportedWorkshopLanguages);
+   const workshopLanguages = serverWorkshopLanguages.length ? serverWorkshopLanguages : supportedWorkshopLanguages;
    const fallbackLang = langs.includes(current.uiLang) ? current.uiLang : langs[0];
    const selectedLang = key => langs.includes(branding[key]) ? branding[key] : (langs.includes(current[key]) ? current[key] : fallbackLang);
+   const requestedWorkshopLang = branding.workshopLang || branding.defaultWorkshopLang || current.workshopLang || 'es';
+   const workshopLang = workshopLanguages.includes(requestedWorkshopLang) ? requestedWorkshopLang : (workshopLanguages.includes('es') ? 'es' : workshopLanguages[0]);
    s.brand = {
     ...current,
     ...branding,
+    academicGrouping: branding.academicGrouping === 'GRADE' ? 'GRADE' : 'FACULTY',
     langs,
+    workshopLanguages,
     uiLang: selectedLang('uiLang'),
-    workshopLang: selectedLang('workshopLang'),
+    workshopLang,
+    defaultWorkshopLang: workshopLang,
     tutorLang: selectedLang('tutorLang'),
     notifLang: selectedLang('notifLang'),
     emailFooter: typeof branding.emailFooter === 'string' ? branding.emailFooter : (current.emailFooter || ''),
@@ -336,6 +346,7 @@ App.loadInstitutionBranding = async (force = false) => {
     slug: institution.slug || null
    };
    s.region = { ...s.region, ...(institution.regional || {}) };
+   s.lang = s.brand.uiLang;
   }, true);
   App.store.server.set(key, institution);
   return true;

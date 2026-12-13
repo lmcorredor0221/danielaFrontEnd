@@ -54,7 +54,7 @@ function rememberSavedCreatorDraft(candidate,saved){
  return true;
 }
 function newCreatorWorkspace(sectionId=null){
- return {workspaceId:creatorWorkspaceId(),step:'proposal',qi:0,log:[],cfg:{creationMode:'MANUAL',evalMode:'Híbrida',minConfidence:75},title:'',sectionId,workshopId:null,sandbox:null,previewError:null,previewSession:null,done:null};
+ return {workspaceId:creatorWorkspaceId(),step:'proposal',qi:0,log:[],cfg:{creationMode:'MANUAL',evalMode:'Híbrida',minConfidence:75,lang:S()?.brand?.workshopLang||'es'},title:'',sectionId,workshopId:null,sandbox:null,previewError:null,previewSession:null,done:null};
 }
 function clearCreatorUiContext(){
  const flags=App.ui?.f;if(!flags)return;
@@ -124,6 +124,7 @@ const contextualFields=['objective','prerequisites','outOfScope','interactionPol
 const configAliases={prereq:'prerequisites',interaction:'interactionPolicy',feedback:'feedbackPolicy',adapt:'adaptationPolicy',evidences:'evidencesToCollect',recheck:'recheckExercise',achievement:'achievementCriterion'};
 function editorConfigFromApi(config){
  const result=U.clone(config||{});
+ if(result.lang===undefined&&result.language!==undefined)result.lang=result.language;
  Object.entries(configAliases).forEach(([alias,canonical])=>{if(result[canonical]!==undefined&&result[alias]===undefined)result[alias]=result[canonical]});
  if(!Array.isArray(result.compIds)&&Array.isArray(result.competencyIds))result.compIds=[...result.competencyIds];
  return result;
@@ -208,6 +209,8 @@ function targetFromOperation(op,cfg=CR()?.cfg||{}){
 }
 function apiConfigFromEditor(config){
  const result=U.clone(config||{});
+ if(result.language===undefined&&result.lang!==undefined)result.language=result.lang;
+ delete result.lang;
  Object.entries(configAliases).forEach(([alias,canonical])=>{if(result[alias]!==undefined){result[canonical]=result[alias];delete result[alias]}});
  if(Array.isArray(result.compIds))result.competencyIds=[...new Set(result.compIds)];
  else if(Array.isArray(result.competencyIds))result.compIds=[...new Set(result.competencyIds)];
@@ -260,7 +263,7 @@ function contextualSummary(c){
   else if(typeof value==='number'&&Number.isFinite(value))config[key]=value;
   else if(['compIds','competencyIds','knowledgeSourceIds'].includes(key)&&Array.isArray(value))config[key]=value.slice(0,12);
   else if(key==='rubricCriteria'&&Array.isArray(value))config[key]=value.slice(0,6).map(item=>({id:item.id,name:String(item.name||'').slice(0,100),desc:String(item.desc||item.description||'').slice(0,120),weight:item.weight}));
-  else if(key==='curriculumFocus'&&value&&typeof value==='object')config[key]={competencyIds:(value.competencyIds||[]).slice(0,12),learningObjectiveIds:(value.learningObjectiveIds||[]).slice(0,16),conceptIds:(value.conceptIds||[]).slice(0,16),achievementCriterionIds:(value.achievementCriterionIds||[]).slice(0,16)};
+  else if(key==='curriculumFocus'&&value&&typeof value==='object')config[key]={competencyIds:(value.competencyIds||[]).slice(0,12),learningObjectiveIds:(value.learningObjectiveIds||[]).slice(0,16),conceptIds:(value.conceptIds||[]).slice(0,16),curriculumCriterionIds:(value.curriculumCriterionIds||[]).slice(0,16)};
   else if(key==='phases'&&Array.isArray(value))config[key]=value.slice(0,8).map(phase=>({name:String(phase.name||'').slice(0,60),learningGoal:String(phase.learningGoal||'').slice(0,100),difficultyBand:phase.difficultyBand||'',items:(Array.isArray(phase.items)?phase.items:[]).slice(0,5).map(item=>({id:item.id,question:String(item.question||item.prompt||item.text||'').slice(0,140),scenario:String(item.scenario||'').slice(0,120),learningPurpose:String(item.learningPurpose||item.activityPlan?.purpose||'').slice(0,50),expectedEvidence:String(item.expectedEvidence||item.activityPlan?.evidenceUnits?.[0]?.description||'').slice(0,60),activityPlan:item.activityPlan?{activityId:item.activityPlan.activityId,role:item.activityPlan.role,cognitiveOperation:String(item.activityPlan.cognitiveOperation||'').slice(0,55),criterionIds:(item.activityPlan.criterionIds||[]).slice(0,5),evidenceIds:(item.activityPlan.evidenceUnits||[]).slice(0,3).map(unit=>unit.id)}:null,curriculum:item.curriculum||{},visualSupport:item.visualSupport||null,hints:(Array.isArray(item.hints)?item.hints:[]).slice(0,1).map(h=>String(h).slice(0,45))}))}));
  }
  return {title:String(c.title||'').slice(0,180),config};
@@ -1157,6 +1160,7 @@ function modeSelectorBar(c){
 App.reg('docente','create',{label:'nav.createWorkshop',icon:'spark',nav:1,order:3,mount(){
  loadAuthoringQuestions();
  const mountContext=async()=>{
+  if(typeof App.loadInstitutionBranding==='function')await App.loadInstitutionBranding();
   if(typeof App.loadTeacherTutorContext==='function')await App.loadTeacherTutorContext();
   const preferred=readActiveTeacherSectionPreference(),assigned=(S().sections||[]).some(section=>String(section.id)===String(preferred)&&String(section.teacherId||section.teacher_id)===String(App.me('docente')?.id));
   if(preferred&&assigned)switchCreatorSection(preferred);
@@ -1456,7 +1460,7 @@ function proposalStep(c){
   </div>
   <div class="grid g2">
    ${UI.field('Confianza mínima IA (%)',UI.input('minConfidence',cfg.minConfidence||75,{type:'number',min:50,max:99,bind:'creator.cfg.minConfidence'}))}
-   ${UI.field('Idioma del tutor y del taller',UI.sel('lang',[['es','Español'],['en','English']],cfg.lang||'es',{bind:'creator.cfg.lang'}))}
+   ${UI.field('Idioma del taller',UI.sel('lang',[['es','Español'],['en','English'],['fr','Français'],['pt','Português']].filter(([code])=>(S()?.brand?.workshopLanguages||['es','en','fr','pt']).includes(code)),cfg.lang||cfg.language||S()?.brand?.workshopLang||'es',{bind:'creator.cfg.lang'}))}
   </div>
   <div class="grid g2">
    ${UI.field('Gobernanza Cognitiva (MEJ-02 · Uso de Fuentes)',UI.sel('knowledgeMode',App.knowledge?App.knowledge.MODES:[['STRICT_DOCS','Exclusivo'],['HYBRID','Mixto'],['AI_ONLY','Solo IA']],cfg.knowledgeMode||(App.knowledge?App.knowledge.resolveMode(cfg):'HYBRID'),{bind:'creator.cfg.knowledgeMode'}))}
@@ -1484,7 +1488,8 @@ function testStep(c){
  const check=(ok,t,d)=>`<div class="li"><span class="avatar sm" style="${ok===true?'background:var(--ok-bg);color:var(--ok)':ok===false?'background:var(--err-bg);color:var(--err)':'background:var(--line-2);color:var(--mut)'}">${UI.i(ok===true?'check':ok===false?'x':'clock',14)}</span><div class="grow"><div class="t">${t}</div><div class="s">${d}</div></div></div>`;
  const flat=App.tutor.flat(cfg),leak=flat.some(f=>f.item.hints.some(h=>String(cfg.exampleA).length>2&&h.toLowerCase().includes(String(cfg.exampleA).toLowerCase())));
  const tried=sb&&sb.tA>0,usedH=sb?sb.tH:0,unc=sb&&sb.answers.some(a=>/no s[eé]|no entiendo/i.test(a));
- const checks=`${check(cfg.lang==='en'?null:true,'Responde en el idioma correcto',cfg.lang==='en'?'Configurado en inglés; el motor simulado responde en español':'Idioma: español')}
+ const workshopLanguage=cfg.language||cfg.lang||'es',workshopLanguageName=({es:'español',en:'inglés',fr:'francés',pt:'portugués'})[workshopLanguage]||'español';
+ const checks=`${check(workshopLanguage==='es'?true:null,'Consistencia del idioma del taller',workshopLanguage==='es'?'La vista simulada responde en español.':`Idioma seleccionado: ${workshopLanguageName}. El motor simulado no valida la calidad lingüística del proveedor.`)}
   ${check(leak?false:true,'No revela respuestas prematuramente',leak?'Alguna pista contiene la respuesta esperada':'Las pistas no contienen la respuesta')}
   ${check(usedH?usedH<=Math.max(cfg.maxHints,1)*flat.length:null,'Aplica pistas graduales',usedH?`${usedH} pista(s) entregada(s) · máx. ${cfg.maxHints}/ejercicio`:'Pulsa «Pedir pista»')}
   ${check(unc?true:null,'Detecta incertidumbre',unc?'Adaptó la ayuda tras «no sé»':'Prueba responder «no sé»')}
@@ -1530,8 +1535,8 @@ function testStep(c){
   ${prv?.assessmentUpdateNotice?`<p class="callout info">${e(prv.assessmentUpdateNotice)}</p>`:''}
   <label class="sr-only" for="cr-sbin">Tu respuesta de prueba</label><div class="chatin response-composer"><textarea id="cr-sbin" class="workshop-answer-textarea${App.ui.crEditorExpanded?' is-expanded':''}" rows="2" aria-label="Tu respuesta de prueba" data-in="crSbDraft" data-submit-shortcut="crSbSend" placeholder="Escribe tu respuesta. Puedes usar varias filas y completarla después." ${tp?'disabled':''}>${e(c.sandboxDraft||'')}</textarea>${UI.btn('Enviar respuesta','crSbSend',{icon:'send',title:'Enviar respuesta',dis:tp||!(prv?.permittedIntents||['SUBMIT_ANSWER']).includes('SUBMIT_ANSWER')})}</div>
   <div class="workshop-answer-context"><span>✍️ Tu respuesta de prueba${prv?.currentItem?.phase?` · ${e(prv.currentItem.phase)}`:''}</span></div>
-  ${prv?.currentItem?.supportPlan?.usage==='REQUIRED_INPUT'||!['TABLE','RESPONSE_ORGANIZER'].includes(prv?.currentItem?.supportPlan?.type)?UI.questionSupport({plan:prv?.currentItem?.supportPlan?{...prv.currentItem.supportPlan,diagnosis:prv?.currentItem?.diagnosis}:null}):''}
-  ${UI.responseOrganizer({key:sbDraftKey(c),diagnosis:prv?.currentItem?.diagnosis,format:prv?.currentItem?.responseFormat,supportPlan:prv?.currentItem?.supportPlan,question:prv?.currentItem?.question,action:'crSbOrganize',aid:c.draftId,itemId:prv?.currentItem?.itemId,context:`${c.draftId}:${c.revision}:${prv?.previewId||''}:${prv?.currentItem?.itemId||''}`,isContextActive:()=>{const live=CR(),current=live.previewSession?.currentItem;return App.parse().role==='docente'&&live.draftId===c.draftId&&live.revision===c.revision&&live.previewSession?.previewId===prv?.previewId&&current?.itemId===prv?.currentItem?.itemId},disabled:tp})}
+  ${prv?.currentItem?.supportPlan?.usage==='REQUIRED_INPUT'||!['TABLE','RESPONSE_ORGANIZER'].includes(prv?.currentItem?.supportPlan?.type)?UI.questionSupport({plan:prv?.currentItem?.supportPlan?{...prv.currentItem.supportPlan,diagnosis:prv?.currentItem?.diagnosis}:null,language:cfg.language||cfg.lang}):''}
+  ${UI.responseOrganizer({key:sbDraftKey(c),diagnosis:prv?.currentItem?.diagnosis,format:prv?.currentItem?.responseFormat,supportPlan:prv?.currentItem?.supportPlan,question:prv?.currentItem?.question,action:'crSbOrganize',aid:c.draftId,itemId:prv?.currentItem?.itemId,context:`${c.draftId}:${c.revision}:${prv?.previewId||''}:${prv?.currentItem?.itemId||''}`,isContextActive:()=>{const live=CR(),current=live.previewSession?.currentItem;return App.parse().role==='docente'&&live.draftId===c.draftId&&live.revision===c.revision&&live.previewSession?.previewId===prv?.previewId&&current?.itemId===prv?.currentItem?.itemId},disabled:tp,language:cfg.language||cfg.lang})}
   <div class="workshop-composer-tools"><small class="mut">Enter añade una fila. Ctrl+Enter envía. Puedes corregir una respuesta parcial sin pedir otra pista.</small><button type="button" class="chip" data-act="crSbToggleEditor" aria-expanded="${!!App.ui.crEditorExpanded}">${App.ui.crEditorExpanded?'Reducir editor':'Ampliar editor'}</button></div>
   <div class="chips" style="margin-top:8px"><button class="chip" data-act="crSbQuick" data-v="ok" ${tp?'disabled':''}>Cargar referencia · docente</button><button class="chip" data-act="crSbQuick" data-v="bad" ${tp?'disabled':''}>Probar respuesta incorrecta</button><button class="chip" data-act="crSbQuick" data-v="idk" ${tp||!(prv?.permittedIntents||[]).includes('REQUEST_HELP')?'disabled':''}>Necesito más apoyo</button><button class="chip" data-act="crSbClarify" ${tp?'disabled':''}>Aclarar el enunciado</button><button class="chip" data-act="crSbHint" ${tp||!(prv?.permittedIntents||['REQUEST_HELP']).includes('REQUEST_HELP')?'disabled':''}>💡 Pedir pista</button>${(prv?.permittedIntents||[]).includes('REQUEST_REVIEW_AND_CONTINUE')?`<button class="chip" data-act="crSbReviewContinue" ${tp?'disabled':''}>Continuar y dejar para revisión</button>`:''}<button class="chip" data-act="crSbStart" ${tp?'disabled':''}>↺ Reiniciar prueba</button><button class="chip" data-act="crSbDiagnostics">Ver diagnóstico docente</button></div>
   ${c.previewDiagnostics?`<details open class="response-format"><summary>Diagnóstico de los últimos turnos</summary>${c.previewDiagnostics.slice(0,12).map(row=>`<div><b>Pregunta ${e(row.item_id)} · revisión ${row.draft_revision}</b><p>${e(row.payload?.verification?.diagnosis?.feedback||row.payload?.reply||'')}</p><small>${e(row.payload?.verification?.status||row.payload?.status||'')} · ayudas: ${row.payload?.cycleIndex??0} · ${e(row.payload?.verification?.details?.forensicAudit?.provider||'servidor')}</small></div>`).join('')}</details>`:''}`}`)}
@@ -2021,7 +2026,7 @@ function aiPrepInitialSelection(c){
  const focus=c.cfg.curriculumFocus||{},ids=(key,field)=>[...new Set([...(focus[key]||[]),...((c.cfg.phases||[]).flatMap(ph=>(ph.items||[]).flatMap(it=>it.curriculum?.[field]||[])))])];
  const competencyIds=ids('competencyIds','competencyIds');
  return {competencyIds:competencyIds.length?competencyIds:[...(c.cfg.compIds||c.cfg.competencyIds||[])],conceptIds:ids('conceptIds','conceptIds'),
-  learningObjectiveIds:ids('learningObjectiveIds','learningObjectiveIds'),achievementCriterionIds:ids('achievementCriterionIds','achievementCriterionIds')};
+  learningObjectiveIds:ids('learningObjectiveIds','learningObjectiveIds'),curriculumCriterionIds:ids('curriculumCriterionIds','curriculumCriterionIds')};
 }
 function ensureAiPreparation(c,scope='FULL',target=null){
  const key=aiPrepContextKey(c);let prep=App.ui.f.aiPreparation;
@@ -2032,7 +2037,7 @@ function ensureAiPreparation(c,scope='FULL',target=null){
 }
 function captureAiPreparation(form){
  const prep=App.ui.f.aiPreparation;if(!form||!prep)return;
- const d=UI.formData(form),focusKeys=['competencyIds','conceptIds','learningObjectiveIds','achievementCriterionIds'];
+ const d=UI.formData(form),focusKeys=['competencyIds','conceptIds','learningObjectiveIds','curriculumCriterionIds'];
  const target=prep.values.target||null;
  prep.values={...prep.values,scope:target?.scope||d.scope||'FULL',target,instruction:String(d.instruction||''),knowledgeMode:target?prep.values.knowledgeMode||'HYBRID':d.knowledgeMode||'HYBRID',
   knowledgeSourceIds:target?[...(prep.values.knowledgeSourceIds||[])]:Object.keys(d).filter(key=>key.startsWith('source_')&&d[key]===true).map(key=>key.slice(7)),
@@ -2044,7 +2049,7 @@ function renderAiPreparation(c,prep){
  const sec=Q.section(c.sectionId)||Q.sectionOfTeacher(),subj=sec?Q.subject(sec.subjectId):null,state=S(),values=prep.values||{},focus=values.curriculumFocus||aiPrepInitialSelection(c),target=values.target||null;
  const sections=[['purpose','Propósito y currículo'],['sources','Fuentes'],['design','Diseño y evaluación'],['generate','Revisar y generar']],activeIndex=Math.max(0,sections.findIndex(([key])=>key===prep.tab));
  const catalogs=[['competencyIds','Competencias',state.competencies||[],row=>row.name],['conceptIds','Conceptos',state.concepts||[],row=>row.name||row.text],
-  ['learningObjectiveIds','Objetivos de aprendizaje',state.learningObjectives||[],row=>row.text],['achievementCriterionIds','Criterios de logro curriculares',state.achievementCriteria||[],row=>row.text]];
+  ['learningObjectiveIds','Objetivos de aprendizaje',state.learningObjectives||[],row=>row.text],['curriculumCriterionIds','Criterios de logro curriculares',state.curriculumCriteria||[],row=>row.text]];
  const catalogFor=(rows)=>rows.filter(row=>row.subjectId===subj?.id);
  const focusList=([key,label,rows,nameOf])=>{const items=catalogFor(rows);return `<fieldset class="ai-prep-options"><legend>${e(label)} <span class="tag gr">${(focus[key]||[]).length}</span></legend><input class="in ai-prep-search" type="search" data-filter-group="curriculum-${key}" data-in="crAiPrepFilter" aria-label="Buscar ${e(label.toLowerCase())}" placeholder="Buscar en ${e(label.toLowerCase())}" value="${e(values.filters?.[`curriculum-${key}`]||'')}"><div class="ai-prep-option-list" data-filter-list="curriculum-${key}">${items.map(row=>{const name=nameOf(row)||'Elemento curricular';return `<label class="check ai-prep-option" data-search-item="${e(String(name).toLocaleLowerCase())}"><input type="checkbox" name="focus_${key}_${e(row.id)}" data-in="crAiPrepCapture" ${focus[key]?.includes(row.id)?'checked':''} ${target?'disabled':''}><span>${e(name)}</span></label>`}).join('')||'<small class="mut">No hay elementos disponibles para esta asignatura.</small>'}</div></fieldset>`};
  const sourceRows=(state.knowledgeSources||[]).filter(row=>row.subjectId===subj?.id),selectedSources=new Set(values.knowledgeSourceIds||[]),sourceError=App.ui.f.workshopSourcesError;
@@ -2169,7 +2174,7 @@ function instructionComposeStamp(request){return JSON.stringify({subjectId:reque
 function instructionComposeRequest(form,subjectId,creator=CR()){
  if(!form||!subjectId)return null;
  const d=UI.formData(form),readFocus=key=>Object.keys(d).filter(field=>field.startsWith(`focus_${key}_`)&&d[field]===true).map(field=>field.slice(`focus_${key}_`.length));
- const selection={competencyIds:readFocus('competencyIds'),conceptIds:readFocus('conceptIds'),learningObjectiveIds:readFocus('learningObjectiveIds'),achievementCriterionIds:readFocus('achievementCriterionIds')};
+ const selection={competencyIds:readFocus('competencyIds'),conceptIds:readFocus('conceptIds'),learningObjectiveIds:readFocus('learningObjectiveIds'),curriculumCriterionIds:readFocus('curriculumCriterionIds')};
  const target=App.ui.f.aiPreparation?.values?.target||null,scope=target?.scope||d.scope||App.ui.f.aiPreparation?.values?.scope||'FULL',lockedFields=[];
  if(!target){if(d.lock_title)lockedFields.push('title');if(d.lock_rubric)lockedFields.push('rubricCriteria');if(d.lock_phases)lockedFields.push('phases');if(d.lock_hints)lockedFields.push('hintsPolicy')}
  const knowledgeSourceIds=Object.keys(d).filter(key=>key.startsWith('source_')&&d[key]===true).map(key=>key.slice(7));
@@ -2735,7 +2740,7 @@ function supportPlanFromForm(d){
 }
 function supportPreview(plan){
  if(!plan||plan.type==='NONE')return '<div class="support-editor-preview mut">No hay apoyo visual activo. El recurso no consume pistas ni modifica la calificación.</div>';
- if(plan.usage==='REQUIRED_INPUT')return `<div class="support-editor-preview">${UI.questionSupport({plan})}</div>`;
+ if(plan.usage==='REQUIRED_INPUT')return `<div class="support-editor-preview">${UI.questionSupport({plan,language:CR()?.cfg?.language||CR()?.cfg?.lang})}</div>`;
  const rows=(plan.rows||[]).map(row=>`<li>${e(row)}</li>`).join('');
  const columns=(plan.columns||[]).map(col=>`<span class="tag info">${e(col)}</span>`).join(' ');
  return `<div class="support-editor-preview"><b>${e(plan.title||'Vista previa del apoyo')}</b><p>${e(plan.content||'El estudiante verá este recurso según la condición seleccionada.')}</p>${columns?`<div class="chips">${columns}</div>`:''}${rows?`<ul>${rows}</ul>`:''}<small class="mut">${e(plan.altText||'La descripción accesible aparecerá para tecnologías de asistencia.')}</small></div>`;
@@ -2882,13 +2887,17 @@ function openAssessmentEditor(item,proposal){
  const evenWeights=count=>Array.from({length:count},(_,i)=>Math.floor(10000/count)+(i<10000%count?1:0));
  const plannedComponents=()=>{
   if(Array.isArray(activityPlan?.scoringComponents))return activityPlan.scoringComponents;
-  if(spec.version===4)return (spec.componentScoring?.components||[]).map(component=>({id:component.id,label:component.label,criterionId:component.criterionId,demandRole:requirements.find(r=>component.requirementIds?.includes(r.id))?.demandRole||'PRODUCT',evidenceIds:[...new Set(component.requirementIds?.flatMap(id=>requirements.find(r=>r.id===id)?.evidenceIds||[])||[])],weightBps:component.weightBps}));
+  if(spec.version===4)return (spec.componentScoring?.components||[]).map(component=>({id:component.id,label:component.label,criterionId:component.criterionId,
+   competencyIds:component.competencyIds||[],learningObjectiveIds:component.learningObjectiveIds||[],conceptIds:component.conceptIds||[],curriculumCriterionIds:component.curriculumCriterionIds||[],
+   demandRole:requirements.find(r=>component.requirementIds?.includes(r.id))?.demandRole||'PRODUCT',evidenceIds:[...new Set(component.requirementIds?.flatMap(id=>requirements.find(r=>r.id===id)?.evidenceIds||[])||[])],weightBps:component.weightBps}));
   return [];
  };
- const plannedComponentsText=()=>plannedComponents().map(component=>`${component.id} | ${component.label} | ${component.criterionId} | ${component.demandRole||'PRODUCT'} | ${(Number(component.weightBps||0)/100).toFixed(2)} | ${(component.evidenceIds||[]).join(', ')} | ${component.mathRole||''}`).join('\n');
+ const plannedComponentsText=()=>plannedComponents().map(component=>`${component.id} | ${component.label} | ${component.criterionId} | ${component.demandRole||'PRODUCT'} | ${(Number(component.weightBps||0)/100).toFixed(2)} | ${(component.evidenceIds||[]).join(', ')} | ${component.mathRole||''} | ${(component.competencyIds||[]).join(';')} | ${(component.learningObjectiveIds||[]).join(';')} | ${(component.conceptIds||[]).join(';')} | ${(component.curriculumCriterionIds||[]).join(';')}`).join('\n');
  const parsePlannedComponents=value=>String(value||'').split('\n').map(line=>line.trim()).filter(Boolean).map(line=>{
-  const [id,label,criterionId,demandRole,weight,evidence='',mathRole='']=line.split('|').map(part=>part.trim());
-  return {id,label,criterionId,demandRole,evidenceIds:evidence.split(',').map(part=>part.trim()).filter(Boolean),weightBps:Number.isFinite(Number(weight))?Math.round(Number(weight)*100):NaN,...(mathRole?{mathRole}:{})};
+  const [id,label,criterionId,demandRole,weight,evidence='',mathRole='',competencies='',objectives='',concepts='',criteria='']=line.split('|').map(part=>part.trim());
+  return {id,label,criterionId,demandRole,evidenceIds:evidence.split(',').map(part=>part.trim()).filter(Boolean),weightBps:Number.isFinite(Number(weight))?Math.round(Number(weight)*100):NaN,
+   competencyIds:competencies.split(';').map(part=>part.trim()).filter(Boolean),learningObjectiveIds:objectives.split(';').map(part=>part.trim()).filter(Boolean),
+   conceptIds:concepts.split(';').map(part=>part.trim()).filter(Boolean),curriculumCriterionIds:criteria.split(';').map(part=>part.trim()).filter(Boolean),...(mathRole?{mathRole}:{})};
  });
  let components=spec.version===4?structuredClone(spec.componentScoring.components):requirements.map((r,i)=>({id:`component_${r.id}`,label:r.label||`Componente ${i+1}`,criterionId:r.criterionId||item.curriculum?.criterionIds?.[0]||'',weightBps:evenWeights(requirements.length)[i],requirementIds:[r.id],levels:[
    {id:'none',achievementBps:0,label:'Sin evidencia',descriptor:'No hay evidencia suficiente para acreditar este componente.'},
@@ -2915,7 +2924,7 @@ function openAssessmentEditor(item,proposal){
     purpose:(d.planPurpose||'').trim(),cognitiveOperation:(d.planOperation||'').trim(),evidenceUnits,
     criterionIds:criteria.filter((_,j)=>d[`planCriterion_${j}`]===true),
     prerequisiteActivityIds:planPrerequisites.filter((row,j)=>d[`planPrerequisite_${j}`]===true).map(row=>row.item.activityPlan.activityId),
-    difficultyBand:d.planDifficulty||activityPlan?.difficultyBand||'FOUNDATION',curriculum:(()=>{const source=activityPlan?.curriculum||item.curriculum||{};return {competencyIds:source.competencyIds||[],learningObjectiveIds:source.learningObjectiveIds||[],conceptIds:source.conceptIds||[],achievementCriterionIds:source.achievementCriterionIds||[]}})()};
+    difficultyBand:d.planDifficulty||activityPlan?.difficultyBand||'FOUNDATION',curriculum:(()=>{const source=activityPlan?.curriculum||item.curriculum||{};return {competencyIds:source.competencyIds||[],learningObjectiveIds:source.learningObjectiveIds||[],conceptIds:source.conceptIds||[],curriculumCriterionIds:source.curriculumCriterionIds||[]}})()};
    activityScenario=String(d.planScenario||'').trim();
    {
     activityPlan.responseDemand={version:2,product:String(d.planProduct||'').trim(),justification:d.planJustification||'NOT_REQUIRED',support:d.planSupport||'NOT_REQUIRED',procedure:d.planProcedure||'NOT_REQUIRED'};
@@ -2937,17 +2946,29 @@ function openAssessmentEditor(item,proposal){
      const uniquelyMapped=requirements.filter(requirement=>compatible(requirement)&&scorePlan.filter(other=>other.criterionId===requirement.criterionId
        &&requirement.evidenceIds.every(id=>(other.evidenceIds||[]).includes(id))).length===1).map(requirement=>requirement.id);
      return {...prior,id:planned.id,label:planned.label,criterionId:planned.criterionId,weightBps:planned.weightBps,
-      requirementIds:retained.length?retained:uniquelyMapped,levels:prior.levels||defaultLevels,defaultPartialLevelId:prior.defaultPartialLevelId||'partial',helpPenalty:prior.helpPenalty||'APPLY_POLICY'};
+      requirementIds:retained.length?retained:uniquelyMapped,competencyIds:planned.competencyIds||prior.competencyIds||[],learningObjectiveIds:planned.learningObjectiveIds||prior.learningObjectiveIds||[],
+      conceptIds:planned.conceptIds||prior.conceptIds||[],curriculumCriterionIds:planned.curriculumCriterionIds||prior.curriculumCriterionIds||[],
+      levels:prior.levels||defaultLevels,defaultPartialLevelId:prior.defaultPartialLevelId||'partial',helpPenalty:prior.helpPenalty||'APPLY_POLICY'};
    });
   }
   components=components.map((component,i)=>{const k=`c${i}_`,requirementIds=requirements.filter(r=>d[k+`req_${r.id}`]===true).map(r=>r.id),weight=Number(d[k+'weight']);
    const partial=Number(d[k+'partial']);
+   const curriculum=item.activityPlan?.curriculum||item.curriculum||{},readCurriculum=(field)=>{
+    const source=curriculum[field]||[],key={competencyIds:'competency',learningObjectiveIds:'objective',conceptIds:'concept',curriculumCriterionIds:'curriculumCriterion'}[field];
+    return source.filter(id=>d[k+key+'_'+id]===true);
+   };
    return {...component,label:(d[k+'label']||component.label||'').trim(),criterionId:d[k+'criterion']||component.criterionId||'',weightBps:scorePlan.length?component.weightBps:(Number.isFinite(weight)?Math.round(weight*100):0),requirementIds,
+    competencyIds:readCurriculum('competencyIds'),learningObjectiveIds:readCurriculum('learningObjectiveIds'),conceptIds:readCurriculum('conceptIds'),curriculumCriterionIds:readCurriculum('curriculumCriterionIds'),
     mathRole:d[k+'mathRole']||undefined,
     levels:[{id:'none',achievementBps:0,label:'Sin evidencia',descriptor:(d[k+'zeroDesc']||'No hay evidencia suficiente para acreditar este componente.').trim()},
       {id:'partial',achievementBps:Number.isFinite(partial)?Math.round(partial*100):5000,label:(d[k+'partialLabel']||'Parcial').trim(),descriptor:(d[k+'partialDesc']||'Resuelve una parte relevante, pero deja un elemento del componente sin demostrar.').trim()},
       {id:'full',achievementBps:10000,label:(d[k+'fullLabel']||'Logrado').trim(),descriptor:(d[k+'fullDesc']||'Cumple el producto y las condiciones solicitadas para este componente.').trim()}],
     defaultPartialLevelId:'partial',helpPenalty:d[k+'helpPenalty']||'APPLY_POLICY'};
+  });
+  if(activityPlan&&scorePlan.length)activityPlan.scoringComponents=scorePlan.map(planned=>{
+    const component=components.find(row=>row.id===planned.id)||{};
+    return {...planned,competencyIds:component.competencyIds||[],learningObjectiveIds:component.learningObjectiveIds||[],
+      conceptIds:component.conceptIds||[],curriculumCriterionIds:component.curriculumCriterionIds||[]};
   });
   const lines=(value,prior,prefix)=>String(value||'').split('\n').map(text=>text.trim()).filter(Boolean).map((text,i)=>({...prior?.[i],id:prior?.[i]?.id||makeId(prefix),text}));
   const splitLines=value=>String(value||'').split('\n').map(text=>text.trim()).filter(Boolean);
@@ -2971,10 +2992,13 @@ function openAssessmentEditor(item,proposal){
   const isOpen=(key,fallback=false)=>openDetails.has(key)||(!oldBody&&fallback);
   const rubric=rubricCatalog;
    const componentCards=components.map((c,i)=>{const k=`c${i}_`,partial=c.levels.find(l=>l.id===c.defaultPartialLevelId)||c.levels[1]||{},
-     members=requirements.map(r=>`<label class="checkline"><input type="checkbox" name="${k}req_${e(r.id)}" ${c.requirementIds.includes(r.id)?'checked':''}> ${e(r.label||r.id)}</label>`).join('');
+     members=requirements.map(r=>`<label class="checkline"><input type="checkbox" name="${k}req_${e(r.id)}" ${c.requirementIds.includes(r.id)?'checked':''}> ${e(r.label||r.id)}</label>`).join(''),
+     curriculum=item.activityPlan?.curriculum||item.curriculum||{},curriculumCollections={competencyIds:['competencies',row=>row.name],learningObjectiveIds:['learningObjectives',row=>row.text],conceptIds:['concepts',row=>row.name||row.text],curriculumCriterionIds:['curriculumCriteria',row=>row.text]},
+     attributionFields=Object.entries(curriculumCollections).map(([field,[collection,label]])=>{const ids=curriculum[field]||[],rows=S()[collection]||[],selected=new Set(c[field]||[]);return ids.length?`<fieldset><legend>${({competencyIds:'Competencias demostradas',learningObjectiveIds:'Objetivos demostrados',conceptIds:'Conceptos evaluados',curriculumCriterionIds:'Criterios curriculares aplicados'})[field]}</legend>${ids.map(id=>{const row=rows.find(entry=>entry.id===id);return `<label class="checkline"><input type="checkbox" name="${k}${({competencyIds:'competency',learningObjectiveIds:'objective',conceptIds:'concept',curriculumCriterionIds:'curriculumCriterion'})[field]}_${e(id)}" ${selected.has(id)?'checked':''}> ${e(row?label(row):id)}</label>`}).join('')}</fieldset>`:''}).join('');
     return `<details class="card assessment-requirement" data-detail-key="component:${e(c.id)}" style="margin:10px 0;padding:12px" ${isOpen(`component:${c.id}`,i===0)?'open':''}><summary><b>${e(c.label||`Componente ${i+1}`)}</b><span class="sp"></span>${UI.btn('Quitar','crAssessmentComponentRemove',{kind:'ghost',size:'sm',data:{i},disabled:components.length<=1})}</summary><div class="assessment-requirement-body">
       <input type="hidden" name="${k}id" value="${e(c.id)}">${UI.field('Nombre del componente',UI.input(k+'label',c.label||'',{ph:'Qué logro independiente se califica'}))}
       ${UI.field('Criterio de rúbrica',UI.sel(k+'criterion',criteria.map(id=>[id,rubric.find(row=>row.id===id)?.name||id]),c.criterionId||criteria[0]))}
+      <p class="mut">Atribuye referentes sólo cuando los requisitos y la evidencia de este componente los demuestren. Los demás referentes de la actividad quedan como contexto.</p>${attributionFields}
       ${UI.field('Peso dentro de la pregunta (%)',UI.input(k+'weight',((c.weightBps||0)/100).toFixed(2),{type:'number',min:0.01,max:100,step:0.01}))}
       ${UI.field('Función ante la verificación matemática',UI.sel(k+'mathRole',[['','Sin función matemática asignada'],['RESULT','Resultado matemático'],['PROCESS','Planteamiento o procedimiento'],['EXPLANATION','Explicación']],c.mathRole||''),'El motor determinístico veta solo el componente Resultado. Los otros roles conservan evidencia semántica comprobada.')}
       <fieldset><legend>Requisitos que evalúa este componente</legend>${members||'<p class="mut">Agrega al menos un requisito.</p>'}</fieldset>
@@ -3023,7 +3047,7 @@ function openAssessmentEditor(item,proposal){
    <fieldset><legend>Criterios de rúbrica para esta actividad</legend>${criteria.map((id,j)=>`<label class="checkline"><input type="checkbox" name="planCriterion_${j}" ${activityPlan?.criterionIds?.includes(id)||item.curriculum?.criterionIds?.includes(id)?'checked':''}> ${e(rubric.find(row=>row.id===id)?.name||rubric.find(row=>row.id===id)?.label||id)}</label>`).join('')||'<small class="mut">Agrega criterios a la rúbrica para poder asociarlos.</small>'}</fieldset>
    <fieldset><legend>Actividades previas necesarias</legend>${planPrerequisites.map((row,j)=>`<label class="checkline"><input type="checkbox" name="planPrerequisite_${j}" ${(activityPlan?.prerequisiteActivityIds||[]).includes(row.item.activityPlan.activityId)?'checked':''}> Fase ${row.phaseIndex+1} · ${e(row.item.activityPlan.purpose||row.item.question||'Actividad previa')}</label>`).join('')||'<small class="mut">No hay actividades anteriores con una ficha configurada.</small>'}</fieldset>
    <p class="mut">Si esta actividad evalúa dos o más logros independientes, define sus ponderaciones antes de generar reglas de evaluación. Formato: <code>ID | nombre | criterio de rúbrica | PRODUCT/JUSTIFICATION/SUPPORT/PROCEDURE | peso % | IDs de evidencia | RESULT/PROCESS/EXPLANATION (opcional)</code>. Los pesos deben sumar 100 %.</p>
-   ${UI.field('Componentes de calificación planeados (uno por línea)',UI.area('planScoringComponents',plannedComponentsText(),{rows:3,ph:'identificar | Identificación del problema | criterio_1 | PRODUCT | 40 | ev_1 | RESULT\ncausa | Análisis de causas | criterio_1 | PROCEDURE | 60 | ev_2 | PROCESS'}).replace('<textarea ','<textarea data-chg="crActivityPlanRefresh" '))}
+   ${UI.field('Componentes de calificación planeados (uno por línea)',UI.area('planScoringComponents',plannedComponentsText(),{rows:3,ph:'id | logro | criterio rúbrica | tipo | peso | evidencias | función | competencias (;) | objetivos (;) | conceptos (;) | criterios curriculares (;)'}).replace('<textarea ','<textarea data-chg="crActivityPlanRefresh" '))}
    ${UI.field('Dificultad prevista',UI.sel('planDifficulty',[['FOUNDATION','Base'],['GUIDED','Guiada'],['TRANSFER','Transferencia']],activityPlan?.difficultyBand||'FOUNDATION'))}</div></details>`;
   UI.modal({title:'Evaluación · '+String(item.question||item.q||item.prompt||'Pregunta').slice(0,72),wide:true,xwide:true,noFocus:true,trackDirty:true,dirty:!!oldModal?.dirty,submit:'Aplicar al borrador',body:
    `<div class="callout"><div><b>${e(phaseContextLabel(item))}</b><br>${e(item.question||item.q||item.prompt||'')}</div></div>`+
@@ -3652,7 +3676,7 @@ async function handleCurriculumFile(file){
     subjectId,
     subjectName:sub?sub.name:'Materia',
     competencies:comps,
-    knowledgeMode:initial.cfg.knowledgeMode||'HYBRID',persistChunks:true,
+    knowledgeMode:initial.cfg.knowledgeMode||'HYBRID',language:apiConfigFromEditor(initial.cfg).language||S()?.brand?.workshopLang||S()?.brand?.defaultWorkshopLang||'es',persistChunks:true,
     draftId:importContext.draftId,baseRevision:importContext.revision
    },{timeout:180000});
     if(!d||!d.success||!d.config)throw new Error((d&&d.error)||'Formato no admitido o documento ilegible');

@@ -43,7 +43,7 @@ App.reg('docente','sections',{
    const offeringId=section.offeringId||section.offering_id||null;
    const schedule=[section.days,section.start&&section.end?`${section.start}–${section.end}`:section.start,section.room].filter(Boolean).join(' · ');
    return `<article class="card" data-testid="teacher-section" data-section-id="${e(section.id)}" data-offering-id="${e(offeringId||'legacy')}" style="${active&&active.id===section.id?'border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-100)':''}">
-    <div class="row"><h2 style="margin:0;font-size:17px">${e(subject?.name||section.subjectName||section.subject_name||'Asignatura')}</h2><span class="tag gr">Grupo ${e(group)}</span><span class="sp"></span>${active&&active.id===section.id?UI.tag('Activa','ok'):''}</div>
+    <div class="row"><h2 style="margin:0;font-size:17px">${e(subject?.name?Q.catalogSubjectName(subject):section.subjectName||section.subject_name||'Asignatura')}</h2><span class="tag gr">Grupo ${e(group)}</span><span class="sp"></span>${active&&active.id===section.id?UI.tag('Activa','ok'):''}</div>
     <p class="mut" data-testid="section-academic-period" style="margin:8px 0 0">${e(period?.name||section.periodName||section.period_name||'Período no identificado')} · ${offeringId?'Edición académica vinculada':'Plantilla histórica sin edición'}</p>
     ${schedule?`<p class="mut" style="margin:8px 0 12px">${UI.i('clock',14)} ${e(schedule)}</p>`:''}
     <button type="button" class="btn sec sm" data-act="secPick" data-id="${e(section.id)}">${active&&active.id===section.id?'Sección activa':'Trabajar con esta sección'}</button>

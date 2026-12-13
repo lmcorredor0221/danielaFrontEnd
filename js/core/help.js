@@ -7,6 +7,9 @@ App.ui.bannerCollapsed=false;
 App.ui.tour=null; // {role, idx}
 
 /* 1. Agrupación lógica del menú lateral por rol (Pilar 3) */
+function schoolHelp(action,description){
+ return {t:academicText(action),what:academicText(description),why:academicText('catalogPurpose'),when:academicText('catalogWhen'),effect:academicText('catalogEffect')};
+}
 const NAV_GROUPS={
  admin:[
   {title:'1. Visión general',keys:['home']},
@@ -88,10 +91,10 @@ const PAGES={
  },
  'admin/academic':{
   title:'Estructura académica e inscripciones',
-  what:'Administra facultades, períodos, materias, secciones dictadas (grupo + horario + salón + docente único) e inscripciones de estudiantes.',
-  why:'Evita cruces de horarios de docentes o estudiantes y asegura que cada sección tenga un único docente responsable.',
+  get what(){return isGradeCatalog()?academicText('catalogHelp'):'Administra facultades, períodos, materias, secciones dictadas (grupo + horario + salón + docente único) e inscripciones de estudiantes.'},
+  get why(){return isGradeCatalog()?academicText('groupChecks'):'Evita cruces de horarios de docentes o estudiantes y asegura que cada sección tenga un único docente responsable.'},
   when:'Al inicio de cada período académico o durante el proceso de matrícula.',
-  effect:'Crea o actualiza secciones, valida conflictos horarios automáticamente y asigna estudiantes a sus grupos.'
+  get effect(){return isGradeCatalog()?academicText('groupEffect'):'Crea o actualiza secciones, valida conflictos horarios automáticamente y asigna estudiantes a sus grupos.'}
  },
  'admin/users':{
   title:'Usuarios, membresías y permisos',
@@ -102,7 +105,7 @@ const PAGES={
  },
  'admin/analytics':{
   title:'Analítica institucional y trazabilidad de IA',
-  what:'Presenta indicadores agregados de adopción por facultad, consumo financiero de IA y bitácora técnica de llamadas al modelo.',
+  get what(){return isGradeCatalog()?academicText('analyticsHelp'):'Presenta indicadores agregados de adopción por facultad, consumo financiero de IA y bitácora técnica de llamadas al modelo.'},
   why:'Permite supervisar el uso y auditar las entradas y salidas estructuradas de la IA respetando la privacidad individual.',
   when:'Durante el seguimiento semanal del piloto o cierre de período.',
   effect:'Permite inspeccionar el JSON de entrada/salida, latencia y confianza de cada invocación de IA.'
@@ -314,10 +317,10 @@ const ACTS={
  lmsSync:{t:'Sincronizar ahora con el LMS',what:'Ejecuta el intercambio inmediato de matrículas y calificaciones con el LMS conectado.',why:'Mantiene alineadas las listas de estudiantes y los resultados revisados por el docente.',when:'Tras cambios de matrícula o cierre de evaluaciones.',effect:'Actualiza la marca de última sincronización y registra la operación.'},
 
  // Admin · Estructura académica
- facNew:{t:'Crear facultad o departamento',what:'Añade una unidad académica (ej. Ingeniería, Ciencias, Humanidades).',why:'Organiza las materias y permite ver analítica agregada por facultad.',when:'Al estructurar el catálogo académico institucional.',effect:'Abre un modal para nombrar la facultad y la agrega al listado.'},
+ get facNew(){return isGradeCatalog()?schoolHelp('createUnit','unitFormHelp'):{t:'Crear facultad o departamento',what:'Añade una unidad académica (ej. Ingeniería, Ciencias, Humanidades).',why:'Organiza las materias y permite ver analítica agregada por facultad.',when:'Al estructurar el catálogo académico institucional.',effect:'Abre un modal para nombrar la facultad y la agrega al listado.'}},
  perNew:{t:'Crear período académico',what:'Registra un nuevo ciclo lectivo (ej. 2027-1) y permite marcarlo como período actual.',why:'Separa las secciones, inscripciones y talleres por semestre o trimestre.',when:'Antes de planificar las clases de un nuevo ciclo.',effect:'Crea el período y actualiza el selector de ciclo activo.'},
- subNew:{t:'Crear materia o asignatura',what:'Registra un curso con su código, nombre, créditos y facultad a la que pertenece.',why:'Las materias agrupan las competencias, talleres y secciones dictadas.',when:'Al dar de alta el plan de estudios.',effect:'Añade la materia al catálogo institucional.'},
- secNew:{t:'Crear sección dictada (Grupo + Horario)',what:'Crea un grupo específico de una materia con días, hora de inicio/fin, aula, cupo y docente único.',why:'Es la unidad operativa donde se encuentran un docente, sus estudiantes y los talleres publicados.',when:'Al programar los horarios de clase del período.',effect:'Valida que el docente no tenga cruce de horario y crea la sección.'},
+ get subNew(){return isGradeCatalog()?schoolHelp('createSubject','subjectFormHelp'):{t:'Crear materia o asignatura',what:'Registra un curso con su código, nombre, créditos y facultad a la que pertenece.',why:'Las materias agrupan las competencias, talleres y secciones dictadas.',when:'Al dar de alta el plan de estudios.',effect:'Añade la materia al catálogo institucional.'}},
+ get secNew(){return isGradeCatalog()?schoolHelp('createSection','groupSchedule'):{t:'Crear sección dictada (Grupo + Horario)',what:'Crea un grupo específico de una materia con días, hora de inicio/fin, aula, cupo y docente único.',why:'Es la unidad operativa donde se encuentran un docente, sus estudiantes y los talleres publicados.',when:'Al programar los horarios de clase del período.',effect:'Valida que el docente no tenga cruce de horario y crea la sección.'}},
  secTeacher:{t:'Asignar o cambiar docente responsable',what:'Define quién es el único docente titular de esta sección dictada.',why:'Por regla del dominio, cada sección tiene un único docente responsable de revisar evidencias y pesos.',when:'Cuando una sección está vacante o cambia de profesor.',effect:'Comprueba que no exista solapamiento horario y asigna al docente.'},
  enrNew:{t:'Inscribir estudiante en materia y grupo',what:'Matricula a un estudiante en una materia y lo ubica en una sección dictada.',why:'Permite al estudiante ver la materia, su horario y acceder a los talleres publicados.',when:'Durante el proceso de inscripción individual.',effect:'Valida que el estudiante no tenga cruce de horario y registra la matrícula.'},
  enrGroup:{t:'Asignar o cambiar grupo del estudiante',what:'Ubica a un estudiante inscrito en el Grupo A o Grupo B de la materia.',why:'Completa el paso de «Asignación al grupo» posterior a la inscripción.',when:'Cuando un estudiante aparece «Sin grupo» o solicita cambio de horario.',effect:'Verifica cruces de horario con sus demás materias y actualiza el grupo.'},
@@ -394,15 +397,15 @@ const ACTS={
  aiTest:{t:'Probar llamada al modelo de IA',what:'Envía un pulso de prueba al proveedor configurado y registra la latencia en la bitácora.',why:'Verifica que la clave API y el modelo respondan dentro del tiempo esperado.',when:'Después de configurar un modelo o durante diagnósticos técnicos.',effect:'Añade una entrada de prueba en la trazabilidad de IA y muestra la latencia en milisegundos.'},
  acadFilter:{t:'Buscar en estructura académica',what:'Filtra en tiempo real las filas de la tabla por nombre, código o correo.',why:'Facilita encontrar rápidamente una materia, sección o estudiante.',when:'En listados con múltiples registros.',effect:'Muestra únicamente las filas que coinciden con tu búsqueda.'},
  acadFilterSel:{t:'Filtrar por materia o estado',what:'Restringe la tabla según el criterio seleccionado (ej. solo secciones sin docente o alumnos sin grupo).',why:'Permite detectar y resolver pendientes administrativos en segundos.',when:'Al revisar secciones o inscripciones.',effect:'Actualiza la tabla con el subconjunto elegido.'},
- facEdit:{t:'Crear o editar facultad',what:'Abre el diálogo para definir el nombre de la facultad, programa o departamento.',why:'Mantiene organizada la estructura académica de la institución.',when:'Al añadir o renombrar una unidad académica.',effect:'Abre un modal y guarda el cambio en el catálogo.'},
- facDel:{t:'Eliminar facultad',what:'Retira esta facultad del catálogo si no tiene materias dependientes.',why:'Permite limpiar registros creados por error.',when:'Solo cuando la facultad no tenga materias asociadas.',effect:'Valida dependencias y elimina el registro.'},
+ get facEdit(){return isGradeCatalog()?schoolHelp('editUnit','unitFormHelp'):{t:'Crear o editar facultad',what:'Abre el diálogo para definir el nombre de la facultad, programa o departamento.',why:'Mantiene organizada la estructura académica de la institución.',when:'Al añadir o renombrar una unidad académica.',effect:'Abre un modal y guarda el cambio en el catálogo.'}},
+ get facDel(){return isGradeCatalog()?schoolHelp('removeUnit','unitDeleteHelp'):{t:'Eliminar facultad',what:'Retira esta facultad del catálogo si no tiene materias dependientes.',why:'Permite limpiar registros creados por error.',when:'Solo cuando la facultad no tenga materias asociadas.',effect:'Valida dependencias y elimina el registro.'}},
  perEdit:{t:'Crear o editar período académico',what:'Define el código del ciclo lectivo (ej. 2026-2).',why:'Organiza las secciones dictadas y matrículas por semestre.',when:'Al abrir un nuevo ciclo académico.',effect:'Abre el modal de edición y guarda el período.'},
  perCur:{t:'Marcar como período académico actual',what:'Establece este ciclo como el período activo por defecto en toda la institución.',why:'Enfoca las vistas de docentes y estudiantes en el semestre vigente.',when:'Al iniciar formalmente las clases del nuevo período.',effect:'Actualiza el indicador de período vigente y registra en auditoría.'},
- subEdit:{t:'Crear o editar materia',what:'Define código, nombre, facultad y créditos de una asignatura.',why:'Establece el catálogo de cursos sobre los que se crean talleres y secciones.',when:'Al gestionar el plan de estudios.',effect:'Abre el formulario de la materia y guarda los datos.'},
- subDel:{t:'Eliminar materia',what:'Borra la asignatura si no tiene secciones dictadas asociadas.',why:'Evita borrar accidentalmente cursos con actividad académica.',when:'Cuando una materia fue creada por error y no tiene grupos.',effect:'Verifica dependencias y elimina la materia.'},
- secEdit:{t:'Crear o editar sección dictada (Grupo + Horario)',what:'Configura materia, grupo (A/B), días, hora de inicio/fin, aula, cupo y docente responsable.',why:'Valida automáticamente que el docente no tenga cruce de horario con otra sección.',when:'Al programar la oferta de grupos del período.',effect:'Abre el formulario de sección y comprueba conflictos horarios antes de guardar.'},
- secDel:{t:'Eliminar sección dictada',what:'Elimina el grupo del período actual.',why:'Permite depurar grupos que no se abrirán.',when:'Antes de iniciar actividades académicas en esa sección.',effect:'Pide confirmación y retira la sección.'},
- secAssign:{t:'Asignar docente único a la sección',what:'Selecciona al profesor responsable de esta sección dictada.',why:'Aplica la regla de un único docente titular por sección y verifica que no tenga cruce de horario.',when:'Cuando una sección aparece «Sin docente asignado».',effect:'Abre el selector de docentes, valida horarios y notifica la asignación.'},
+ get subEdit(){return isGradeCatalog()?schoolHelp('editSubject','subjectFormHelp'):{t:'Crear o editar materia',what:'Define código, nombre, facultad y créditos de una asignatura.',why:'Establece el catálogo de cursos sobre los que se crean talleres y secciones.',when:'Al gestionar el plan de estudios.',effect:'Abre el formulario de la materia y guarda los datos.'}},
+ get subDel(){return isGradeCatalog()?schoolHelp('removeSubject','deleteSubjectHelp'):{t:'Eliminar materia',what:'Borra la asignatura si no tiene secciones dictadas asociadas.',why:'Evita borrar accidentalmente cursos con actividad académica.',when:'Cuando una materia fue creada por error y no tiene grupos.',effect:'Verifica dependencias y elimina la materia.'}},
+ get secEdit(){return isGradeCatalog()?schoolHelp('editSection','groupSchedule'):{t:'Crear o editar sección dictada (Grupo + Horario)',what:'Configura materia, grupo (A/B), días, hora de inicio/fin, aula, cupo y docente responsable.',why:'Valida automáticamente que el docente no tenga cruce de horario con otra sección.',when:'Al programar la oferta de grupos del período.',effect:'Abre el formulario de sección y comprueba conflictos horarios antes de guardar.'}},
+ get secDel(){return isGradeCatalog()?schoolHelp('removeSection','groupRemoval'):{t:'Eliminar sección dictada',what:'Elimina el grupo del período actual.',why:'Permite depurar grupos que no se abrirán.',when:'Antes de iniciar actividades académicas en esa sección.',effect:'Pide confirmación y retira la sección.'}},
+ get secAssign(){return isGradeCatalog()?schoolHelp('assignGroup','oneTeacher'):{t:'Asignar docente único a la sección',what:'Selecciona al profesor responsable de esta sección dictada.',why:'Aplica la regla de un único docente titular por sección y verifica que no tenga cruce de horario.',when:'Cuando una sección aparece «Sin docente asignado».',effect:'Abre el selector de docentes, valida horarios y notifica la asignación.'}},
  enrAssign:{t:'Asignar o cambiar grupo del estudiante',what:'Ubica al estudiante inscrito dentro de una sección dictada (con horario y salón).',why:'Verifica automáticamente que el horario del grupo no se cruce con otras materias del estudiante.',when:'Cuando el estudiante figura «Sin grupo» o solicita cambio.',effect:'Valida cruces horarios y actualiza la sección del estudiante.'},
  enrAdd:{t:'Inscribir estudiante en una materia',what:'Registra la matrícula de un estudiante en una asignatura y opcionalmente su grupo.',why:'Habilita al estudiante para ver la materia y realizar sus talleres.',when:'Durante inscripciones individuales.',effect:'Verifica duplicados y cruces de horario y crea la inscripción.'},
  enrImport:{t:'Importar inscripciones por lote (CSV)',what:'Permite cargar múltiples matrículas pegando líneas con correo, código de materia y grupo.',why:'Agiliza la carga masiva al inicio del período.',when:'Al importar listados desde registro académico.',effect:'Procesa el lote, reporta cuántos se inscribieron y registra en auditoría.'},
@@ -654,11 +657,11 @@ const ONBOARDING={
  admin:{
   title:'Bienvenido, Administrador Institucional',
   subtitle:'Gobierna la identidad, la estructura académica y el uso seguro de la IA sin depender de soporte técnico.',
-  value:'Esta plataforma te permite operar múltiples facultades y períodos garantizando aislamiento de datos, marca propia, control de presupuesto de IA y auditoría completa.',
+  get value(){return isGradeCatalog()?academicText('gradeIntro'):'Esta plataforma te permite operar múltiples facultades y períodos garantizando aislamiento de datos, marca propia, control de presupuesto de IA y auditoría completa.'},
   missions:[
    {icon:'drop',title:'1. Identidad, Marca y Acceso',desc:'Personaliza colores, logo e idiomas en «Marca e idiomas» y conecta Microsoft Entra ID o Google en «Autenticación e IA».'},
-   {icon:'grid',title:'2. Estructura Académica sin Conflictos',desc:'Crea materias, secciones dictadas (con un único docente responsable) e inscribe estudiantes validando cruces de horario.'},
-   {icon:'chart',title:'3. Analítica, Trazabilidad y Notificaciones',desc:'Supervisa la adopción por facultad, inspecciona las entradas/salidas de IA y automatiza recordatorios institucionales.'}
+   {icon:'grid',title:'2. Estructura Académica sin Conflictos',get desc(){return isGradeCatalog()?academicText('catalogHelp'):'Crea materias, secciones dictadas (con un único docente responsable) e inscribe estudiantes validando cruces de horario.'}},
+   {icon:'chart',title:'3. Analítica, Trazabilidad y Notificaciones',get desc(){return isGradeCatalog()?academicText('analyticsHelp'):'Supervisa la adopción por facultad, inspecciona las entradas/salidas de IA y automatiza recordatorios institucionales.'}}
   ],
   tour:[
    {sel:'#side',go:'admin/home',title:'1/5 · Menú lateral por etapas de gobierno',what:'Agrupa tus módulos en 4 bloques lógicos: Visión general, Configuración institucional, Operación académica y Gobierno/Control.',why:'Te permite ubicar rápidamente dónde configurar la institución y dónde supervisar la operación.',when:'En cualquier momento para cambiar de módulo.',effect:'Al pasar el cursor sobre cualquier opción del menú verás su ficha de ayuda 4D.'},
