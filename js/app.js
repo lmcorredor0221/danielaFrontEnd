@@ -325,6 +325,7 @@ App.loadInstitutionBranding = async (force = false) => {
    s.brand = {
     ...current,
     ...branding,
+    academicGrouping: branding.academicGrouping === 'GRADE' ? 'GRADE' : 'FACULTY',
     langs,
     uiLang: selectedLang('uiLang'),
     workshopLang: selectedLang('workshopLang'),
@@ -336,6 +337,7 @@ App.loadInstitutionBranding = async (force = false) => {
     slug: institution.slug || null
    };
    s.region = { ...s.region, ...(institution.regional || {}) };
+   s.lang = s.brand.uiLang;
   }, true);
   App.store.server.set(key, institution);
   return true;
