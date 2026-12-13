@@ -7,7 +7,7 @@ function glossary(){return [
  isGradeCatalog()?[academicText('unit'),academicText('gradeHelp')]:['Facultad / Programa / Departamento','Unidad académica opcional dentro de una institución.'],
  ['Período académico','Ciclo lectivo definido por la institución.'],
  [academicText('subject'),'Curso o asignatura académica asociada a una institución y un período.'],
- ['Grupo','División de una materia en un período (Grupo A, Grupo B, Grupo 01).'],
+ [academicText('group'),isGradeCatalog()?academicText('groupDefinition'):'División de una materia en un período (Grupo A, Grupo B, Grupo 01).'],
  ['Horario','Días, horas y salón o modalidad en que se dicta un grupo.'],
  ['Inscripción','Relación de un estudiante con una materia en un período.'],
  ['Asignación al grupo','Ubicación del estudiante en un grupo y horario específico de esa materia.'],

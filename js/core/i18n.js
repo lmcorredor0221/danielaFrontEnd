@@ -57,6 +57,14 @@ const faculty={
  intro:['Crea la estructura y deja lista una sección para trabajar.','Set up the catalog and a section.']
 };
 const school={
+ levelOptional:['Esta asignatura no tenía nivel. Puedes conservarlo vacío o definirlo para futuros talleres.','This subject had no level. Leave it blank or set a level for future workshops.'],
+ removeSubject:['Eliminar asignatura','Delete subject'],deleteSubjectHelp:['Solo puedes eliminar una asignatura sin grupos asociados.','Only subjects without groups can be deleted.'],
+ assignGroup:['Asignar docente al grupo','Assign a teacher to the group'],
+ groupSchedule:['Organiza el horario, el aula y el cupo del grupo.','Set the schedule, classroom and group capacity.'],
+ groupChecks:['Evita cruces de horarios y garantiza un único docente responsable por grupo.','Avoid scheduling conflicts and assign one teacher per group.'],
+ groupEffect:['Comprueba los horarios y organiza los grupos del período.','Check schedules and manage groups for the term.'],
+ groupRemoval:['Confirma que el grupo se puede retirar del período actual.','Confirm removal of the group from this term.'],
+ groupDefinition:['División de una asignatura en un período, por ejemplo A y B.','Division of a subject within a term, for example A and B.'],
  capacityPolicy:['Se aplica a grupos nuevos cuando la asignatura no define un valor. Cambiarlo no modifica grupos existentes ni suma sus cupos.','Applies to new groups without a subject default. Existing groups retain their capacity.'],
  rules:['Cada grupo tiene un solo docente. Un docente y una asignatura pueden tener varios grupos. Se bloquean cruces de horario y de aula.','Each group has one teacher. Teachers and subjects may have multiple groups. Time and room conflicts are blocked.'],
  subjectDefault:['Si se deja vacío, se usa el cupo de la asignatura o de la institución.','Leave blank to use the subject or institution default.'],

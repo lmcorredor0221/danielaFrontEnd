@@ -459,10 +459,11 @@ function gradeFields(originalId,facultyId){
  const changed=!!original&&original.facultyId!==facultyId;
  const previous=original&&!changed?original.gradeLevel?.trim():'';
  const name=Q.faculty(facultyId)?.name?.trim()||'';
- const level=previous||name,shorten=level.length>100;
- const hint=shorten?A('levelShort'):previous&&previous!==name?A('levelPrevious'):A('levelHint');
+ const unassigned=!!original&&!changed&&!previous;
+ const level=unassigned?'':previous||name,shorten=level.length>100;
+ const hint=unassigned?A('levelOptional'):shorten?A('levelShort'):previous&&previous!==name?A('levelPrevious'):A('levelHint');
  return `<div class="field"><label for="academic-level">${A('level')}</label>
-  <input id="academic-level" type="text" name="gradeLevel" maxlength="100" value="${e(shorten?'':level)}" ${shorten?'required':'readonly'} aria-describedby="academic-level-hint">
+  <input id="academic-level" type="text" name="gradeLevel" maxlength="100" value="${e(shorten?'':level)}" ${unassigned?'':shorten?'required':'readonly'} aria-describedby="academic-level-hint">
   <small id="academic-level-hint">${hint}</small></div>
   ${changed?`<label class="check"><input type="checkbox" name="confirmLevel" required> ${A('levelChange')}</label>`:''}`;
 }
@@ -492,7 +493,8 @@ App.act('subEdit',el=>{
   if(subjectCapacity!==null&&(!Number.isInteger(subjectCapacity)||subjectCapacity<1||subjectCapacity>1000))return err(A('invalidCapacity'));
   const o={code:d.code.trim().toUpperCase(),name:d.name.trim(),facultyId:d.facultyId,credits:+d.credits||1,gradeLevel:d.gradeLevel.trim()||null,defaultSectionCapacity:subjectCapacity};
   if(!o.facultyId||!Q.faculty(o.facultyId))return err(A('missingUnit'));
-  if(school&&(!o.gradeLevel||o.gradeLevel.length>100))return err(A('levelMissing'));
+  const needsLevel=!x||x.facultyId!==o.facultyId||!!x.gradeLevel;
+  if(school&&((needsLevel&&!o.gradeLevel)||(o.gradeLevel||'').length>100))return err(A('levelMissing'));
   if(school&&x&&x.facultyId!==o.facultyId&&!d.confirmLevel)return err(A('levelChange'));
   if(!App.api||typeof App.api.post!=='function'||typeof App.api.put!=='function')return err(A('offline'));
   try{
