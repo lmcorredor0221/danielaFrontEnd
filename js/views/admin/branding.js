@@ -33,6 +33,10 @@ App.reg('admin','brand',{
  const tab=UI.tabOf('bt','id');
  const L=[['es','Español'],['en','English']];
  const id=`<div class="field"><label>Nombre de la institución</label>${UI.input('n',d.name,{bind:'brandDraft.name',live:1})}</div>
+  <div class="field"><label for="b-brandDraft.academicGrouping">${academicText('groupBy')}</label>
+   ${UI.sel('academicGrouping',[['FACULTY',academicText('facultyChoice')],['GRADE',academicText('gradeChoice')]],d.academicGrouping||'FACULTY',{bind:'brandDraft.academicGrouping'})}
+   <small>${academicText('groupingHint')}</small>
+  </div>
   <div class="field"><label>Color principal</label><div class="row"><input type="color" value="${d.color}" style="width:64px" data-bind="brandDraft.color" data-live="1" id="b-brandDraft.color" aria-label="Color">${UI.input('c',d.color,{bind:'brandDraft.color',live:1})}</div>
    <div class="chips" style="margin-top:8px">${PRESETS.map(c=>`<button type="button" class="chip" data-act="brandColor" data-c="${c}" style="border-left:14px solid ${c}">${c}</button>`).join('')}</div>
    <div class="callout ${aa?'ok':'err'}" style="margin-top:8px">${UI.i(aa?'check':'alert',16)}<div><b>Contraste texto/botón: ${ratio.toFixed(2)}:1</b> · ${aaa?'AAA':aa?'AA aprobado':'No cumple WCAG AA (4.5:1)'} ${aa?'':UI.btn('Oscurecer automáticamente','brandDarken',{size:'sm',kind:'sec'})}</div></div></div>
@@ -77,6 +81,7 @@ App.act('brandApply',async()=>{
   if(S()!==s)return;
   App.store.server.set(key,{...settings,name:applied.name,branding:applied,regional,controlVersion:response.controlVersion});
   App.mutate(state=>{
+   if(state.brand.academicGrouping!==applied.academicGrouping)delete App.ui.f.academicGrade;
    state.brand=applied;state.region={...state.region,...regional};state.lang=applied.uiLang;
    if(JSON.stringify(state.brandDraft)===JSON.stringify(submitted))state.brandDraft=U.clone(applied);
    App.log('Actualizó la marca',applied.name);

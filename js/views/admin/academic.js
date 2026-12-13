@@ -5,6 +5,47 @@ const e=U.esc,S=()=>App.S(),Q=App.q;
 const DAYS=['Lun','Mar','Mié','Jue','Vie','Sáb'];
 const err=m=>{UI.toast(m,'err');return false};
 
+const A=key=>academicText(key);
+function selectedGrade(){
+ const filter=App.ui.f.academicGrade;
+ if(!isGradeCatalog()||filter?.tenantId!==S().session.tenantId)return null;
+ return Q.faculty(filter.id)||null;
+}
+App.act('viewGradeSubjects',el=>{
+ if(!isGradeCatalog()||!Q.faculty(el.dataset.id))return;
+ App.ui.f.academicGrade={tenantId:S().session.tenantId,id:el.dataset.id};
+ App.ui.tab.ac='sub';
+ App.refresh();
+});
+App.act('clearAcademicGrade',()=>{delete App.ui.f.academicGrade;App.refresh()});
+function rowActions(prefix,id){
+ const button=(action,icon,key)=>UI.btn('',prefix+action,{kind:'ghost',size:'sm',icon,title:A(key),data:{id}});
+ return button('Edit','edit','edit')+button('Del','trash','remove');
+}
+function catalogUnits(s){
+ const counts=new Map();
+ for(const x of s.subjects)counts.set(x.facultyId,(counts.get(x.facultyId)||0)+1);
+ const rows=s.faculties.map(f=>`<tr><td><b>${e(f.name)}</b></td><td>${counts.get(f.id)||0}</td>
+  <td style="text-align:right">${isGradeCatalog()?UI.btn(A('view'),'viewGradeSubjects',{kind:'sec',size:'sm',data:{id:f.id}}):''}
+  ${rowActions('fac',f.id)}</td></tr>`).join('');
+ return `<div class="card"><div class="chead"><h3>${A('units')}</h3><span class="sp"></span>${UI.btn(A('createUnit'),'facEdit',{icon:'plus',size:'sm'})}</div>
+  <div class="tbl"><table><thead><tr><th>${A('name')}</th><th>${A('subjects')}</th><th></th></tr></thead>
+  <tbody>${sub(rows,A('emptyUnits'))}</tbody></table></div></div>`;
+}
+function catalogSubjects(s){
+ const grade=selectedGrade(),subjects=grade?s.subjects.filter(x=>x.facultyId===grade.id):s.subjects;
+ const filter=grade?`<div class="row" style="margin-bottom:12px"><strong>${e(grade.name)} · ${subjects.length}</strong>${UI.btn(A('all'),'clearAcademicGrade',{kind:'sec',size:'sm'})}</div>`:'';
+ const names=new Map(s.faculties.map(f=>[f.id,f.name])),counts=new Map();
+ for(const x of s.sections)counts.set(x.subjectId,(counts.get(x.subjectId)||0)+1);
+ const rows=subjects.map(x=>`<tr><td>${e(x.code)}</td><td><b>${e(x.name)}</b></td>
+  <td class="hide-sm">${e(names.get(x.facultyId)||'—')}</td><td class="hide-sm">${x.credits}</td><td>${counts.get(x.id)||0}</td>
+  <td style="text-align:right">${rowActions('sub',x.id)}</td></tr>`).join('');
+ return `<div class="card"><div class="chead"><h3>${A('subjects')}</h3><span class="sp"></span>${UI.btn(A('createSubject'),'subEdit',{icon:'plus',size:'sm'})}</div>
+  ${filter}<div class="tbl"><table><thead><tr><th>${A('code')}</th><th>${A('subject')}</th><th class="hide-sm">${A('unit')}</th>
+  <th class="hide-sm">${A('credits')}</th><th>${A('sections')}</th><th></th></tr></thead>
+  <tbody>${sub(rows,A('emptySubjects'))}</tbody></table></div></div>`;
+}
+
 function conflict(sec,excludeId){
  const mine=sec.days.split('/');
  return S().sections.find(o=>o.id!==excludeId&&o.periodId===sec.periodId&&o.days.split('/').some(d=>mine.includes(d))&&U.toMin(sec.start)<U.toMin(o.end)&&U.toMin(o.start)<U.toMin(sec.end)&&((sec.teacherId&&o.teacherId===sec.teacherId)||(sec.room&&o.room===sec.room)));
@@ -75,7 +116,7 @@ function renderCapacityPolicy(){const state=App.store.server.get(capacityPolicyK
  const attemptsCard=attempts.status==='error'?UI.card('Intentos por pregunta',UI.callout(e(attempts.error?.message||'No se pudo cargar el predeterminado.'),'err')+UI.btn('Reintentar','responseDefaultsReload')):
  UI.card('Intentos predeterminados por pregunta',`<form data-submit="responseDefaultsSave"><p>Se usa al preparar una nueva versión de taller cuando el docente activa la evaluación por preguntas. El valor queda guardado en la versión; no cambia talleres publicados ni sesiones activas.</p>
  ${UI.field('Respuestas evaluables (2–20)',UI.input('attempts',attempts.data.defaultMaxAttemptsPerItem,{type:'number',min:2,max:20,req:1}))}<p id="response-defaults-error" role="alert" class="mut"></p>${UI.btn('Guardar predeterminado','',{type:'submit'})}</form>`);
- return UI.card('Cupo predeterminado por institución',`<form data-submit="capacityPolicySave"><p>Se aplica a grupos nuevos cuando la materia no define un valor. Cambiarlo no modifica secciones existentes ni suma cupos entre grupos.</p>
+ return UI.card('Cupo predeterminado por institución',`<form data-submit="capacityPolicySave"><p>${A('capacityPolicy')}</p>
  ${UI.field('Estudiantes por grupo',UI.input('capacity',state.data.defaultSectionCapacity,{type:'number',min:1,max:1000,req:1}))}<p id="capacity-policy-error" role="alert" class="mut"></p>${UI.btn('Guardar predeterminado','',{type:'submit'})}</form>`)+attemptsCard}
 App.act('capacityPolicyReload',()=>loadCapacityPolicy(true));
 App.act('capacityPolicySave',async(data,form)=>{const value=Number(data.capacity);if(!Number.isInteger(value)||value<1||value>1000)return UI.toast('Ingresa un entero entre 1 y 1000.','err');
@@ -186,13 +227,13 @@ async function loadRolloverData(force=false){
 function renderRolloverPanel(s){
  const offerings=App.store.server.get(rolloverOfferingsKey()),state=App.store.server.get(rolloverCacheKey()),receipt=state.data?.receipt;
  if(offerings.status==='error')return UI.card('Preparar el siguiente período',UI.callout(e(offerings.error?.message||'No se pudieron cargar las ediciones académicas.'),'err','alert')+UI.btn('Reintentar','academicRolloverReload',{size:'sm',kind:'sec'}));
- if(!['success','empty'].includes(offerings.status))return UI.card('Preparar el siguiente período',UI.loading('Cargando materias y ediciones…'));
+ if(!['success','empty'].includes(offerings.status))return UI.card('Preparar el siguiente período',UI.loading(A('loadingOfferings')));
  const all=offerings.data?.offerings||[],subjects=new Map(s.subjects.map(x=>[x.id,x])),periods=new Map(s.periods.map(x=>[x.id,x]));
  const sourceOptions=all.filter(x=>x.status==='ACTIVE'),targetOptions=all.filter(x=>x.status==='PREPARING');
  const selectedSource=App.ui.f.rolloverSourceId||'',selectedTarget=App.ui.f.rolloverTargetId||'';
  const optionLabel=x=>`${subjects.get(x.subjectId)?.name||x.subjectId} · ${periods.get(x.periodId)?.name||x.periodId} · ${x.status}`;
  const option=(x,selected)=>`<option value="${e(x.id)}" ${x.id===selected?'selected':''}>${e(optionLabel(x))}</option>`;
- const selections=rolloverSelection(),flags=[['curriculum','Currículo'],['publishedWorkshops','Talleres publicados'],['tutorProfiles','Perfiles de tutores'],['knowledgeBindings','Fuentes vinculadas'],['drafts','Borradores de taller'],['sections','Secciones']];
+ const selections=rolloverSelection(),flags=[['curriculum','Currículo'],['publishedWorkshops','Talleres publicados'],['tutorProfiles','Perfiles de tutores'],['knowledgeBindings','Fuentes vinculadas'],['drafts','Borradores de taller'],['sections',A('sections')]];
  const preview=receipt?`<section class="card" data-testid="rollover-receipt" aria-live="polite"><div class="chead"><h3>Estado de la preparación</h3><span class="sp"></span>${UI.tag(({PREVIEWED:'Vista previa',QUEUED:'En cola',RUNNING:'En curso',PARTIAL:'Parcial',COMPLETED:'Completada',CANCELLED:'Cancelada',FAILED:'Fallida'})[receipt.status]||receipt.status,receipt.status==='COMPLETED'?'ok':(['FAILED','PARTIAL'].includes(receipt.status)?'warn':'gr'))}</div>
   <p>Origen: <b>${e(optionLabel(receipt.manifest.sourceOffering))}</b><br>Destino: <b>${e(optionLabel(receipt.manifest.targetOffering))}</b></p>
   <p>Componentes: ${receipt.progress.completed} completados · ${receipt.progress.pending} pendientes · ${receipt.progress.failed} fallidos · ${receipt.progress.cancelled} cancelados.</p>
@@ -203,7 +244,7 @@ function renderRolloverPanel(s){
   ${['PARTIAL','FAILED'].includes(receipt.status)&&receipt.progress.retryable>0?UI.btn(`Reintentar ${receipt.progress.retryable} componentes fallidos`,'academicRolloverRetry',{kind:'sec',size:'sm',data:{id:receipt.id}}):''}
   ${receipt.status==='COMPLETED'?UI.callout('Las copias quedaron como borradores de la edición destino. El docente debe revisarlas y aprobarlas desde su biblioteca; nada se publica automáticamente.','ok'):''}
   ${receipt.status==='CANCELLED'?UI.callout('La preparación se detuvo. Los componentes completados se conservan; no se revirtió contenido ya copiado.','info'):''}</section>`:'';
- return UI.card('Preparar el siguiente período',`<p>Elige la edición activa de origen y la edición en preparación de la misma materia. Revisa el manifiesto antes de confirmar. Las copias conservan independencia por período.</p>
+ return UI.card('Preparar el siguiente período',`<p>${A('copyOfferings')}</p>
   ${all.length?`<div class="grid g2"><label class="field"><span>Edición de origen · activa</span><select class="in" data-chg="rolloverSourceChange" aria-label="Edición de origen"><option value="">Selecciona origen</option>${sourceOptions.map(x=>option(x,selectedSource)).join('')}</select></label><label class="field"><span>Edición de destino · preparación</span><select class="in" data-chg="rolloverTargetChange" aria-label="Edición de destino"><option value="">Selecciona destino</option>${targetOptions.filter(x=>!selectedSource||x.subjectId===sourceOptions.find(y=>y.id===selectedSource)?.subjectId).map(x=>option(x,selectedTarget)).join('')}</select></label></div>`:UI.empty('Todavía no hay ediciones académicas disponibles. Crea una edición de destino en estado «Preparando» y actívala sólo cuando corresponda.','grid')}
   <fieldset style="margin:14px 0;padding:12px;border:1px solid var(--border);border-radius:10px"><legend>Recursos que se copiarán</legend><div class="grid g3">${flags.map(([key,label])=>`<label class="row" style="gap:8px"><input type="checkbox" data-in="rolloverSelectionChange" data-key="${key}" ${selections[key]?'checked':''}> ${e(label)}</label>`).join('')}</div></fieldset>
   <div class="row">${UI.btn('Generar vista previa','academicRolloverPreview',{icon:'eye',kind:'sec',dis:!selectedSource||!selectedTarget||selectedSource===selectedTarget})}<span class="mut">La vista previa no ejecuta la copia.</span></div>${preview}`);
@@ -269,44 +310,44 @@ App.reg('admin','academic',{
   const s=S(),tab=UI.tabOf('ac','sec');
   const dataTab=Object.hasOwn(academicTabData,tab),academicState=App.store.server.get(academicKey(tab));
   if(dataTab&&academicState.status==='idle')App.loadAcademicData();
-  if(dataTab&&academicState.status==='error')return UI.page('Estructura académica','',UI.callout(e(academicState.error?.message||'No se pudo cargar esta sección académica.'),'err'),UI.btn('Reintentar','academicReload'));
-  if(dataTab&&academicState.status!=='success')return UI.page('Estructura académica','',UI.loading('Cargando los datos necesarios para esta sección…'));
+  if(dataTab&&academicState.status==='error')return UI.page(A('structure'),'',UI.callout(e(academicState.error?.message||'No se pudo cargar esta sección académica.'),'err'),UI.btn('Reintentar','academicReload'));
+  if(dataTab&&academicState.status!=='success')return UI.page(A('structure'),'',UI.loading('Cargando los datos necesarios para esta sección…'));
   if(tab==='rollover')loadRolloverData();
   if(tab==='policy')loadAssessmentPolicy();
   if(tab==='cohort')loadCohortPolicy();
   if(tab==='capacity'){loadCapacityPolicy();loadResponseDefaults()}
   const un=s.sections.filter(x=>!x.teacherId).length,pend=s.enrollments.filter(x=>!x.sectionId).length;
   const summary=App.store.server.get(academicSummaryKey()).data||{};
-  const T=[{k:'fac',l:'Facultades',n:summary.faculties??s.faculties.length},{k:'per',l:'Períodos',n:summary.periods??s.periods.length},{k:'sub',l:'Materias',n:summary.subjects??s.subjects.length},{k:'sec',l:'Secciones',n:summary.sections??s.sections.length},{k:'enr',l:'Inscripciones',n:summary.enrollments??s.enrollments.length},{k:'rollover',l:'Preparar período'},{k:'capacity',l:'Cupos'},{k:'policy',l:'Política de evaluación'},{k:'cohort',l:'Ajustes de cohorte'}];
+  const T=[{k:'fac',l:A('units'),n:summary.faculties??s.faculties.length},{k:'per',l:'Períodos',n:summary.periods??s.periods.length},{k:'sub',l:A('subjects'),n:summary.subjects??s.subjects.length},{k:'sec',l:A('sections'),n:summary.sections??s.sections.length},{k:'enr',l:'Inscripciones',n:summary.enrollments??s.enrollments.length},{k:'rollover',l:'Preparar período'},{k:'capacity',l:'Cupos'},{k:'policy',l:'Política de evaluación'},{k:'cohort',l:'Ajustes de cohorte'}];
   let body='';
   if(tab==='rollover')body=renderRolloverPanel(s);
   if(tab==='policy')body=renderAssessmentPolicy();
   if(tab==='cohort')body=renderCohortPolicy();
   if(tab==='capacity')body=renderCapacityPolicy();
-  if(tab==='fac')body=`<div class="card"><div class="chead"><h3>Facultades</h3><span class="sp"></span>${UI.btn('Nueva facultad','facEdit',{icon:'plus',size:'sm'})}</div><div class="tbl"><table><thead><tr><th>Nombre</th><th>Materias</th><th></th></tr></thead><tbody>${sub(s.faculties.map(f=>`<tr><td><b>${e(f.name)}</b></td><td>${s.subjects.filter(x=>x.facultyId===f.id).length}</td><td style="text-align:right">${UI.btn('','facEdit',{kind:'ghost',size:'sm',icon:'edit',title:'Editar',data:{id:f.id}})}${UI.btn('','facDel',{kind:'ghost',size:'sm',icon:'trash',title:'Eliminar',data:{id:f.id}})}</td></tr>`).join(''),'Sin facultades')}</tbody></table></div></div>`;
-  if(tab==='per')body=`<div class="card"><div class="chead"><h3>Períodos académicos</h3><span class="sp"></span>${UI.btn('Nuevo período','perEdit',{icon:'plus',size:'sm'})}</div><div class="tbl"><table><thead><tr><th>Período</th><th>Secciones</th><th>Estado</th><th></th></tr></thead><tbody>${s.periods.map(p=>`<tr><td><b>${e(p.name)}</b></td><td>${s.sections.filter(x=>x.periodId===p.id).length}</td><td>${p.current?UI.tag('Vigente','ok'):UI.tag('Cerrado','gr')}</td><td style="text-align:right">${p.current?'':UI.btn('Marcar vigente','perCur',{size:'sm',kind:'sec',data:{id:p.id}})}</td></tr>`).join('')}</tbody></table></div></div>`;
-  if(tab==='sub')body=`<div class="card"><div class="chead"><h3>Materias</h3><span class="sp"></span>${UI.btn('Nueva materia','subEdit',{icon:'plus',size:'sm'})}</div><div class="tbl"><table><thead><tr><th>Código</th><th>Materia</th><th class="hide-sm">Facultad</th><th class="hide-sm">Créditos</th><th>Secciones</th><th></th></tr></thead><tbody>${sub(s.subjects.map(x=>`<tr><td>${e(x.code)}</td><td><b>${e(x.name)}</b></td><td class="hide-sm">${e(Q.faculty(x.facultyId).name)}</td><td class="hide-sm">${x.credits}</td><td>${s.sections.filter(y=>y.subjectId===x.id).length}</td><td style="text-align:right">${UI.btn('','subEdit',{kind:'ghost',size:'sm',icon:'edit',title:'Editar',data:{id:x.id}})}${UI.btn('','subDel',{kind:'ghost',size:'sm',icon:'trash',title:'Eliminar',data:{id:x.id}})}</td></tr>`).join(''),'Sin materias')}</tbody></table></div></div>`;
+  if(tab==='fac')body=catalogUnits(s);
+  if(tab==='per')body=`<div class="card"><div class="chead"><h3>Períodos académicos</h3><span class="sp"></span>${UI.btn('Nuevo período','perEdit',{icon:'plus',size:'sm'})}</div><div class="tbl"><table><thead><tr><th>Período</th><th>${A('sections')}</th><th>Estado</th><th></th></tr></thead><tbody>${s.periods.map(p=>`<tr><td><b>${e(p.name)}</b></td><td>${s.sections.filter(x=>x.periodId===p.id).length}</td><td>${p.current?UI.tag('Vigente','ok'):UI.tag('Cerrado','gr')}</td><td style="text-align:right">${p.current?'':UI.btn('Marcar vigente','perCur',{size:'sm',kind:'sec',data:{id:p.id}})}</td></tr>`).join('')}</tbody></table></div></div>`;
+  if(tab==='sub')body=catalogSubjects(s);
   if(tab==='sec'){
    const teachers=s.users.filter(u=>u.role==='docente');
    body=`${un?UI.callout(`<b>${un} sección sin docente.</b> Asígnalo en la columna «Docente».`,'warn','alert'):''}
-   <div class="card"><div class="chead"><h3>Secciones dictadas</h3><span class="sub">Materia + Grupo + Horario + Período + un docente</span><span class="sp"></span>${UI.btn('Nueva sección','secEdit',{icon:'plus',size:'sm'})}</div><div class="tbl"><table><thead><tr><th>Materia</th><th>Grupo</th><th>Horario</th><th class="hide-sm">Aula</th><th>Docente</th><th>Est.</th><th></th></tr></thead><tbody>
-   ${sub(s.sections.map(x=>{const n=Q.secStudents(x.id).length;return `<tr><td><b>${e(Q.subject(x.subjectId).name)}</b><br><small>${e(Q.period(x.periodId).name)}</small></td><td>${e(x.group)}</td><td>${e(x.days)}<br><small>${x.start}–${x.end}</small></td><td class="hide-sm">${e(x.room)}</td>
+   <div class="card"><div class="chead"><h3>${A('sectionList')}</h3><span class="sub">${A('subject')} + ${A('group')} + Horario + Período + un docente</span><span class="sp"></span>${UI.btn(A('createSection'),'secEdit',{icon:'plus',size:'sm'})}</div><div class="tbl"><table><thead><tr><th>${A('subject')}</th><th>Grupo</th><th>Horario</th><th class="hide-sm">Aula</th><th>Docente</th><th>Est.</th><th></th></tr></thead><tbody>
+   ${sub(s.sections.map(x=>{const n=Q.secStudents(x.id).length;return `<tr><td><b>${e(Q.catalogSubjectName(Q.subject(x.subjectId)))}</b><br><small>${e(Q.period(x.periodId).name)}</small></td><td>${e(x.group)}</td><td>${e(x.days)}<br><small>${x.start}–${x.end}</small></td><td class="hide-sm">${e(x.room)}</td>
     <td>${UI.sel('t',[['','Sin asignar'],...teachers.map(t=>[t.id,t.name])],x.teacherId||'',{chg:'secAssign',data:{id:x.id},id:'as-'+x.id})}</td><td>${n}<small>/${x.capacity}</small></td>
-    <td style="text-align:right;white-space:nowrap">${UI.btn('','secEdit',{kind:'ghost',size:'sm',icon:'edit',title:'Editar',data:{id:x.id}})}${UI.btn('','secDel',{kind:'ghost',size:'sm',icon:'trash',title:'Eliminar',data:{id:x.id}})}</td></tr>`}).join(''),'Sin secciones')}</tbody></table></div>
-   <p class="mut" style="margin:10px 0 0"><small>Reglas: un único docente por sección · un docente puede tener varias secciones · una materia puede tener varias secciones · el sistema bloquea cruces de horario y de aula.</small></p></div>`;
+    <td style="text-align:right;white-space:nowrap">${rowActions('sec',x.id)}</td></tr>`}).join(''),A('emptySections'))}</tbody></table></div>
+   <p class="mut" style="margin:10px 0 0"><small>${A('rules')}</small></p></div>`;
   }
   if(tab==='enr'){
    const q=(App.ui.f.enq||'').toLowerCase(),fs=App.ui.f.ens||'';
    const rows=s.enrollments.filter(x=>(!fs||x.subjectId===fs)&&(!q||Q.user(x.studentId).name.toLowerCase().includes(q)));
    body=`${pend?UI.callout(`<b>${pend} estudiantes</b> inscritos sin grupo. Selecciona su grupo en la columna «Grupo».`,'warn','alert'):''}
    <div class="card"><div class="chead"><h3>Inscripciones</h3><span class="sp"></span>${UI.btn('Importar CSV','enrImport',{kind:'sec',size:'sm',icon:'upload'})}${UI.btn('Inscribir','enrAdd',{icon:'plus',size:'sm'})}</div>
-   <div class="row" style="margin-bottom:10px"><div style="flex:1;min-width:180px">${`<input id="f-enq" data-in="acadFilter" data-key="enq" placeholder="Buscar estudiante…" value="${e(App.ui.f.enq||'')}" aria-label="Buscar">`}</div><div style="min-width:200px">${UI.sel('s',[['','Todas las materias'],...s.subjects.map(x=>[x.id,x.name])],fs,{chg:'acadFilterSel',id:'f-ens'})}</div></div>
-   <div class="tbl"><table><thead><tr><th>Estudiante</th><th>Materia</th><th>Grupo</th><th>Estado</th></tr></thead><tbody>
-   ${sub(rows.map(x=>{const opts=s.sections.filter(y=>y.subjectId===x.subjectId);return `<tr><td>${UI.avatar(Q.user(x.studentId).name,true)} <b>${e(Q.user(x.studentId).name)}</b></td><td>${e(Q.subject(x.subjectId).name)}</td>
+   <div class="row" style="margin-bottom:10px"><div style="flex:1;min-width:180px">${`<input id="f-enq" data-in="acadFilter" data-key="enq" placeholder="Buscar estudiante…" value="${e(App.ui.f.enq||'')}" aria-label="Buscar">`}</div><div style="min-width:200px">${UI.sel('s',[['',A('allSubjects')],...s.subjects.map(x=>[x.id,Q.catalogSubjectName(x)])],fs,{chg:'acadFilterSel',id:'f-ens'})}</div></div>
+   <div class="tbl"><table><thead><tr><th>Estudiante</th><th>${A('subject')}</th><th>Grupo</th><th>Estado</th></tr></thead><tbody>
+   ${sub(rows.map(x=>{const opts=s.sections.filter(y=>y.subjectId===x.subjectId);return `<tr><td>${UI.avatar(Q.user(x.studentId).name,true)} <b>${e(Q.user(x.studentId).name)}</b></td><td>${e(Q.catalogSubjectName(Q.subject(x.subjectId)))}</td>
     <td>${UI.sel('g',[['','Sin grupo'],...opts.map(o=>[o.id,`Grupo ${o.group} · ${o.days} ${o.start} (${Q.secStudents(o.id).length}/${o.capacity})`])],x.sectionId||'',{chg:'enrAssign',data:{id:x.id},id:'en-'+x.id})}</td>
     <td>${x.sectionId?UI.tag('Asignado','ok'):UI.tag('Sin grupo','warn')}</td></tr>`}).join(''),'No hay inscripciones con ese filtro')}</tbody></table></div></div>`;
   }
-  return UI.page('Estructura académica','Crea la estructura y deja lista una sección para trabajar.',`${UI.tabs('ac',T,'sec')}${body}`);
+  return UI.page(A('structure'),A('intro'),`${UI.tabs('ac',T,'sec')}${body}`);
  }
 });
 
@@ -357,26 +398,26 @@ App.act('acadFilterSel',el=>{App.ui.f.ens=el.value;App.refresh()});
 /* facultades */
 App.act('facEdit',el=>{
  const f=el.dataset.id?Q.faculty(el.dataset.id):null;
- UI.modal({title:f?'Editar facultad':'Nueva facultad',submit:'Guardar',body:`${UI.field('Código',UI.input('code',f?f.code:'',{req:1,ph:'NEI'}))}${UI.field('Nombre',UI.input('name',f?f.name:'',{req:1}))}`,
+ UI.modal({title:A(f?'editUnit':'createUnit'),submit:A('save'),body:`${UI.field(A('code'),UI.input('code',f?f.code:'',{req:1,ph:isGradeCatalog()?'G05':'NEI'}))}${UI.field(A('name'),UI.input('name',f?f.name:'',{req:1}))}`,
   onSubmit:async d=>{
    const code=d.code.trim().toUpperCase(),name=d.name.trim();
-   if(!code||!name)return err('Código y nombre son obligatorios');
-   if(S().faculties.some(x=>(x.code||'').toLowerCase()===code.toLowerCase()&&(!f||x.id!==f.id)))return err('Ya existe una facultad con ese código');
+   if(!code||!name)return err(A('required'));
+   if(S().faculties.some(x=>(x.code||'').toLowerCase()===code.toLowerCase()&&(!f||x.id!==f.id)))return err(A('unitExists'));
    if(!App.api||typeof App.api.post!=='function'||typeof App.api.put!=='function')return err('No hay conexión con el servicio académico.');
    try{
     App.store.server.loading(academicKey());
     const result=f?await App.api.put('/api/v1/academic/faculties/'+encodeURIComponent(f.id),{code,name}):await App.api.post('/api/v1/academic/faculties',{code,name});
-    if(!result?.success||!result.faculty?.id)throw new Error('El servidor no confirmó la facultad.');
-    await App.loadAcademicData(true);UI.toast('Facultad guardada');
-   }catch(error){App.store.server.error(academicKey(),error);UI.toast(error.message||'No se pudo guardar la facultad','err');return false}
+    if(!result?.success||!result.faculty?.id)throw new Error(A('unitFailed'));
+    await App.loadAcademicData(true);UI.toast(A('unitSaved'));
+   }catch(error){App.store.server.error(academicKey(),error);UI.toast(error.code==='ACADEMIC_DUPLICATE'?A('unitExists'):error.message||A('unitFailed'),'err');return false}
   }
  });
 });
 App.act('facDel',el=>{
- const f=Q.faculty(el.dataset.id);if(S().subjects.some(x=>x.facultyId===f.id))return UI.toast('No se puede eliminar: tiene materias asociadas','err');
- UI.confirm(`¿Eliminar la facultad <b>${e(f.name)}</b>?`,async()=>{
+ const f=Q.faculty(el.dataset.id);if(S().subjects.some(x=>x.facultyId===f.id))return UI.toast(A('unitUsed'),'err');
+ UI.confirm(`${A('removeUnit')} · <b>${e(f.name)}</b>?`,async()=>{
   if(!App.api||typeof App.api.del!=='function')throw new Error('No hay conexión con el servicio académico.');
-  try{App.store.server.loading(academicKey());await App.api.del('/api/v1/academic/faculties/'+encodeURIComponent(f.id));await App.loadAcademicData(true);UI.toast('Facultad eliminada');}
+  try{App.store.server.loading(academicKey());await App.api.del('/api/v1/academic/faculties/'+encodeURIComponent(f.id));await App.loadAcademicData(true);UI.toast(A('unitDeleted'));}
   catch(error){App.store.server.error(academicKey(),error);throw error}
  },{danger:true,ok:'Eliminar'});
 });
@@ -412,29 +453,63 @@ App.act('perCur',async el=>{
 });
 
 /* materias */
-App.act('subEdit',el=>{const x=el.dataset.id?Q.subject(el.dataset.id):null,s=S();
- UI.modal({title:x?'Editar materia':'Nueva materia',submit:'Guardar',body:`${UI.field('Código',UI.input('code',x?x.code:'',{req:1,ph:'MAT101'}))}${UI.field('Nombre',UI.input('name',x?x.name:'',{req:1}))}${UI.field('Facultad',UI.sel('facultyId',s.faculties.map(f=>[f.id,f.name]),x?x.facultyId:''))}${UI.field('Créditos',UI.input('credits',x?x.credits:3,{type:'number',min:1,max:12}))}${UI.field('Nivel académico',UI.input('gradeLevel',x?.gradeLevel||'',{ph:'Ej.: Semestre 2 o Grado 10'}),'Nivel del programa al que corresponde la materia. Se usa para diseñar y publicar talleres. El período académico (por ejemplo, 2026-2) se configura aparte en Períodos.')}${UI.field('Cupo predeterminado para nuevos grupos',UI.input('defaultSectionCapacity',x?.defaultSectionCapacity??'',{type:'number',min:1,max:1000}),`Vacío hereda el predeterminado institucional (${App.store.server.get(capacityPolicyKey()).data?.defaultSectionCapacity??30}). No cambia los grupos existentes.`)}`,
- onSubmit:async d=>{if(!d.code.trim()||!d.name.trim())return err('Código y nombre son obligatorios');if(s.subjects.some(y=>y.code.toLowerCase()===d.code.trim().toLowerCase()&&(!x||y.id!==x.id)))return err('Ya existe una materia con ese código');
+// A grade suggests the level only on creation or an explicit grade change.
+function gradeFields(originalId,facultyId){
+ const original=originalId?Q.subject(originalId):null;
+ const changed=!!original&&original.facultyId!==facultyId;
+ const previous=original&&!changed?original.gradeLevel?.trim():'';
+ const name=Q.faculty(facultyId)?.name?.trim()||'';
+ const level=previous||name,shorten=level.length>100;
+ const hint=shorten?A('levelShort'):previous&&previous!==name?A('levelPrevious'):A('levelHint');
+ return `<div class="field"><label for="academic-level">${A('level')}</label>
+  <input id="academic-level" type="text" name="gradeLevel" maxlength="100" value="${e(shorten?'':level)}" ${shorten?'required':'readonly'} aria-describedby="academic-level-hint">
+  <small id="academic-level-hint">${hint}</small></div>
+  ${changed?`<label class="check"><input type="checkbox" name="confirmLevel" required> ${A('levelChange')}</label>`:''}`;
+}
+App.act('selectAcademicGrade',el=>{
+ const region=el.form.querySelector('[data-grade-fields]');
+ region.innerHTML=gradeFields(el.dataset.subject,el.value);
+});
+App.act('subEdit',el=>{
+ const x=el.dataset.id?Q.subject(el.dataset.id):null,s=S(),school=isGradeCatalog();
+ const selected=x?.facultyId||selectedGrade()?.id||'';
+ const options=s.faculties.map(f=>[f.id,f.name]);
+ if(school)options.unshift(['',A('missingUnit')]);
+ const unitSelect=UI.sel('facultyId',options,selected,{id:'academic-unit',...(school?{chg:'selectAcademicGrade',data:{subject:x?.id||''}}:{})});
+ const level=school?`<div data-grade-fields aria-live="polite">${gradeFields(x?.id,selected)}</div>`:
+  UI.field(A('level'),UI.input('gradeLevel',x?.gradeLevel||'',{ph:'Ej.: Semestre 2 o Grado 10'}),A('levelHint'));
+ UI.modal({title:A(x?'editSubject':'createSubject'),submit:A('save'),body:`
+  ${UI.field(A('code'),UI.input('code',x?x.code:'',{req:1,ph:school?'MAT-05':'MAT101'}))}
+  ${UI.field(A('name'),UI.input('name',x?x.name:'',{req:1}))}
+  <div class="field"><label for="academic-unit">${A('unit')}</label>${unitSelect}</div>
+  ${UI.field(A('credits'),UI.input('credits',x?x.credits:3,{type:'number',min:1,max:12}))}
+  ${level}
+  ${UI.field(A('capacity'),UI.input('defaultSectionCapacity',x?.defaultSectionCapacity??'',{type:'number',min:1,max:1000}),A('capacityHint'))}`,
+ onSubmit:async d=>{
+  if(!d.code.trim()||!d.name.trim())return err(A('required'));
+  if(s.subjects.some(y=>y.code.toLowerCase()===d.code.trim().toLowerCase()&&(!x||y.id!==x.id)))return err(A('subjectExists'));
   const subjectCapacity=d.defaultSectionCapacity===''?null:Number(d.defaultSectionCapacity);
-  if(subjectCapacity!==null&&(!Number.isInteger(subjectCapacity)||subjectCapacity<1||subjectCapacity>1000))return err('El cupo debe ser un entero entre 1 y 1000, o vacío para heredar.');
+  if(subjectCapacity!==null&&(!Number.isInteger(subjectCapacity)||subjectCapacity<1||subjectCapacity>1000))return err(A('invalidCapacity'));
   const o={code:d.code.trim().toUpperCase(),name:d.name.trim(),facultyId:d.facultyId,credits:+d.credits||1,gradeLevel:d.gradeLevel.trim()||null,defaultSectionCapacity:subjectCapacity};
-  if(!o.facultyId)return err('Selecciona una facultad.');
-  if(!App.api||typeof App.api.post!=='function'||typeof App.api.put!=='function')return err('No hay conexión con el servicio académico.');
+  if(!o.facultyId||!Q.faculty(o.facultyId))return err(A('missingUnit'));
+  if(school&&(!o.gradeLevel||o.gradeLevel.length>100))return err(A('levelMissing'));
+  if(school&&x&&x.facultyId!==o.facultyId&&!d.confirmLevel)return err(A('levelChange'));
+  if(!App.api||typeof App.api.post!=='function'||typeof App.api.put!=='function')return err(A('offline'));
   try{
-   if(App.store&&App.store.server)App.store.server.loading('subjects');
+   App.store.server.loading('subjects');
    const res=x?await App.api.put('/api/v1/academic/subjects/'+encodeURIComponent(x.id),o):await App.api.post('/api/v1/academic/subjects',o);
-   if(!res?.success||!res.subject?.id)throw new Error('El servidor no confirmó la materia.');
-   await App.loadAcademicData(true);UI.toast('Materia guardada');
-  }catch(errApi){
-   if(App.store&&App.store.server)App.store.server.error('subjects',errApi);
-   UI.toast(errApi.message||'Error al guardar materia en el servidor','err');
+   if(!res?.success||!res.subject?.id)throw new Error(A('subjectFailed'));
+   await App.loadAcademicData(true);UI.toast(A('subjectSaved'));
+  }catch(error){
+   App.store.server.error('subjects',error);
+   return err(error.code==='ACADEMIC_DUPLICATE'?A('subjectExists'):error.message||A('subjectFailed'));
   }
  }})});
 
-App.act('subDel',el=>{const x=Q.subject(el.dataset.id);if(S().sections.some(y=>y.subjectId===x.id))return UI.toast('No se puede eliminar: tiene secciones','err');
+App.act('subDel',el=>{const x=Q.subject(el.dataset.id);if(S().sections.some(y=>y.subjectId===x.id))return UI.toast(A('hasSections'),'err');
  UI.confirm(`¿Eliminar <b>${e(x.name)}</b>?`,async ()=>{
   if(!App.api||typeof App.api.del!=='function')throw new Error('No hay conexión con el servicio académico.');
-  try{App.store.server.loading(academicKey());await App.api.del('/api/v1/academic/subjects/'+encodeURIComponent(x.id));await App.loadAcademicData(true);UI.toast('Materia eliminada');}
+  try{App.store.server.loading(academicKey());await App.api.del('/api/v1/academic/subjects/'+encodeURIComponent(x.id));await App.loadAcademicData(true);UI.toast(A('subjectDeleted'));}
   catch(errApi){App.store.server.error(academicKey(),errApi);throw errApi}
  },{danger:true,ok:'Eliminar'})});
 
@@ -442,16 +517,16 @@ App.act('subDel',el=>{const x=Q.subject(el.dataset.id);if(S().sections.some(y=>y
 App.act('secEdit',el=>{
  const x=el.dataset.id?Q.section(el.dataset.id):null,s=S(),cur=s.periods.find(p=>p.current);
  if(!x&&!cur)return UI.toast('Crea o marca vigente un período antes de agregar un grupo.','err');
- if(!s.subjects.length)return UI.toast('Crea una materia antes de agregar un grupo.','err');
+ if(!s.subjects.length)return UI.toast(A('needSubject'),'err');
  const days=x?x.days.split('/'):[];
- UI.modal({title:x?'Editar sección':'Nueva sección',wide:true,submit:'Guardar',body:`<div class="grid g2">
-  ${UI.field('Materia',UI.sel('subjectId',s.subjects.map(m=>[m.id,m.name]),x?x.subjectId:s.subjects[0].id))}${UI.field('Grupo',UI.input('group',x?x.group:'',{req:1,ph:'A'}))}</div>
+ UI.modal({title:A(x?'editSection':'createSection'),wide:true,submit:'Guardar',body:`<div class="grid g2">
+  ${UI.field(A('subject'),UI.sel('subjectId',s.subjects.map(m=>[m.id,Q.catalogSubjectName(m)]),x?x.subjectId:s.subjects[0].id))}${UI.field('Grupo',UI.input('group',x?x.group:'',{req:1,ph:'A'}))}</div>
   <div class="field"><label>Días</label><div class="row">${DAYS.map(d=>`<label class="check"><input type="checkbox" name="d_${d}" ${days.includes(d)?'checked':''}> ${d}</label>`).join('')}</div></div>
   <div class="grid g3">${UI.field('Inicio',UI.input('start',x?x.start:'08:00',{type:'time'}))}${UI.field('Fin',UI.input('end',x?x.end:'10:00',{type:'time'}))}${UI.field('Aula',UI.input('room',x?x.room:'',{req:1}))}</div>
-  <div class="grid g2">${UI.field('Docente responsable',UI.sel('teacherId',[['','Sin asignar'],...s.users.filter(u=>u.role==='docente').map(t=>[t.id,t.name])],x?x.teacherId||'':''),'Un único docente por sección.')}${UI.field('Cupo del grupo',UI.input('capacity',x?x.capacity:'',{type:'number',min:1,max:1000}),x?'Cupo efectivo de este grupo.':'Vacío aplica el predeterminado de la materia o institución.')}</div>`,
+  <div class="grid g2">${UI.field('Docente responsable',UI.sel('teacherId',[['','Sin asignar'],...s.users.filter(u=>u.role==='docente').map(t=>[t.id,t.name])],x?x.teacherId||'':''),A('oneTeacher'))}${UI.field('Cupo del grupo',UI.input('capacity',x?x.capacity:'',{type:'number',min:1,max:1000}),x?'Cupo efectivo de este grupo.':A('subjectDefault'))}</div>`,
  onSubmit:async d=>{
   const ds=DAYS.filter(k=>d['d_'+k]);if(!d.group.trim())return err('El grupo es obligatorio');if(!ds.length)return err('Selecciona al menos un día');if(U.toMin(d.start)>=U.toMin(d.end))return err('La hora de fin debe ser posterior al inicio');
-  if(s.sections.some(y=>y.subjectId===d.subjectId&&y.group.toLowerCase()===d.group.trim().toLowerCase()&&y.periodId===(x?x.periodId:cur.id)&&(!x||y.id!==x.id)))return err('Ya existe ese grupo para la materia en el período');
+  if(s.sections.some(y=>y.subjectId===d.subjectId&&y.group.toLowerCase()===d.group.trim().toLowerCase()&&y.periodId===(x?x.periodId:cur.id)&&(!x||y.id!==x.id)))return err(A('duplicateGroup'));
   if(x&&+d.capacity<Q.secStudents(x.id).length)return err('El cupo no puede ser menor al número de estudiantes ('+Q.secStudents(x.id).length+')');
   const capacity=d.capacity===''?undefined:Number(d.capacity);if(capacity!==undefined&&(!Number.isInteger(capacity)||capacity<1||capacity>1000))return err('El cupo debe ser un entero entre 1 y 1000.');
   const o={subjectId:d.subjectId,group:d.group.trim().toUpperCase(),days:ds.join('/'),start:d.start,end:d.end,room:d.room.trim(),teacherId:d.teacherId||null,capacity,periodId:x?x.periodId:cur.id};
@@ -463,7 +538,7 @@ App.act('secEdit',el=>{
     schedule:{days:ds,startTime:o.start,endTime:o.end,room:o.room}};
    const res=x?await App.api.put('/api/v1/academic/sections/'+encodeURIComponent(x.id),apiPayload):await App.api.post('/api/v1/academic/sections',apiPayload);
    if(!res?.success||!res.section?.id)throw new Error('El servidor no confirmó la sección.');
-   await App.loadAcademicData(true);UI.toast(x?'Sección actualizada':'Sección guardada');
+   await App.loadAcademicData(true);UI.toast(x?A('sectionUpdated'):A('sectionSaved'));
   }catch(errApi){
    if(App.store&&App.store.server)App.store.server.error('sections',errApi);
    UI.toast(errApi.message||'Error al guardar sección en el servidor','err');
@@ -471,9 +546,9 @@ App.act('secEdit',el=>{
  }})});
 
 App.act('secDel',el=>{const x=Q.section(el.dataset.id);if(Q.secStudents(x.id).length)return UI.toast('No se puede eliminar: tiene estudiantes. Reasígnalos primero.','err');
- UI.confirm(`¿Eliminar la sección <b>${e(Q.secName(x))}</b>?`,async ()=>{
+ UI.confirm(`${A('removeSection')} <b>${e(Q.secName(x))}</b>?`,async ()=>{
   if(!App.api||typeof App.api.del!=='function')throw new Error('No hay conexión con el servicio académico.');
-  try{App.store.server.loading(academicKey());await App.api.del('/api/v1/academic/sections/'+encodeURIComponent(x.id));await App.loadAcademicData(true);UI.toast('Sección eliminada');}
+  try{App.store.server.loading(academicKey());await App.api.del('/api/v1/academic/sections/'+encodeURIComponent(x.id));await App.loadAcademicData(true);UI.toast(A('sectionDeleted'));}
   catch(errApi){App.store.server.error(academicKey(),errApi);throw errApi}
  },{danger:true,ok:'Eliminar'})});
 
@@ -502,7 +577,7 @@ App.act('enrAssign',async el=>{
  }catch(errApi){App.store.server.error(academicKey(),errApi);UI.toast(errApi.message||'Error al asignar grupo en el servidor','err');await App.loadAcademicData(true)}
 });
 
-App.act('enrAdd',()=>{const s=S();UI.modal({title:'Inscribir estudiante',submit:'Inscribir',body:`${UI.field('Estudiante',UI.sel('studentId',s.users.filter(u=>u.role==='estudiante').map(u=>[u.id,u.name]),''))}${UI.field('Materia',UI.sel('subjectId',s.subjects.map(m=>[m.id,m.name]),''))}${UI.callout('Luego de inscribirlo podrás asignarlo a un grupo.')}`,onSubmit:async d=>{if(s.enrollments.some(x=>x.studentId===d.studentId&&x.subjectId===d.subjectId))return err('El estudiante ya está inscrito en esa materia');
+App.act('enrAdd',()=>{const s=S();UI.modal({title:'Inscribir estudiante',submit:'Inscribir',body:`${UI.field('Estudiante',UI.sel('studentId',s.users.filter(u=>u.role==='estudiante').map(u=>[u.id,u.name]),''))}${UI.field(A('subject'),UI.sel('subjectId',s.subjects.map(m=>[m.id,Q.catalogSubjectName(m)]),''))}${UI.callout('Luego de inscribirlo podrás asignarlo a un grupo.')}`,onSubmit:async d=>{if(s.enrollments.some(x=>x.studentId===d.studentId&&x.subjectId===d.subjectId))return err(A('enrolled'));
  if(!App.api||typeof App.api.post!=='function')return err('No hay conexión con el servicio académico.');
  try{
   App.store.server.loading(academicKey());
@@ -513,9 +588,9 @@ App.act('enrAdd',()=>{const s=S();UI.modal({title:'Inscribir estudiante',submit:
 }})});
 
 App.act('enrImport',()=>App.rosterImportWizard?.open({source:'academic',defaultRole:'estudiante',subjectId:App.ui.f.ens||''})??App.acts.enrImportLegacy?.());
-App.act('enrImportLegacy',()=>{const s=S();UI.modal({title:'Importar estudiantes (CSV)',wide:true,submit:'Importar',body:`${UI.field('Materia',UI.sel('subjectId',s.subjects.map(m=>[m.id,m.name]),''))}${UI.field('Una línea por estudiante: nombre, correo',UI.area('csv','Paula Navarro, paula.navarro@est.andina.edu\nDiego Salazar, diego.salazar@est.andina.edu\nCorreo inválido, sin-arroba',{rows:6}),'Se importan en el servidor; las filas inválidas se informan.')}`,
+App.act('enrImportLegacy',()=>{const s=S();UI.modal({title:'Importar estudiantes (CSV)',wide:true,submit:'Importar',body:`${UI.field(A('subject'),UI.sel('subjectId',s.subjects.map(m=>[m.id,Q.catalogSubjectName(m)]),''))}${UI.field('Una línea por estudiante: nombre, correo',UI.area('csv','Paula Navarro, paula.navarro@est.andina.edu\nDiego Salazar, diego.salazar@est.andina.edu\nCorreo inválido, sin-arroba',{rows:6}),'Se importan en el servidor; las filas inválidas se informan.')}`,
  onSubmit:async d=>{
-  if(!d.subjectId)return err('Selecciona una materia.');
+  if(!d.subjectId)return err(A('pickSubject'));
   const subject=Q.subject(d.subjectId),rows=d.csv.split(/\r?\n/).map(line=>line.trim()).filter(Boolean),valid=[],invalid=[];
   for(const line of rows){const comma=line.indexOf(',');const name=(comma<0?'':line.slice(0,comma)).trim(),email=(comma<0?'':line.slice(comma+1)).trim();
    if(name.length<2||!/^\S+@\S+\.\S+$/.test(email)){invalid.push(line);continue}valid.push({name,email});}

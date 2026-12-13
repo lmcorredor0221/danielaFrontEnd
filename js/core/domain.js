@@ -10,7 +10,13 @@ Q.ws=id=>S().workshops.find(w=>w.id===id);
 Q.asg=id=>S().assignments.find(a=>a.id===id);
 Q.period=id=>S().periods.find(p=>p.id===id);
 App.workshopCompetencySelection=cfg=>App.workshopPresentation?App.workshopPresentation.competencySelection(cfg):{ids:Array.isArray(cfg?.competencyIds)?cfg.competencyIds:Array.isArray(cfg?.compIds)?cfg.compIds:[],source:Array.isArray(cfg?.competencyIds)?'competencyIds':Array.isArray(cfg?.compIds)?'compIds':'none',conflict:false,invalidCanonical:false,invalidLegacy:false};
-Q.secName=s=>s?`${Q.subject(s.subjectId).name} · Grupo ${s.group}`:'—';
+Q.catalogSubjectName=subject=>{
+ const name=subject?.name||'—';
+ if(typeof isGradeCatalog!=='function'||!isGradeCatalog())return name;
+ const level=subject?.gradeLevel||subject?.grade_level||Q.faculty(subject?.facultyId)?.name;
+ return level&&!name.toLowerCase().includes(level.toLowerCase())?name+' · '+level:name;
+};
+Q.secName=s=>s?`${Q.catalogSubjectName(Q.subject(s.subjectId))} · Grupo ${s.group}`:'—';
 Q.sched=s=>`${s.days} ${s.start}–${s.end} · ${s.room}`;
 Q.teacherName=s=>s.teacherId?Q.user(s.teacherId).name:'Sin asignar';
 Q.secStudents=id=>S().enrollments.filter(e=>e.sectionId===id).map(e=>Q.user(e.studentId));

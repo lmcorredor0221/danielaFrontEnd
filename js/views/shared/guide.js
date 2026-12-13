@@ -2,11 +2,11 @@
 (()=>{
 const e=U.esc,S=()=>App.S();
 
-const GLOSSARY=[
+function glossary(){return [
  ['Institución','Organización educativa que utiliza la plataforma y tiene su propio espacio aislado (`tenantId`).'],
- ['Facultad / Programa / Departamento','Unidad académica opcional dentro de una institución.'],
+ isGradeCatalog()?[academicText('unit'),academicText('gradeHelp')]:['Facultad / Programa / Departamento','Unidad académica opcional dentro de una institución.'],
  ['Período académico','Ciclo lectivo definido por la institución.'],
- ['Materia','Curso o asignatura académica asociada a una institución y un período.'],
+ [academicText('subject'),'Curso o asignatura académica asociada a una institución y un período.'],
  ['Grupo','División de una materia en un período (Grupo A, Grupo B, Grupo 01).'],
  ['Horario','Días, horas y salón o modalidad en que se dicta un grupo.'],
  ['Inscripción','Relación de un estudiante con una materia en un período.'],
@@ -19,9 +19,10 @@ const GLOSSARY=[
  ['Evidencia','Registro concreto de una respuesta, intento, razonamiento, error o avance del estudiante.'],
  ['Intervención','Pista, pregunta orientadora, ejemplo o explicación dada por el tutor o el docente.'],
  ['Competencia','Habilidad o conocimiento específico que se busca desarrollar y observar.'],
- ['Estimación de dominio','Lectura basada en evidencias sobre el nivel alcanzado por el estudiante en una competencia (niveles 0 a 3).']];
+ ['Estimación de dominio','Lectura basada en evidencias sobre el nivel alcanzado por el estudiante en una competencia (niveles 0 a 3).']]}
 
 ['admin','docente','estudiante'].forEach(role=>App.reg(role,'guide',{label:'nav.guide',icon:'compass',nav:1,order:99,render(){
+ const GLOSSARY=glossary();
  const steps=App.help?.ROLE_STEPS?.[role]||[],pages=App.help?.PAGES||{},tab=UI.tabOf('gdt','my');
  const roleTitle=t('role.'+role);
 
