@@ -16,7 +16,7 @@ const UI_PREFS_KEY = 'daniela-ui-prefs';
 
 const DOMAIN_COLLECTIONS = [
   'ai', 'aiLog', 'aiRecommendations', 'aiUsage', 'assignments', 'audit', 'authProviders',
-  'achievementCriteria', 'competencies', 'concepts', 'deliveryLogs', 'enrollments',
+  'curriculumCriteria', 'competencies', 'concepts', 'deliveryLogs', 'enrollments',
   'environments', 'evidences', 'faculties', 'files', 'institutions', 'knowledgeSources',
   'learningObjectives', 'lmsIntegrations', 'notifRules', 'notifs', 'periods', 'scheduledNotifs',
   'sections', 'sessions', 'subjects', 'subjectTutoringSessions', 'tutorRules', 'users', 'workshops'
@@ -29,7 +29,7 @@ function emptyDomainState() {
     lang: 'es',
     tenantId: null,
     region: { timezone: 'America/Bogota', locale: 'es-CO', dateFormat: 'DD/MM/AAAA', timeFormat: '24 horas', decimalSep: ',', currency: 'COP' },
-    brand: { name: 'Daniela', slug: null, tagline: 'Plataforma pedagógica', color: '#4f46e5', logo: null, loginImg: '', welcome: 'Accede con tu cuenta institucional.', legal: '', emailFooter: '', langs: ['es'], uiLang: 'es', workshopLang: 'es', tutorLang: 'es', notifLang: 'es', saved: false },
+    brand: { name: 'Daniela', slug: null, tagline: 'Plataforma pedagógica', color: '#4f46e5', logo: null, loginImg: '', welcome: 'Accede con tu cuenta institucional.', legal: '', emailFooter: '', langs: ['es'], workshopLanguages: ['es','en','fr','pt'], uiLang: 'es', workshopLang: 'es', defaultWorkshopLang: 'es', tutorLang: 'es', notifLang: 'es', saved: false },
     session: { auth: false, role: 'docente', tenantId: null, userId: null, user: null },
     me: { admin: null, docente: null, estudiante: null },
     ctx: { sectionId: null },

@@ -203,6 +203,6 @@ window.UI={
  },
  confirm(msg,fn,o={}){const parent=App.ui.modal;if(parent)captureModalState(parent);const modal={title:o.title||'Confirmar',body:U.html`<p>${msg}</p>`,submit:o.ok||'Confirmar',danger:o.danger,confirmation:true,...(parent?{returnModal:parent,returnFocus:document.activeElement}:{}),onSubmit:(...args)=>fn(...args)};UI.modal(modal);return modal},
  toast(msg,k='ok'){const t=document.createElement('div');t.className='toast '+k;t.setAttribute('role',k==='err'||k==='warn'?'alert':'status');t.setAttribute('aria-live',k==='err'||k==='warn'?'assertive':'polite');t.innerHTML=U.html`${U.raw(UI.i(k==='err'||k==='warn'?'alert':'check',16))}<span>${msg}</span>`;document.getElementById('toasts').appendChild(t);setTimeout(()=>t.remove(),k==='warn'?6500:4200)},
- formData(form){const o={};new FormData(form).forEach((v,k)=>{o[k]=v});form.querySelectorAll('input[type=checkbox]').forEach(c=>{o[c.name]=c.checked});return o}
+ formData(form){const o={};new FormData(form).forEach((v,k)=>{if(Object.prototype.hasOwnProperty.call(o,k))o[k]=Array.isArray(o[k])?[...o[k],v]:[o[k],v];else o[k]=v});form.querySelectorAll('select[multiple]').forEach(select=>{o[select.name]=[...select.selectedOptions].map(option=>option.value)});form.querySelectorAll('input[type=checkbox]').forEach(c=>{o[c.name]=c.checked});return o}
 };
 })();

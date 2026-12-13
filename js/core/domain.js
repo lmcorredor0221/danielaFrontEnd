@@ -377,7 +377,7 @@ Q.studentPathway=(sid,subjectId)=>{
 /* Construcción de TutorPromptVersion (TutorAgent) con bloque estático cacheable por sección */
 App.buildPrompt=cfg=>{
  const comps=App.workshopCompetencySelection(cfg).ids.map(id=>{const c=Q.comp&&Q.comp(id);return c?c.name:id});
- const L=cfg.lang==='en'?'inglés':'español';
+ const language=({es:'español',en:'inglés',fr:'francés',pt:'portugués'})[cfg.language||cfg.lang]||'español';
  const s=App.S();
  const sec=(cfg.sectionId&&Q.section&&Q.section(cfg.sectionId))||(s&&s.me&&s.me.docente&&Q.sectionOfTeacher&&Q.sectionOfTeacher());
  const subId=cfg.subjectId||(sec&&sec.subjectId);
@@ -385,7 +385,7 @@ App.buildPrompt=cfg=>{
  const instRulesText=rules.length?`REGLAS INSTITUCIONALES HEREDADAS DE LA MATERIA (TutorRule · ${rules.length} activas)\n`+rules.map(r=>`- [${(r.kind||'Regla').toUpperCase()}] ${r.rule}`).join('\n'):'';
  return [
  `=== [BLOQUE 1: PREFIJO ESTÁTICO CACHEABLE POR SECCIÓN · TutorPromptSpec] ===`,
- `AGENTE: TutorAgent (Acompañamiento socrático · Prohibido asignar calificaciones)\nIdioma de respuesta: ${L}.`,
+ `AGENTE: TutorAgent (Acompañamiento socrático · Prohibido asignar calificaciones)\nIdioma de respuesta del taller: ${language}. Responde y redacta todos los mensajes pedagógicos para el estudiante en ese idioma, conservando sin traducir citas, nombres propios, fórmulas, unidades y datos de fuentes.`,
  `OBJETIVO DE APRENDIZAJE\n${cfg.objective||'(pendiente)'}`,
  `COMPETENCIAS\n${comps.join('; ')||'(pendiente)'}${cfg.concepts?'\nConceptos: '+cfg.concepts:''}`,
  `REQUISITOS PREVIOS\n${cfg.prereq||'(no especificados)'}`,

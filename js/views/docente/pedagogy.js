@@ -91,8 +91,8 @@ App.loadTeacherCurriculumContext=async function(force=false,sectionId=null){
   competencies:(S().competencies||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
   concepts:(S().concepts||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
   objectives:(S().learningObjectives||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
-  criteria:(S().achievementCriteria||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
-  sources:App.store.server.get(cacheKey).data?.sources||[]});
+  criteria:(S().curriculumCriteria||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
+  sources:App.store.server.get(cacheKey).data?.sources||[],revision:App.store.server.get(cacheKey).data?.revision||0});
  if(!force&&prior.status==='success'&&Date.now()-(prior.data?.loadedAt||0)<60000)return snapshot();
  const loadingKey=`${tenantId}:${me.id}:${scopeKey}`;
  if(curriculumLoading.has(loadingKey))return curriculumLoading.get(loadingKey);
@@ -109,20 +109,20 @@ App.loadTeacherCurriculumContext=async function(force=false,sectionId=null){
    if(current?.id!==section.id||currentScope.subjectId!==subjectId||currentScope.offeringId!==offeringId){App.store.server.set(cacheKey,null,'idle');return null}
    const tag={subjectId,offeringId:scope.offeringId||null,offeringMode:mode};
    const comps=(competencies.competencies||[]).map(x=>({...x,...tag,subjectId:x.subjectId||x.subject_id||subjectId}));
-   const concepts=(curriculum.concepts||[]).map(x=>({...x,...tag,compId:x.competencyId||x.competency_id,name:x.text||x.name,desc:x.description||''}));
-   const objectives=(curriculum.objectives||[]).map(x=>({...x,...tag,compId:x.competencyId||x.competency_id}));
-   const criteria=(curriculum.criteria||[]).map(x=>({...x,...tag,compId:x.competencyId||x.competency_id,minIndependent:x.minIndependent??x.min_independent_achievements??2}));
+   const concepts=(curriculum.concepts||[]).map(x=>({...x,...tag,competencyIds:x.competencyIds||[],name:x.text||x.name,desc:x.description||''}));
+   const objectives=(curriculum.objectives||[]).map(x=>({...x,...tag,competencyIds:x.competencyIds||[],conceptIds:x.conceptIds||[]}));
+    const criteria=(curriculum.curriculumCriteria||[]).map(x=>({...x,...tag,competencyIds:x.competencyIds||[],objectiveIds:x.objectiveIds||[],conceptIds:x.conceptIds||[],contextConceptIds:x.contextConceptIds||[]}));
    const belongs=row=>row.subjectId===subjectId&&(row.offeringId||null)===(tag.offeringId||null)&&(row.offeringMode||mode)===mode;
    App.mutate(s=>{
     s.competencies=(s.competencies||[]).filter(x=>!belongs(x)).concat(comps);
     s.concepts=(s.concepts||[]).filter(x=>!belongs(x)).concat(concepts);
     s.learningObjectives=(s.learningObjectives||[]).filter(x=>!belongs(x)).concat(objectives);
-    s.achievementCriteria=(s.achievementCriteria||[]).filter(x=>!belongs(x)).concat(criteria);
+    s.curriculumCriteria=(s.curriculumCriteria||[]).filter(x=>!belongs(x)).concat(criteria);
    },true);
    const context=App.store.server.get(contextKey).data||{};
    const errors=(context.curriculumErrors||[]).filter(x=>x.subjectId!==subjectId||(x.offeringId||null)!==(tag.offeringId||null));
    App.store.server.set(contextKey,{...context,curriculumErrors:errors});
-   App.store.server.set(cacheKey,{subjectId,...scope,sources:curriculum.sources||[],loadedAt:Date.now()});
+   App.store.server.set(cacheKey,{subjectId,...scope,sources:curriculum.sources||[],revision:Number(curriculum.revision||0),loadedAt:Date.now()});
    App.refresh();return snapshot();
   }catch(error){
    const context=App.store.server.get(contextKey).data||{};
@@ -227,7 +227,7 @@ App.reg('docente','pedagogy',{label:'nav.pedagogy',icon:'book',nav:1,order:5,mou
  const curriculumNotice=contextError?`${UI.callout(e(contextError.message),'warn','alert')}${UI.btn('Reintentar currículo','teacherCurriculumRetry',{kind:'sec',size:'sm'})}`:curriculumCache.status==='loading'?UI.loading('Cargando el currículo de esta edición…'):'';
  const concepts=(s.concepts||[]).filter(c=>c.subjectId===sub.id&&curriculumScopeMatches(c,scope));
  const objs=(s.learningObjectives||[]).filter(o=>o.subjectId===sub.id&&curriculumScopeMatches(o,scope));
- const crits=(s.achievementCriteria||[]).filter(a=>a.subjectId===sub.id&&curriculumScopeMatches(a,scope));
+ const crits=(s.curriculumCriteria||[]).filter(a=>a.subjectId===sub.id&&curriculumScopeMatches(a,scope));
  const libraryReady=!!(App.ui.f.workshopLibraryLoaded&&library&&library.tenantId===tenantId&&library.teacherId===teacherId&&library.subjectId===sub.id);
  const libraryError=App.ui.f.workshopLibraryOwner===`${tenantId}:${teacherId}:${sub.id}`?App.ui.f.workshopLibraryError:'';
  const wss=libraryReady?(library.workshops||[]).filter(w=>w.subjectId===sub.id&&(w.status==='PUBLISHED'||w.status==='Publicado')):[];
@@ -242,19 +242,19 @@ App.reg('docente','pedagogy',{label:'nav.pedagogy',icon:'book',nav:1,order:5,mou
 
  const compTab=`${libraryStatus}${associationDiagnostics}<div class="card"><div class="chead"><h3>Competencias (<code>Competency</code>)</h3><span class="sub">Habilidades observables evaluadas en niveles 0–3</span><span class="sp"></span>${UI.btn('Nueva competencia','pedAddComp',{size:'sm',icon:'plus'})}</div>
   <div class="tbl"><table><thead><tr><th>ID</th><th>Competencia</th><th>Conceptos asociados</th><th>Talleres que la trabajan</th><th></th></tr></thead><tbody>
-  ${comps.map(c=>{const linked=wss.filter(w=>App.workshopCompetencySelection(w.config).ids.includes(c.id));const associationLabel=libraryReady?(linked.map(w=>UI.tag(e(w.title),'gr')).join(' ')||'—'):libraryError?'No se pudo verificar':'Cargando…';return `<tr><td><code>${e(c.id)}</code></td><td><b>${e(c.name)}</b>${c.description?`<br><small>${e(c.description)}</small>`:''}</td><td>${concepts.filter(x=>x.compId===c.id).length}</td><td>${associationLabel}</td><td>${editCurriculumButton('competencies',c.id)}${UI.btn('','pedDelComp',{size:'sm',kind:'ghost',icon:'trash',title:'Retirar competencia',data:{id:c.id}})}</td></tr>`}).join('')}
+  ${comps.map(c=>{const linked=wss.filter(w=>App.workshopCompetencySelection(w.config).ids.includes(c.id));const associationLabel=libraryReady?(linked.map(w=>UI.tag(e(w.title),'gr')).join(' ')||'—'):libraryError?'No se pudo verificar':'Cargando…';return `<tr><td><code>${e(c.id)}</code></td><td><b>${e(c.name)}</b>${c.description?`<br><small>${e(c.description)}</small>`:''}</td><td>${concepts.filter(x=>(x.competencyIds||[]).includes(c.id)).length}</td><td>${associationLabel}</td><td>${editCurriculumButton('competencies',c.id)}${UI.btn('','pedDelComp',{size:'sm',kind:'ghost',icon:'trash',title:'Retirar competencia',data:{id:c.id}})}</td></tr>`}).join('')}
   </tbody></table></div></div>`;
 
  const conceptTab=`<div class="card"><div class="chead"><h3>Conceptos (<code>Concept</code>)</h3><span class="sub">Nociones teóricas vinculadas a cada competencia</span><span class="sp"></span>${UI.btn('Nuevo concepto','pedAddConcept',{size:'sm',icon:'plus'})}</div>
   <div class="tbl"><table><thead><tr><th>Concepto</th><th>Competencia</th><th>Definición pedagógica</th><th></th></tr></thead><tbody>
-  ${concepts.map(c=>`<tr><td><b>${e(c.name)}</b></td><td>${UI.tag(e((Q.comp(c.compId)||{}).name||'General'),'gr')}</td><td>${e(c.desc)}</td><td>${editCurriculumButton('concepts',c.id)}${UI.btn('','pedDelItem',{size:'sm',kind:'ghost',icon:'trash',title:'Retirar concepto',data:{col:'concepts',id:c.id}})}</td></tr>`).join('')}
+  ${concepts.map(c=>`<tr><td><b>${e(c.name)}</b></td><td>${curriculumRelationLabel(c.competencyIds,'competencies')}</td><td>${e(c.desc)}</td><td>${editCurriculumButton('concepts',c.id)}${UI.btn('','pedDelItem',{size:'sm',kind:'ghost',icon:'trash',title:'Retirar concepto',data:{col:'concepts',id:c.id}})}</td></tr>`).join('')}
   </tbody></table></div></div>`;
 
  const objTab=`<div class="split">
   <div class="card"><div class="chead"><h3>Objetivos de aprendizaje (<code>LearningObjective</code>)</h3><span class="sp"></span>${UI.btn('Añadir objetivo','pedAddObj',{size:'sm',icon:'plus'})}</div>
-   <div class="list">${objs.map(o=>`<div class="li"><div class="grow"><div class="t">${e(o.text)}</div><div class="s">Competencia: <b>${e((Q.comp(o.compId)||{}).name||'—')}</b></div></div>${editCurriculumButton('learningObjectives',o.id)}${UI.btn('','pedDelItem',{size:'sm',kind:'ghost',icon:'trash',title:'Retirar objetivo',data:{col:'learningObjectives',id:o.id}})}</div>`).join('')||UI.empty('Sin objetivos')}</div></div>
-  <div class="card"><div class="chead"><h3>Criterios de logro (<code>AchievementCriterion</code>)</h3><span class="sp"></span>${UI.btn('Añadir criterio','pedAddCrit',{size:'sm',icon:'plus'})}</div>
-   <div class="list">${crits.map(a=>`<div class="li"><div class="grow"><div class="t">${e(a.text)}</div><div class="s">Competencia: <b>${e((Q.comp(a.compId)||{}).name||'—')}</b> · Mín. ejercicios independientes: <b>${a.minIndependent}</b></div></div>${editCurriculumButton('achievementCriteria',a.id)}${UI.btn('','pedDelItem',{size:'sm',kind:'ghost',icon:'trash',title:'Retirar criterio',data:{col:'achievementCriteria',id:a.id}})}</div>`).join('')||UI.empty('Sin criterios')}</div></div>
+   <div class="list">${objs.map(o=>`<div class="li"><div class="grow"><div class="t">${e(o.text)}</div><div class="s">Competencias: ${curriculumRelationLabel(o.competencyIds,'competencies')} · Conceptos: ${curriculumRelationLabel(o.conceptIds,'concepts')}</div></div>${editCurriculumButton('learningObjectives',o.id)}${UI.btn('','pedDelItem',{size:'sm',kind:'ghost',icon:'trash',title:'Retirar objetivo',data:{col:'learningObjectives',id:o.id}})}</div>`).join('')||UI.empty('Sin objetivos')}</div></div>
+  <div class="card"><div class="chead"><h3>Criterios curriculares (<code>CurriculumCriterion</code>)</h3><span class="sp"></span>${UI.btn('Añadir criterio','pedAddCrit',{size:'sm',icon:'plus'})}</div>
+   <div class="list">${crits.map(a=>`<div class="li"><div class="grow"><div class="t">${e(a.text)}</div><div class="s">Competencias: ${curriculumRelationLabel(a.competencyIds,'competencies')} · Objetivos: ${curriculumRelationLabel(a.objectiveIds,'learningObjectives')} · Conceptos: ${curriculumRelationLabel([...(a.conceptIds||[]),...(a.contextConceptIds||[])],'concepts')}</div></div>${editCurriculumButton('curriculumCriteria',a.id)}${UI.btn('','pedDelItem',{size:'sm',kind:'ghost',icon:'trash',title:'Retirar criterio',data:{col:'curriculumCriteria',id:a.id}})}</div>`).join('')||UI.empty('Sin criterios')}</div></div>
  </div>`;
 
  const catalogSources=curriculumCache.data?.sources||[];
@@ -474,17 +474,21 @@ function curriculumScopeMatches(item,scope=currentCurriculumScope()){
 function curriculumItems(collection,subjectId=curSubId()){const scope=currentCurriculumScope();return (S()[collection]||[]).filter(item=>item.subjectId===subjectId&&curriculumScopeMatches(item,scope))}
 function sameCurriculumScope(a,b){return a?.offeringMode===b?.offeringMode&&(a?.offeringMode==='LEGACY'||a?.offeringId===b?.offeringId)}
 function normalizeCurriculumLabel(text){return String(text||'').normalize('NFKC').trim().toLocaleLowerCase('es')}
-function curriculumRefOptions(proposal,selected=''){
- const existing=curriculumItems('competencies');
- const existingHtml=existing.map(c=>`<option value="existing:${e(c.id)}" ${selected===`existing:${c.id}`?'selected':''}>Existente · ${e(c.name)}</option>`).join('');
- const proposedHtml=(proposal.competencies||[]).map(c=>`<option value="new:${e(c.clientKey)}" ${selected===`new:${c.clientKey}`?'selected':''}>Propuesta · ${e(c.name)}</option>`).join('');
- return `<option value="">Selecciona una competencia…</option>${existingHtml}${proposedHtml}`;
+function curriculumProposalRefs(proposal,kind){
+ const source={competencies:['competencies','competencies','name'],concepts:['concepts','concepts','name'],objectives:['learningObjectives','objectives','text']}[kind];
+ if(!source)return [];
+ const [collection,proposalKey,labelKey]=source;
+ const existing=curriculumItems(collection).map(row=>({ref:`existing:${row.id}`,label:`Existente · ${row[labelKey]||row.name||row.text}`}));
+ const proposed=(proposal[proposalKey]||[]).map(row=>({ref:`new:${row.clientKey}`,label:`Propuesta · ${row[labelKey]||row.name||row.text}`}));
+ return [...existing,...proposed];
 }
-function suggestedCurriculumRef(proposal,competencyName=''){
- const normalized=normalizeCurriculumLabel(competencyName),existing=curriculumItems('competencies').find(c=>normalizeCurriculumLabel(c.name)===normalized);
- if(existing)return `existing:${existing.id}`;
- const proposed=(proposal.competencies||[]).find(c=>normalizeCurriculumLabel(c.name)===normalized);
- return proposed?`new:${proposed.clientKey}`:'';
+function curriculumRefsForNames(proposal,kind,names=[]){
+ const available=curriculumProposalRefs(proposal,kind),wanted=new Set((names||[]).map(normalizeCurriculumLabel));
+ return available.filter(option=>wanted.has(normalizeCurriculumLabel(option.label.replace(/^(Existente|Propuesta) · /,'')))).map(option=>option.ref);
+}
+function curriculumProposalMultiField(proposal,kind,field,label,names=[]){
+ const selected=new Set(curriculumRefsForNames(proposal,kind,names)),options=curriculumProposalRefs(proposal,kind);
+ return `<label class="field"><span>${e(label)}</span><select data-field="${e(field)}" multiple size="${Math.max(3,Math.min(6,options.length||3))}">${options.map(option=>`<option value="${e(option.ref)}"${selected.has(option.ref)?' selected':''}>${e(option.label)}</option>`).join('')}</select><small class="mut">Opcional: selecciona cero, uno o varios elementos.</small></label>`;
 }
 function curriculumEvidence(item){
  if(item.origin==='MANUAL')return '<span class="tag info">Añadido por el docente</span>';
@@ -493,17 +497,18 @@ function curriculumEvidence(item){
 }
 function renderCurriculumProposalItem(kind,item,proposal){
  const key=item.clientKey||`manual_${++curriculumImportKey}`;
- const title=kind==='competency'?'Competencia':kind==='concept'?'Concepto':kind==='objective'?'Objetivo de aprendizaje':'Criterio de logro';
- const ref=suggestedCurriculumRef(proposal,item.competencyName);
- const competencyField=kind==='competency'?'':`<label class="field"><span>Competencia asociada</span><select data-field="competencyRef" class="catalog-competency-ref">${curriculumRefOptions(proposal,ref)}</select></label>`;
+ const title=kind==='competency'?'Competencia':kind==='concept'?'Concepto':kind==='objective'?'Objetivo de aprendizaje':'Criterio curricular';
+ const competencyField=kind==='competency'?'':curriculumProposalMultiField(proposal,'competencies','competencyRefs','Competencias relacionadas',item.competencyNames||[]);
+ const relationFields=kind==='objective'?curriculumProposalMultiField(proposal,'concepts','conceptRefs','Conceptos relacionados',item.conceptNames||[]):kind==='criterion'
+  ?curriculumProposalMultiField(proposal,'objectives','objectiveRefs','Objetivos evaluados',item.objectiveTexts||[])+curriculumProposalMultiField(proposal,'concepts','conceptRefs','Conceptos evaluados',item.conceptNames||[])+curriculumProposalMultiField(proposal,'concepts','contextConceptRefs','Conceptos de contexto',item.contextConceptNames||[]):'';
  const textField=kind==='competency'
   ? `<label class="field"><span>Nombre</span><input data-field="name" data-in="pedSyncCompetencyName" value="${e(item.name||'')}" maxlength="255" required></label><label class="field"><span>Descripción observable</span><textarea data-field="description" rows="2" maxlength="12000">${e(item.description||'')}</textarea></label>`
   : kind==='concept'
    ? `<label class="field"><span>Concepto</span><input data-field="text" value="${e(item.name||'')}" maxlength="255" required></label><label class="field"><span>Descripción pedagógica</span><textarea data-field="description" rows="2" maxlength="12000">${e(item.description||'')}</textarea></label>`
-   : `<label class="field"><span>${kind==='objective'?'Enunciado del objetivo':'Criterio observable'}</span><textarea data-field="text" rows="2" maxlength="4000" required>${e(item.text||'')}</textarea></label>${kind==='criterion'?'<label class="field"><span>Mínimo de ejercicios independientes de Daniela</span><input data-field="minIndependent" type="number" min="1" max="10" value="2"></label>':''}`;
+   : `<label class="field"><span>${kind==='objective'?'Enunciado del objetivo':'Criterio observable'}</span><textarea data-field="text" rows="2" maxlength="4000" required>${e(item.text||'')}</textarea></label>`;
  return `<fieldset class="card curriculum-import-item" data-curriculum-kind="${kind}" data-client-key="${e(key)}" style="padding:10px 12px;margin:8px 0;border:1px solid #dbe2ef">
   <div class="row" style="gap:8px;margin-bottom:6px"><b>${title}</b>${curriculumEvidence(item)}<span class="sp"></span><button type="button" class="btn btn-sm btn-ghost" data-act="pedRemoveCurriculumItem" title="Quitar propuesta">Quitar</button></div>
-  ${textField}${competencyField}
+  ${textField}${competencyField}${relationFields}
  </fieldset>`;
 }
 function curriculumProposalBody(importData){
@@ -521,16 +526,17 @@ function curriculumProposalBody(importData){
   <details class="card" style="margin-top:12px"><summary><b>Programa convertido a Markdown (.md)</b> · ${e(importData.fileName)}</summary><label class="field" style="margin-top:10px"><span>Contenido Markdown editable y descargable</span><textarea id="ped-import-markdown" data-field="markdownText" rows="12">${e(importData.markdownText||'')}</textarea></label><button type="button" class="btn btn-sm btn-sec" data-act="pedDownloadCurriculumMarkdown">Descargar .md</button></details>`;
 }
 function openCurriculumProposalReview(importData){
- importData.proposal.competencies=(importData.proposal.competencies||[]).map((item,index)=>({...item,clientKey:item.clientKey||`llm_${Date.now().toString(36)}_${index}`}));
+ for(const kind of ['competencies','concepts','objectives','criteria'])importData.proposal[kind]=(importData.proposal[kind]||[]).map((item,index)=>({...item,clientKey:item.clientKey||`${kind}_${Date.now().toString(36)}_${index}`}));
  UI.modal({title:'Revisar propuesta curricular del programa',submit:'Aprobar e incorporar al catálogo',xwide:true,importData,body:curriculumProposalBody(importData),onSubmit:async(_data,form)=>{
   const read=(kind)=>[...form.querySelectorAll(`[data-curriculum-kind="${kind}"]`)].map(item=>{
    const value=name=>item.querySelector(`[data-field="${name}"]`)?.value||'';
-   return {clientKey:item.dataset.clientKey,competencyRef:value('competencyRef'),text:value('text').trim(),name:value('name').trim(),description:value('description').trim(),minIndependent:Number(value('minIndependent'))||2};
+   const selected=name=>[...item.querySelector(`[data-field="${name}"]`)?.selectedOptions||[]].map(option=>option.value);
+   return {clientKey:item.dataset.clientKey,competencyRefs:selected('competencyRefs'),conceptRefs:selected('conceptRefs'),objectiveRefs:selected('objectiveRefs'),contextConceptRefs:selected('contextConceptRefs'),text:value('text').trim(),name:value('name').trim(),description:value('description').trim()};
   });
   const competencies=read('competency').filter(x=>x.name).map(x=>({clientKey:x.clientKey,name:x.name,description:x.description}));
-  const concepts=read('concept').filter(x=>x.text).map(x=>({competencyRef:x.competencyRef,text:x.text,description:x.description}));
-  const objectives=read('objective').filter(x=>x.text).map(x=>({competencyRef:x.competencyRef,text:x.text}));
-  const criteria=read('criterion').filter(x=>x.text).map(x=>({competencyRef:x.competencyRef,text:x.text,minIndependent:x.minIndependent}));
+  const concepts=read('concept').filter(x=>x.text).map(x=>({clientKey:x.clientKey,competencyRefs:x.competencyRefs,text:x.text,description:x.description}));
+  const objectives=read('objective').filter(x=>x.text).map(x=>({clientKey:x.clientKey,competencyRefs:x.competencyRefs,conceptRefs:x.conceptRefs,text:x.text}));
+  const criteria=read('criterion').filter(x=>x.text).map(x=>({clientKey:x.clientKey,competencyRefs:x.competencyRefs,objectiveRefs:x.objectiveRefs,conceptRefs:x.conceptRefs,contextConceptRefs:x.contextConceptRefs,text:x.text}));
   const sources=[...form.querySelectorAll('.curriculum-import-source')].map(row=>{const source=importData.proposal.sources[Number(row.dataset.sourceIndex)]||{};return {kind:source.kind,citation:row.querySelector('[data-source-field="citation"]')?.value.trim()||'',evidence:row.querySelector('[data-source-field="evidence"]')?.value.trim()||'',confidence:Number(source.confidence||0)}}).filter(item=>item.kind&&item.citation&&item.evidence);
   const subjectId=curSubId();
   if(subjectId!==importData.subjectId||!sameCurriculumScope(importData.scope,currentCurriculumScope())){UI.toast('La materia, sección o período cambió mientras revisabas el programa. No se aplicó la propuesta; vuelve a cargarla desde el contexto actual.','err');return false}
@@ -701,6 +707,16 @@ App.act('pedCreateTutor',()=>UI.modal({title:'Crear tutor general por materia',s
  onSubmit:async d=>{if(!String(d.name||'').trim())return false;const result=await App.api.post('/api/v1/tutor/subjects/'+encodeURIComponent(curSubId())+'/tutors',{name:String(d.name).trim(),audienceScope:d.audienceScope});await loadTutorConfig(true,result.profile.id);await loadTutorLibrary(true);UI.toast('Tutor creado como borrador. Configura y prueba su política para activarlo.');return true}}));
 function compOpts(){return curriculumItems('competencies').map(c=>[c.id,c.name])}
 
+function curriculumRelationLabel(ids,col){
+ const rows=curriculumItems(col),names=(ids||[]).map(id=>rows.find(row=>row.id===id)).filter(Boolean).map(row=>col==='competencies'?row.name:col==='concepts'?row.name:row.text);
+ return names.length?names.map(name=>UI.tag(e(name),'gr')).join(' '):'—';
+}
+function curriculumMultiSelect(name,label,col,selected=[]){
+ const values=new Set(selected||[]),rows=curriculumItems(col),options=rows.map(row=>{const id=e(row.id),text=e(col==='competencies'?row.name:col==='concepts'?row.name:row.text);return `<option value="${id}"${values.has(row.id)?' selected':''}>${text}</option>`}).join('');
+ return UI.field(label,`<select name="${e(name)}" multiple size="${Math.max(3,Math.min(7,rows.length||3))}" aria-label="${e(label)}">${options}</select><small class="mut">Puedes dejarlo vacío o seleccionar varios elementos.</small>`);
+}
+function curriculumRevision(){const scope=currentCurriculumScope(),tenantId=S().session.tenantId,userId=App.me('docente')?.id||'';return Number(App.store.server.get(`teacher_curriculum_${tenantId}_${userId}_${curSubId()}:${scope.offeringId||'legacy'}:${scope.offeringMode}`).data?.revision||0)}
+
 function editCurriculumButton(col,id){return UI.btn('Editar','pedEditCurriculum',{size:'sm',kind:'sec',data:{col,id}})}
 
 App.act('pedEditCurriculum',el=>{
@@ -708,7 +724,7 @@ App.act('pedEditCurriculum',el=>{
   competencies:{kind:'competencies',title:'Editar competencia'},
   concepts:{kind:'concepts',title:'Editar concepto'},
   learningObjectives:{kind:'objectives',title:'Editar objetivo de aprendizaje'},
-  achievementCriteria:{kind:'criteria',title:'Editar criterio de logro'}
+   curriculumCriteria:{kind:'criteria',title:'Editar criterio curricular'}
  }[col];
  if(!definition)return;
  const item=curriculumItems(col).find(x=>x.id===el.dataset.id);
@@ -716,29 +732,26 @@ App.act('pedEditCurriculum',el=>{
  const subjectId=curSubId(),scope=currentCurriculumScope(),sectionId=Q.sectionOfTeacher()?.id;
  const tenantId=S().session.tenantId,userId=App.me('docente')?.id;
  const sameContext=()=>tenantId===S().session.tenantId&&userId===App.me('docente')?.id&&subjectId===curSubId()&&sameCurriculumScope(scope,currentCurriculumScope());
- const isCompetency=col==='competencies',isConcept=col==='concepts',isCriterion=col==='achievementCriteria';
- const options=compOpts();
- if(!isCompetency&&!options.some(([id])=>id===item.compId))options.unshift(['','Selecciona una competencia']);
+ const isCompetency=col==='competencies',isConcept=col==='concepts',isCriterion=col==='curriculumCriteria';
  const body=isCompetency
   ? UI.field('Nombre observable de la competencia',UI.input('name',item.name,{req:true}))+UI.field('Descripción y evidencia observable',UI.area('description',item.description||''))
   : (isConcept?UI.field('Nombre del concepto',UI.input('name',item.name,{req:true})):UI.field(isCriterion?'Criterio observable':'Enunciado del objetivo',UI.area('text',item.text,{req:true})))
-   +UI.field('Competencia asociada',UI.sel('compId',options,item.compId))
-   +(isConcept?UI.field('Descripción pedagógica',UI.area('desc',item.desc||'')):'')
-   +(isCriterion?UI.field('Mínimo de ejercicios resueltos sin ayuda',UI.input('minIndependent',item.minIndependent??2,{type:'number',min:1,max:10,req:true})): '');
+    +curriculumMultiSelect('competencyIds','Competencias asociadas','competencies',item.competencyIds||[])
+    +(isConcept?UI.field('Descripción pedagógica',UI.area('desc',item.desc||'')):'')
+    +(col==='learningObjectives'?curriculumMultiSelect('conceptIds','Conceptos relacionados','concepts',item.conceptIds||[]):'')
+    +(isCriterion?curriculumMultiSelect('objectiveIds','Objetivos que evalúa','learningObjectives',item.objectiveIds||[])+curriculumMultiSelect('conceptIds','Conceptos evaluados','concepts',item.conceptIds||[])+curriculumMultiSelect('contextConceptIds','Conceptos de contexto','concepts',item.contextConceptIds||[]):'');
  UI.modal({title:definition.title,submit:'Guardar cambios',submittingLabel:'Guardando…',body,onSubmit:async d=>{
   if(!sameContext()){UI.toast('La institución, la sesión, la materia o el período cambió. Abre de nuevo la edición desde el catálogo actual.','err');return false}
   const text=String(isCompetency||isConcept?d.name:d.text).trim();
   if(!text){UI.toast('Completa el texto antes de guardar.','err');return false}
-  if(!isCompetency&&!curriculumItems('competencies').some(x=>x.id===d.compId)){UI.toast('Selecciona una competencia de esta materia.','err');return false}
-  const payload={...curriculumScopeBody(scope),...(isCompetency?{name:text,description:String(d.description||'').trim()}:{competencyId:d.compId,text}),
-   ...(isConcept?{description:String(d.desc||'').trim()}:{}),...(isCriterion?{minIndependent:Number(d.minIndependent)}:{})};
+   const payload={...curriculumScopeBody(scope),...(isCompetency?{name:text,description:String(d.description||'').trim()}:{text,expectedRevision:curriculumRevision(),
+    competencyIds:d.competencyIds||[],...(isConcept?{}:col==='learningObjectives'?{conceptIds:d.conceptIds||[]}:
+     {objectiveIds:d.objectiveIds||[],conceptIds:d.conceptIds||[],contextConceptIds:d.contextConceptIds||[]})}),
+    ...(isConcept?{description:String(d.desc||'').trim()}:{} )};
   try{
    const result=await App.api.put('/api/v1/academic/subjects/'+encodeURIComponent(subjectId)+'/curriculum/'+definition.kind+'/'+encodeURIComponent(item.id),payload);
    if(!sameContext())return true;
-   const saved=isCompetency?result.competency:result.entry;
-   const updated={...item,...saved,subjectId,...scope,...(!isCompetency?{compId:saved.competencyId}:{}),...(isConcept?{name:saved.text,desc:saved.description||''}:{})};
-   App.mutate(s=>{s[col]=(s[col]||[]).map(x=>x.id===item.id&&x.subjectId===subjectId&&curriculumScopeMatches(x,scope)?updated:x)});
-   try{await App.loadTeacherCurriculumContext(true,sectionId)}catch{UI.toast('Cambios guardados. No se pudo actualizar la consulta; vuelve a cargar la materia.','warn');return true}
+    try{await App.loadTeacherCurriculumContext(true,sectionId)}catch{UI.toast('Cambios guardados. No se pudo actualizar la consulta; vuelve a cargar la materia.','warn');return true}
    UI.toast('Cambios guardados en el catálogo');return true;
   }catch(err){UI.toast(err.message||'No se pudieron guardar los cambios. Conservamos el formulario para que puedas reintentar.','err');return false}
  }});
@@ -757,7 +770,7 @@ App.act('pedDelItem',async el=>{
  if(el.dataset.col==='tutorRules'){
   const removeIndex=Number(el.dataset.id.replace('active_rule_','')),rules=currentTutorConfig().tutorRules.filter((_,i)=>i!==removeIndex);activeTutorConfig={...currentTutorConfig(),tutorRules:rules};App.ui.f.tutorConfigDirty=true;App.refresh();return;
  }
- const kinds={concepts:'concepts',learningObjectives:'objectives',achievementCriteria:'criteria'},kind=kinds[el.dataset.col],subjectId=curSubId();
+ const kinds={concepts:'concepts',learningObjectives:'objectives',curriculumCriteria:'criteria'},kind=kinds[el.dataset.col],subjectId=curSubId();
  if(!kind)return;
  const scope=currentCurriculumScope();
  try{await App.api.del('/api/v1/academic/subjects/'+encodeURIComponent(subjectId)+'/curriculum/'+kind+'/'+encodeURIComponent(el.dataset.id)+'?'+curriculumScopeParams(scope));App.mutate(s=>{s[el.dataset.col]=(s[el.dataset.col]||[]).filter(x=>x.id!==el.dataset.id)});UI.toast('Elemento pedagógico retirado de esta edición; se conservó su historial')}
@@ -766,20 +779,23 @@ App.act('pedDelItem',async el=>{
 
 App.act('pedAddConcept',()=>UI.modal({title:'Nuevo concepto (Concept)',submit:'Guardar',body:`
  ${UI.field('Nombre del concepto',UI.input('name','',{req:true,ph:'Ej. Fracción impropia'}))}
- ${UI.field('Competencia asociada',UI.sel('compId',compOpts()))}
+ ${curriculumMultiSelect('competencyIds','Competencias relacionadas','competencies',[])}
  ${UI.field('Descripción pedagógica',UI.area('desc','',{req:true}))}`,
- onSubmit:async d=>{if(!d.name.trim()||!d.compId)return false;const subjectId=curSubId(),scope=currentCurriculumScope();try{const result=await App.api.post('/api/v1/academic/subjects/'+encodeURIComponent(subjectId)+'/curriculum/concepts',{...curriculumScopeBody(scope),competencyId:d.compId,text:d.name.trim(),description:d.desc.trim()});const x=result.entry;App.mutate(s=>{s.concepts.push({id:x.id,subjectId,offeringId:scope.offeringId||null,offeringMode:scope.offeringMode,compId:x.competencyId,name:x.text,desc:x.description||''})});App.log('Creó concepto',d.name.trim());UI.toast('Concepto guardado en la materia');return true}catch(err){UI.toast(err.message||'No se pudo guardar el concepto','err');return false}}}));
+ onSubmit:async d=>{if(!d.name.trim())return false;const subjectId=curSubId(),scope=currentCurriculumScope();try{await App.api.post('/api/v1/academic/subjects/'+encodeURIComponent(subjectId)+'/curriculum/concepts',{...curriculumScopeBody(scope),competencyIds:d.competencyIds||[],text:d.name.trim(),description:d.desc.trim()});await App.loadTeacherCurriculumContext(true);App.log('Creó concepto',d.name.trim());UI.toast('Concepto guardado en la materia');return true}catch(err){UI.toast(err.message||'No se pudo guardar el concepto','err');return false}}}));
 
 App.act('pedAddObj',()=>UI.modal({title:'Nuevo objetivo de aprendizaje (LearningObjective)',submit:'Guardar',body:`
- ${UI.field('Competencia asociada',UI.sel('compId',compOpts()))}
- ${UI.field('Enunciado del objetivo',UI.area('text','',{req:true,ph:'Qué debe lograr comprender y aplicar el estudiante…'}))}`,
- onSubmit:async d=>{if(!d.text.trim()||!d.compId)return false;const subjectId=curSubId(),scope=currentCurriculumScope();try{const result=await App.api.post('/api/v1/academic/subjects/'+encodeURIComponent(subjectId)+'/curriculum/objectives',{...curriculumScopeBody(scope),competencyId:d.compId,text:d.text.trim()});const x=result.entry;App.mutate(s=>{s.learningObjectives.push({id:x.id,subjectId,offeringId:scope.offeringId||null,offeringMode:scope.offeringMode,compId:x.competencyId,text:x.text})});UI.toast('Objetivo guardado en la materia');return true}catch(err){UI.toast(err.message||'No se pudo guardar el objetivo','err');return false}}}));
+ ${UI.field('Enunciado del objetivo',UI.area('text','',{req:true,ph:'Qué debe lograr comprender y aplicar el estudiante…'}))}
+ ${curriculumMultiSelect('competencyIds','Competencias relacionadas','competencies',[])}
+ ${curriculumMultiSelect('conceptIds','Conceptos relacionados','concepts',[])}`,
+ onSubmit:async d=>{if(!d.text.trim())return false;const subjectId=curSubId(),scope=currentCurriculumScope();try{await App.api.post('/api/v1/academic/subjects/'+encodeURIComponent(subjectId)+'/curriculum/objectives',{...curriculumScopeBody(scope),competencyIds:d.competencyIds||[],conceptIds:d.conceptIds||[],text:d.text.trim()});await App.loadTeacherCurriculumContext(true);UI.toast('Objetivo guardado en la materia');return true}catch(err){UI.toast(err.message||'No se pudo guardar el objetivo','err');return false}}}));
 
-App.act('pedAddCrit',()=>UI.modal({title:'Nuevo criterio de logro (AchievementCriterion)',submit:'Guardar',body:`
- ${UI.field('Competencia asociada',UI.sel('compId',compOpts()))}
- ${UI.field('Criterio observable',UI.area('text','',{req:true,ph:'Condición verificable para estimar dominio independiente…'}))}
- ${UI.field('Mínimo de ejercicios resueltos sin ayuda',UI.input('minIndependent',3,{type:'number',min:1,max:10}))}`,
- onSubmit:async d=>{if(!d.text.trim()||!d.compId)return false;const subjectId=curSubId(),scope=currentCurriculumScope(),minIndependent=Number(d.minIndependent)||2;try{const result=await App.api.post('/api/v1/academic/subjects/'+encodeURIComponent(subjectId)+'/curriculum/criteria',{...curriculumScopeBody(scope),competencyId:d.compId,text:d.text.trim(),minIndependent});const x=result.entry;App.mutate(s=>{s.achievementCriteria.push({id:x.id,subjectId,offeringId:scope.offeringId||null,offeringMode:scope.offeringMode,compId:x.competencyId,text:x.text,minIndependent:x.minIndependent})});UI.toast('Criterio guardado en la materia');return true}catch(err){UI.toast(err.message||'No se pudo guardar el criterio','err');return false}}}));
+App.act('pedAddCrit',()=>UI.modal({title:'Nuevo criterio curricular (CurriculumCriterion)',submit:'Guardar',body:`
+ ${UI.field('Criterio observable',UI.area('text','',{req:true,ph:'Describe qué evidencia puede observarse y juzgarse…'}))}
+ ${curriculumMultiSelect('competencyIds','Competencias evaluadas directamente','competencies',[])}
+ ${curriculumMultiSelect('objectiveIds','Objetivos que evalúa','learningObjectives',[])}
+ ${curriculumMultiSelect('conceptIds','Conceptos cuya comprensión evalúa','concepts',[])}
+ ${curriculumMultiSelect('contextConceptIds','Conceptos usados como contexto','concepts',[])}`,
+ onSubmit:async d=>{if(!d.text.trim())return false;const subjectId=curSubId(),scope=currentCurriculumScope();try{await App.api.post('/api/v1/academic/subjects/'+encodeURIComponent(subjectId)+'/curriculum/criteria',{...curriculumScopeBody(scope),competencyIds:d.competencyIds||[],objectiveIds:d.objectiveIds||[],conceptIds:d.conceptIds||[],contextConceptIds:d.contextConceptIds||[],text:d.text.trim()});await App.loadTeacherCurriculumContext(true);UI.toast('Criterio curricular guardado');return true}catch(err){UI.toast(err.message||'No se pudo guardar el criterio','err');return false}}}));
 
 App.act('pedSubKMode',async el=>{
  activeTutorConfig={...currentTutorConfig(),knowledgeMode:el.value};App.ui.f.tutorConfigDirty=true;const state=document.getElementById('tutor-dirty-state');if(state)state.textContent='Hay cambios sin guardar.';const save=document.querySelector('.tutor-savebar [data-act="pedSaveTutorDraft"]');if(save)save.disabled=false;
