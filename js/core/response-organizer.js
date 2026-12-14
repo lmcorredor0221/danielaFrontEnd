@@ -98,6 +98,7 @@
   if(!plan||!plan.type||plan.type==='NONE')return '';
   const t=textFor(language),lang=languageOf(language);
   if(plan.usage!=='REQUIRED_INPUT'&&plan.trigger==='WHEN_STUCK'&&!((plan.diagnosis?.requirements||[]).some(row=>row.status!=='MET')))return '';
+  if(plan.type==='FUNCTION_GRAPH')return UI.graph.render(plan,language);
   const open=plan.usage==='REQUIRED_INPUT'||plan.trigger==='INITIAL'?'open':'';
   const title=plan.title||({TABLE:t.table,SEQUENCE:t.sequence,ANALOGOUS_EXAMPLE:t.example,RESPONSE_ORGANIZER:t.organizer}[plan.type]||t.support);
   const rows=Array.isArray(plan.rows)?plan.rows:[],cols=Array.isArray(plan.columns)?plan.columns:[];

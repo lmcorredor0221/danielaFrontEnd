@@ -489,6 +489,7 @@ App.cfgWarnings=cfg=>{
   .filter(({phase,item})=>{
    const references=[item.question,item.scenario,...(item.hints||[]),item.explanation].filter(v=>typeof v==='string').join(' ');
    const plan=visualSupportForItem(phase,item);
+   if(App.graphCount(item))return plan?.type!=='FUNCTION_GRAPH'||plan.usage!=='REQUIRED_INPUT'||plan.graph?.panels?.length<App.graphCount(item);
    return /\b(?:tabla|gr[aá]fic[oa]|mapa|matriz|diagrama)\s+(?:siguiente|anterior|adjunt[oa]|de abajo|de arriba)\b/i.test(references)&&(!plan||plan.usage!=='REQUIRED_INPUT');
   });
  for(const row of missingResource)w.push({k:'warn',code:'VISUAL_SUPPORT_REFERENCED_BUT_MISSING',path:`phases[${row.pi}].items[${row.ii}].supportPlan`,phaseIndex:row.pi,itemIndex:row.ii,
@@ -506,6 +507,17 @@ App.cfgWarnings=cfg=>{
  return w;
 };
 function visualSupportForItem(phase,item){const spec=item?.assessmentSpec||{},plan=item?.supportPlan||spec.supportPlan,mode=item?.supportPlanMode||spec.supportPlanMode||(plan?(plan.type==='NONE'?'NONE':'CUSTOM'):'INHERIT');if(mode==='NONE')return null;if(mode==='CUSTOM')return plan?.type&&plan.type!=='NONE'?plan:null;const shared=phase?.supportPlan;return shared?.questionIds?.includes(item?.id)?(shared.plan?.type&&shared.plan.type!=='NONE'?shared.plan:null):null}
+App.visualSupportForItem=visualSupportForItem;
+App.graphCount=item=>{
+  const normalized=[item?.question||item?.q||item?.prompt,item?.scenario,...(Array.isArray(item?.hints)?item.hints:[])]
+    .filter(x=>typeof x==='string').join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+    .replace(/\b(?:dibuja|traza|construye|elabora|representa|draw|plot|sketch|dessine|trace|construa|desenhe)\s+(?:(?:un[ao]?|la|el|las|los|su|sus|the|a|les|le|os|as|duas|deux|dos|two|both|ambas|2)\s+){0,3}(?:grafic[ao]|graph(?:ique)?|courbe|curve|curva)s?\b/g,' ')
+    .replace(/\b(?:sin|without|sans|sem|no)\s+(?:(?:usar|utilizar|mirar|using|utiliser|ver)\s+)?(?:(?:la|el|the|le|o|a)\s+)?(?:grafic[ao]|graph(?:ique)?|courbe|curve|curva)s?\b/g,' ');
+  const graph='(?:grafic[ao]|graph(?:ique)?|courbe|curve|curva)';
+  if(new RegExp('\\b(?:dos|two|deux|duas|ambas|both|2)\\s+'+graph+'s\\b|\\b'+graph+'s?\\s+a\\b.{0,35}\\b(?:y|and|et|e)\\s+b\\b|\\b'+graph+'\\s+b\\b').test(normalized))return 2;
+  if(new RegExp('\\b'+graph+'\\s+(?:siguiente|anterior|adjunt[oa]|de abajo|de arriba|muestra|mostrad[ao]|below|above|shown|suivant[e]?|ci-dessous|seguinte|abaixo|apresentad[oa]|a\\b(?!\\s+partir))|\\b(?:a partir de|segun|observa|observe|mira|compara|lee|interpreta|analiza|consulta|usando|from|using|read|use|see|look at|shown in|sur|lis|regarde|d.apres|selon|leia|conforme|veja)\\s+(?:(?:la|el|las|los|the|le|les|du|o|a|da|do|esta|este|this|following|provided|ambas|cada)\\s+){0,3}'+graph+'s?\\b').test(normalized))return 1;
+  return 0;
+};
 App.cfgPending=cfg=>App.QS.filter(q=>{
  if(q.k==='title')return false;
  if(q.k==='example')return !(cfg.exampleQ&&cfg.exampleA);
