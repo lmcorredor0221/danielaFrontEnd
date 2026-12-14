@@ -39,10 +39,33 @@ function applyServerSession(ses,server,cfg){
    isFeedback:(m.messageType||m.type)==='FEEDBACK'||m.isFeedback===true,isQuestion:m.messageType==='QUESTION'||m.isQuestion===true,isWelcome:['WELCOME','GREETING'].includes(m.messageType||m.type)||m.isWelcome===true,at:m.timestamp||m.at}))});
  if(ses.status!=='Completada'&&flat[ses.cur])ses.log.push({r:'ai',t:flat[ses.cur].item.q,isQuestion:true,itemId:flat[ses.cur].item.id||null,phaseIndex:flat[ses.cur].pi,itemIndex:flat[ses.cur].ii,phaseName:flat[ses.cur].phase});
 }
+async function fetchActiveGraph(aid,pack,requested=false){
+ const {ses,cfg}=pack,index=ses.cur,row=App.tutor.flat(cfg)[index],item=row?.item,owner=evaluationOwner();
+ if(!item?.hasGraph||ses.status==='Completada'||!requested&&(item.supportPlan||item.graphAvailable))return;
+ const key=ses.id,version=ses.v;
+ const query=requested?'?graphItem='+encodeURIComponent(item.id)+'&graphSession='+encodeURIComponent(key):'';
+ const {workshop}=await App.api.get('/api/v1/student/assignments/'+encodeURIComponent(aid)+query,{routeScoped:true});
+ const current=ensureSession(aid),entry=workshop?.phases?.[row.pi]?.items?.[row.ii];
+ if(evaluationOwner()!==owner||current?.ses.id!==key||current.ses.cur!==index||current.ses.v!==version||
+    workshop?.versionNumber!==version||entry?.id!==item.id||workshop.currentPhaseIndex!==row.pi||workshop.currentItemIndex!==row.ii)return;
+ if(requested&&!entry.supportPlan?.scene)throw new Error('La ayuda aún no está disponible.');
+ App.mutate(()=>{
+  const target=App.tutor.flat(current.cfg)[index].item;
+  Object.assign(target,{supportPlan:entry.supportPlan,materialUnavailable:entry.materialUnavailable,graphAvailable:entry.graphAvailable});
+ });
+}
+App.act('sesRevealGraph',async el=>{
+ const aid=el.dataset.aid,pack=ensureSession(aid);if(!pack||el.disabled)return;
+ el.disabled=true;
+ try{await fetchActiveGraph(aid,pack,true)}
+ catch(error){UI.toast(error.message||'Vuelve a solicitar la gráfica.','err')}
+ finally{el.disabled=false}
+});
 async function refreshWorkshop(aid){
  const pack=ensureSession(aid);if(!pack)return;
  const res=await App.api.get('/api/v1/tutor/sessions/'+encodeURIComponent(pack.ses.id));
  App.mutate(()=>applyServerSession(pack.ses,res.session,pack.cfg));
+ await fetchActiveGraph(aid,pack).catch(()=>UI.toast('Recarga la pregunta para consultar el material.','warn'));
  if(pack.ses.status==='Completada')await refreshEvaluation(aid);
 }
 async function refreshEvaluation(aid,manual=false){
@@ -253,16 +276,13 @@ App.reg('estudiante','workshop',{
  const selectedCaseId=caseSelections[caseStateKey]||activeCase?.id||'';
  const tabId=canvasTabId(aid,ses.v);
  const graph=curSupportPlan?.type==='FUNCTION_GRAPH';
- const graphError=curItem?.materialUnavailable||(graph&&!UI.graph.valid(curSupportPlan.scene));
- const graphHtml=graphError?'<p role="alert">No se pudo cargar la gráfica. Recarga la página o avisa al docente. Tu intento no se descontará.</p>':graph?UI.questionSupport({plan:{...curSupportPlan,diagnosis:currentResult?.diagnosis},language:cfg.language||cfg.lang}):'';
- const requiredGraph=graphHtml&&curSupportPlan?.usage==='REQUIRED_INPUT';
- const graphKey=`${ses.id}:${ses.cur}`;
- if(requiredGraph&&App.ui.activeGraphKey!==graphKey)App.ui.tab[tabId]='vis';
- App.ui.activeGraphKey=graphKey;
- const defaultRightTab=graphHtml||curItem&&curItem.visual?'vis':contexts.hasCases?'cases':'guide';
+ const graphError=curItem?.materialUnavailable||curItem?.graphRequired&&!graph||graph&&curSupportPlan.usage==='REQUIRED_INPUT'&&!UI.graph.valid(curSupportPlan.scene);
+ const graphZoom=graph&&!graphError?`<button type="button" class="ws-tbtn" data-act="sesZoomVisual" data-aid="${e(aid)}">Ampliar gráfica</button>`:'';
+ const graphHtml=graphError?'<p role="alert">No se pudo cargar la gráfica. Recarga la página o avisa al docente. Tu intento no se descontará.</p>':
+  curItem?.graphAvailable?`<button class="btn sec sm" data-act="sesRevealGraph" data-aid="${e(aid)}">Ver gráfica de apoyo</button>`:
+  graph?UI.graph.render({...curSupportPlan,trigger:'INITIAL'},cfg.language||cfg.lang)+graphZoom:'';
+ const defaultRightTab=curItem?.visual?'vis':contexts.hasCases?'cases':'guide';
  let rightTab=UI.tabOf(tabId,defaultRightTab);
- const graphInCanvas=graphHtml&&!rightCollapsed&&rightTab==='vis'&&window.innerWidth>860;
- const graphZoom=graphHtml&&!graphError?`<button type="button" class="ws-tbtn" data-act="sesZoomVisual" data-aid="${e(aid)}">Ampliar gráfica</button>`:'';
  const rightTabs=[
   {k:'vis',l:'📊 Recurso Visual'},
   ...(contexts.hasCases?[{k:'cases',l:'🗂️ Casos'}]:[]),
@@ -290,6 +310,8 @@ App.reg('estudiante','workshop',{
  const traces=buildTurnTrace(ses.log,fl,myEv);
  const lastSpecialIdx=(()=>{for(let k=ses.log.length-1;k>=0;k--){const x=ses.log[k];if(x.r==='hint'||x.isFeedback||(x.r==='ai'&&k>0&&!x.isQuestion&&!fl.find(f=>f.item.q===x.t)))return k}return -1})();
 
+ const currentGraphIndex=graphHtml?ses.log.findLastIndex((m,i)=>m.r==='ai'&&traces[i]?.isQ&&
+   (m.itemId&&curItem.id?m.itemId===curItem.id:m.t===curItem.q)):-1;
  const renderMsg=(m,idx)=>{
   const tr=traces[idx]||{};
   if(m.r==='sys')return `<div class="msg sys"><div>${e(m.t)}</div></div>`;
@@ -395,7 +417,7 @@ App.reg('estudiante','workshop',{
    ?`<div><button type="button" class="ev-inline-pill" data-act="sesOpenEvTab" data-aid="${e(aid)}" title="Ver detalle en la pestaña de Evidencias">🏅 Evidencia registrada en ${e(linkedEv.activity)} · ${linkedEv.ai&&linkedEv.ai.independenceMode==='INDEPENDENT'?'Logro Independiente':'Logro Asistido'} · Propuesta IA: <b>${linkedEv.ai&&linkedEv.ai.suggestedScore!=null?linkedEv.ai.suggestedScore:'—'}/5.0</b> →</button></div>`
    :'';
 
-  return `<div class="msg ai${isQ&&!isFb?' question-active':''}"${isQ&&!isFb?' data-current-question="1"':''} style="${bubbleStyle}">${headHtml}${caseHtml}${isActiveQuestion&&!graphInCanvas?graphHtml:''}<div class="workshop-message-body">${bodyHtml}</div>${welcomeRulesHtml}${mathAuditHtml}${visHtml}${evHtml}</div>`;
+  return `<div class="msg ai${isQ&&!isFb?' question-active':''}"${isQ&&!isFb?' data-current-question="1"':''} style="${bubbleStyle}">${headHtml}${caseHtml}<div class="workshop-message-body">${bodyHtml}</div>${idx===currentGraphIndex?graphHtml:''}${welcomeRulesHtml}${mathAuditHtml}${visHtml}${evHtml}</div>`;
  };
 
  /* Preparación del Compositor de Respuesta (Modo Por Puntos vs. Modo Multilínea Libre) */
@@ -431,7 +453,7 @@ App.reg('estudiante','workshop',{
         }).join('')}</div>`
       :`<textarea id="ses-in" class="ans-free-ta workshop-answer-textarea${App.ui.sesEditorExpanded?' is-expanded':''}" rows="2" aria-label="Tu respuesta" data-in="sesFreeIn" data-key="${e(curDraftKey)}" data-submit-shortcut="sesSend" data-aid="${aid}" placeholder="Escribe tu respuesta. Enter añade una fila; Ctrl+Enter envía." ${tp?'disabled':''}>${e(freeDraft)}</textarea>`}
      <div class="workshop-answer-context"><span aria-label="Tu respuesta para ${e(curPhaseName)}">✍️ <b><span class="workshop-answer-caption">Tu respuesta para </span>${e(curPhaseName)}</b></span><span class="workshop-answer-context-actions"><button type="button" class="ws-tbtn workshop-show-question" data-act="sesShowQuestion" data-phase="${e(curPhaseName)}" data-question="${e(curItem?.q||'')}">📌 Ver pregunta</button>${curItem&&curItem.visual?`<button type="button" class="ws-tbtn" data-act="sesZoomVisual" data-aid="${aid}">🔍 Apoyo visual</button>`:''}${!hasMultiParts||ansMode==='free'?`<button type="button" class="chip" data-act="sesToggleEditor" aria-expanded="${!!App.ui.sesEditorExpanded}" aria-label="${App.ui.sesEditorExpanded?'Reducir':'Ampliar'} el editor de respuesta">${App.ui.sesEditorExpanded?'Reducir':'Ampliar'}</button>`:''}</span></div>
-     ${graphHtml?graphZoom:graph?'':curSupportPlan?.usage==='REQUIRED_INPUT'||questionHelp&&!['TABLE','RESPONSE_ORGANIZER'].includes(curSupportPlan?.type)?UI.questionSupport({plan:curSupportPlan?{...curSupportPlan,diagnosis:currentResult?.diagnosis}:null}):''}
+     ${graphHtml||graph?'':curSupportPlan?.usage==='REQUIRED_INPUT'||questionHelp&&!['TABLE','RESPONSE_ORGANIZER'].includes(curSupportPlan?.type)?UI.questionSupport({plan:curSupportPlan?{...curSupportPlan,diagnosis:currentResult?.diagnosis}:null}):''}
      ${questionHelp?UI.responseOrganizer({key:draftKey(ses),diagnosis:currentResult?.diagnosis,format:currentResult?.responseFormat,supportPlan:{...(curSupportPlan||{}),diagnosis:currentResult?.diagnosis},question:curItem?.q,action:'sesOrganize',aid,itemId:curItem?.id||currentResult?.itemId,context:`${ses.id}:${currentResult?.itemId||''}:${ses.cur}`,isContextActive:()=>{const live=S().sessions.find(row=>row.id===ses.id),item=live&&App.tutor.flat(cfg)[live.cur]?.item;return App.parse().param===aid&&!!item&&item.id===(curItem?.id||currentResult?.itemId)},disabled:tp}):''}
      ${turnError?`<div class="callout err" role="alert" data-testid="session-turn-error"><div><b>${ses.turnPending?'Resultado pendiente de confirmar':'No se pudo procesar la respuesta'}</b><p>${e(turnError)} Tu texto se conserva.${ses.turnPending?' Consulta el resultado guardado antes de enviar otra respuesta.':' Puedes volver a intentarlo.'}</p>${ses.turnPending?UI.btn('Recuperar resultado','sesRecoverTurn',{kind:'sec',size:'sm',data:{aid}}):''}</div></div>`:''}
      <div class="row" style="margin-top:8px">
@@ -446,7 +468,7 @@ App.reg('estudiante','workshop',{
 
  /* Panel Derecho Organizado en 3 Pestañas Limpias (sin doble scroll vertical) */
  const requiredMaterial=curSupportPlan?.usage==='REQUIRED_INPUT'&&!graph?UI.questionSupport({plan:curSupportPlan,language:cfg.language||cfg.lang}):'';
- const rightVisualPane=graphHtml?(graphInCanvas?graphHtml+graphZoom:'La gráfica está junto a la pregunta.'):requiredMaterial?requiredMaterial:curItem&&curItem.visual
+ const rightVisualPane=graphHtml?'La gráfica está junto a la pregunta.':requiredMaterial?requiredMaterial:curItem&&curItem.visual
   ?`<div class="sticky-q-bar">
      <div class="row" style="margin-bottom:4px"><b style="color:#1d4ed8">📌 Pregunta activa que estás respondiendo (${e(curPhaseName)}):</b><span class="sp"></span><button type="button" class="btn sec sm" data-act="sesZoomVisual" data-aid="${aid}">🔍 Pantalla completa</button></div>
      ${hasMultiParts
@@ -483,7 +505,7 @@ App.reg('estudiante','workshop',{
  <div class="ses-grid ${gridCls}">
   <div class="workshop-primary-col">${UI.card(UI.danielaIdentity('tutor','Daniela · Tutora Socrática'),
    `${App.ui.sesChatUnreadFor===aid?'<button class="chip workshop-new-message" type="button" data-act="sesGoLatest">Hay una respuesta nueva · Ir al final</button>':''}
-   <div class="chat workshop-chat" id="ses-chat" data-keep="smart">${ses.log.map((m,idx)=>renderMsg(m,idx)).join('')}${tp?`<div class="msg ai typing" style="display:flex;align-items:center;gap:10px">${UI.daniela?UI.daniela('thinking',{size:'sm',decorative:true}):''}<span class="mut" style="font-size:12px">Daniela está analizando tu razonamiento</span><i></i><i></i><i></i></div>`:''}</div>
+   <div class="chat workshop-chat" id="ses-chat" data-keep="smart">${ses.log.map((m,idx)=>renderMsg(m,idx)).join('')}${graphHtml&&currentGraphIndex<0?`<div class="msg ai question-active" data-current-question="1"><p>${e(curItem.scenario||'')}</p><p>${e(curItem.q)}</p>${graphHtml}</div>`:''}${tp?`<div class="msg ai typing" style="display:flex;align-items:center;gap:10px">${UI.daniela?UI.daniela('thinking',{size:'sm',decorative:true}):''}<span class="mut" style="font-size:12px">Daniela está analizando tu razonamiento</span><i></i><i></i><i></i></div>`:''}</div>
    ${resultPanel}${composerHtml}`,
    {cls:'workshop-conversation-card',actions:`<span class="tag gr">Intentos: ${ses.tA}</span><span class="tag gr">Ayudas: ${ses.tH}</span>${done?'':ses.status==='Pausada'?UI.btn('Reanudar','sesResume',{size:'sm',kind:'pri',data:{aid}}):UI.btn('Pausar','sesPause',{size:'sm',kind:'sec',icon:'pause',data:{aid}})}${!done&&questionHelp?UI.btn('Entregar taller','sesFinish',{size:'sm',kind:'sec',data:{aid},disabled:tp||ses.status==='Pausada'||!(ses.itemResults||[]).length||ses.itemResults.some(item=>!['CORRECT','INCORRECT_EXHAUSTED','REVIEW_REQUIRED','CLOSED_ASSESSED'].includes(item.status))}):''}`})}</div>
   ${rightCollapsed?'':`<div id="ses-right-col">
@@ -579,6 +601,8 @@ App.act('sesRecoverTurn',el=>{
 function sendAnswer(aid,text){
  const pack=ensureSession(aid);if(!pack)return;
  const {ses,a,w,cfg}=pack;if(ses.status==='Completada')return;
+ const item=App.tutor.flat(cfg)[ses.cur]?.item;
+ if(item?.materialUnavailable||item?.graphRequired&&!UI.graph.valid(item.supportPlan?.scene)){UI.toast('Espera a que esté disponible la gráfica.','warn');return}
  if(ses.scoringPolicy==='QUESTION_HELP_V1')return sendQuestionIntent(aid,'SUBMIT_ANSWER',text);
  return sendLegacyAnswer(aid,text,false);
 }
@@ -610,6 +634,7 @@ async function sendLegacyAnswer(aid,text,recover=false){
     if(ses.status!=='Completada'&&ses.cur!==previous){const next=fl[ses.cur];ses.log.push({r:'ai',t:next.item.q||next.item.question,visual:next.item.visual||null,phaseName:next.phase,isQuestion:true,itemId:next.item.id||null,phaseIndex:next.pi,itemIndex:next.ii,at:Date.now()})}}
    ses.turnError=null;ses.last=Date.now();
   });
+  await fetchActiveGraph(aid,pack).catch(()=>UI.toast('Recarga la pregunta para consultar el material.','warn'));
  }catch(error){
   App.ui.typing=null;
   if(error.status>0&&error.status<500&&error.status!==408){try{sessionStorage.removeItem(operationKey)}catch{};ses.turnPending=false;ses.turnError=error.message||'No se pudo procesar la respuesta.'}
@@ -722,7 +747,7 @@ App.act('sesZoomVisual',el=>{
  const idx=el.dataset.idx!=null?parseInt(el.dataset.idx,10):-1;
  const support=curStep?.item?.supportPlan;
  if(idx===-1&&support?.type==='FUNCTION_GRAPH'){
-  const content=UI.questionSupport({plan:{...support,diagnosis:ses.currentItemResult?.diagnosis},language:cfg.language||cfg.lang});
+  const content=UI.graph.render({...support,trigger:'INITIAL'},cfg.language||cfg.lang);
   if(content)UI.modal({xwide:true,title:'Gráfica de la pregunta',submit:null,cancelLabel:'Cerrar visor',body:`<p>${e(curStep.item.q)}</p>${content}`});
   return;
  }
