@@ -1416,9 +1416,9 @@ function proposalStep(c){
   ${cfg.provenance?`<div class="card" style="margin-bottom:10px;padding:10px 12px;background:#f0fdf4;border:1px solid #bbf7d0;font-size:12px" data-testid="document-provenance-banner">
    <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
     <span class="tag ok">📄 Fuente Verificada: <b>${e(cfg.provenance.fileName||'Documento')}</b></span>
-    <span class="tag info" data-testid="provenance-extracted-count">Extraídos: <b>${cfg.provenance.extractedFields?.length||1}</b></span>
-    <span class="tag warn" data-testid="provenance-inferred-count">Inferidos: <b>${cfg.provenance.inferredFields?.length||1}</b></span>
-    ${cfg.coverage?`<span class="tag gr" data-testid="document-coverage-badge">Cobertura indexada: <b>100% (${cfg.coverage.indexedCharacters||0} caracteres · ${cfg.coverage.chunksCount||1} chunks)</b></span>`:''}
+    <span class="tag info" data-testid="provenance-extracted-count">Extraídos: <b>${cfg.provenance.extractedFields?.length??0}</b></span>
+    <span class="tag warn" data-testid="provenance-inferred-count">Inferidos: <b>${cfg.provenance.inferredFields?.length??0}</b></span>
+    ${cfg.coverage?`<span class="tag gr" data-testid="document-coverage-badge">Texto indexado: <b>${cfg.coverage.indexedCharacters??0} caracteres · ${cfg.coverage.chunksCount??0} fragmentos</b>. Revisa la interpretación de cada sección con el original.</span>`:''}
    </div>
   </div>`:''}
   <div class="row" style="margin-bottom:10px;align-items:center;flex-wrap:wrap;gap:8px">
