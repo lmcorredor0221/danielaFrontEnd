@@ -1236,7 +1236,7 @@ function chatStep(c){
   ${!doneQ&&q.kind==='comp'?`<div><small class="mut">Selecciona competencias existentes; una propuesta escrita no se convierte en un registro curricular.</small><div class="chips" style="margin-top:10px">${comps.map(x=>{const selected=selectedCatalogIds('comp',c).includes(x.id);return `<button class="chip ${selected?'on':''}" data-act="crComp" data-id="${x.id}" ${App.ui.f.crSending?'disabled':''}>${selected?'✓ ':''}${e(x.name)}</button>`}).join('')}</div></div>`:''}
   ${!doneQ&&q.kind==='sources'?`<div><small class="mut">Selecciona explícitamente las fuentes que este taller podrá consultar. La selección queda vinculada a este borrador y no cambia la selección del tutor ni la de otros talleres.</small><div class="chips" style="margin-top:10px">${sources.map(x=>{const selected=selectedCatalogIds('sources',c).includes(x.id),archived=x.sourceStatus==='ARCHIVED';return `<button class="chip ${selected?'on':''}" data-act="crSource" data-id="${e(x.id)}" ${App.ui.f.crSending||archived?'disabled':''} title="${archived?'Fuente archivada; restáurala en el repositorio del curso para volver a seleccionarla.':'Seleccionar para este taller'}">${selected?'✓ ':''}${e(x.title||x.name||x.reference||'Fuente')} <small>· ${archived?'Archivada':e(sourceOwnerLabel(x))}</small></button>`}).join('')||'<span class="mut">No hay fuentes verificadas para esta asignatura. Puedes crear el taller sin documentos o añadir una fuente desde el repositorio del curso.</span>'}</div>${App.ui.f.workshopSourcesError?UI.callout(e(App.ui.f.workshopSourcesError),'warn','alert'):''}</div>`:''}
   ${!doneQ&&q.kind==='rubric'?`<div class="callout info">El editor estructurado guarda criterios, descriptores y pesos. ${UI.btn('Abrir editor de rúbrica','crOpenRubric',{kind:'sec',size:'sm',dis:App.ui.f.crSending})}</div>`:''}
-  ${!doneQ&&q.kind==='visual'&&App.visualEngine?`<div class="chips" style="margin-top:10px">${App.visualEngine.TYPES.map(vt=>`<button class="chip" data-act="crVisChip" data-k="${vt.k}" data-l="${e(vt.l)}">${e(vt.l)} · <small>${e(vt.d)}</small></button>`).join('')}</div>`:''}
+  ${!doneQ&&q.kind==='visual'&&App.visualEngine?`<div class="chips" style="margin-top:10px">${[{k:'FUNCTION_GRAPH',l:'Gráfica de función',d:'Parábola, exponencial, logaritmo o seno'},...App.visualEngine.TYPES].map(vt=>`<button class="chip" data-act="crVisChip" data-k="${vt.k}" data-l="${e(vt.l)}">${e(vt.l)} · <small>${e(vt.d)}</small></button>`).join('')}</div>`:''}
   ${doneQ?`<div class="row" style="margin-top:12px">${UI.btn('Ver propuesta','crStep',{data:{k:'proposal'},icon:'chev'})} ${UI.btn('Probar en Sandbox','crStep',{kind:'sec',data:{k:'test'},icon:'play'})}</div>`
   :`<div class="chatin"><textarea id="cr-in" data-enter="crSend" rows="2" ${App.ui.f.crSending?'disabled':''} placeholder="${q.kind==='comp'?'Selecciona competencias del catálogo…':q.kind==='sources'?'Selecciona fuentes del catálogo…':q.kind==='rubric'?'Edita la rúbrica estructurada…':'Escribe tu respuesta…'}">${e(App.ui.f.crInput||'')}</textarea>${UI.btn('','crSend',{icon:'send',title:'Enviar',dis:App.ui.f.crSending})}</div>
   ${App.ui.f.crSaveError?UI.callout(e(App.ui.f.crSaveError),'warn','alert'):''}${App.ui.f.crConflictDraftId?`<div class="row">${UI.btn('Recargar borrador vigente','crReloadConflict',{kind:'sec',size:'sm',dis:App.ui.f.crSending})}</div>`:''}
@@ -1256,7 +1256,16 @@ function authoringEvaluationReference(item){
   '<p>Sin referencia privada de evaluación configurada.</p>';
  return `<div class="cr-evaluation-state" data-testid="authoring-evaluation-state"><b>Evaluación:</b> ${e(reviewState)}</div><details class="cr-evaluation-reference" data-testid="authoring-evaluation-reference"><summary>Referencia de evaluación · solo docente</summary><div>${reference}</div></details>`;
 }
+function graphAction(it,pi,ii){
+ const count=App.graphCount(it),text=it.question||it.q||'';
+ if(/\b(?:dibuja|traza|elabora|draw|sketch|dessine|desenhe)\s+(?:\w+\s+){0,2}(?:gr[aá]fic[ao]|graph|curve|curva)/i.test(text))return '<small>El estudiante debe construir la gráfica. Revisa el medio de entrega.</small>';
+ if(!count&&/\)\s*\/\s*\(/.test(text))return '<small>Función racional · Sin gráfica automática</small>';
+ return `<button type="button" class="btn sm sec" data-act="crItemSupport" data-graph="1" data-pi="${pi}" data-ii="${ii}">${it.supportPlan?.type==='FUNCTION_GRAPH'?'Editar gráfica':count===2?'Crear gráficas A y B':count?'Crear gráfica':'Añadir ayuda gráfica'}</button>`;
+}
 function authoringSupportLabel(phase,item){
+ const current=editorSupportPlan(phase,item),count=App.graphCount(item);
+ if(count&&(current?.type!=='FUNCTION_GRAPH'||current.usage!=='REQUIRED_INPUT'))return count===2?'Faltan las gráficas A y B':'Falta la gráfica de la pregunta';
+ if(current?.type==='FUNCTION_GRAPH')return count===2&&current.graph?.panels?.length!==2?'Falta la gráfica B':(current===phase?.supportPlan?.plan?'Gráfica heredada de la fase':'Gráfica configurada');
  const spec=item?.assessmentSpec||{},mode=item?.supportPlanMode||item?.supportPlan?.mode||spec.supportPlanMode||(spec.supportPlan?(spec.supportPlan.type==='NONE'?'NONE':'CUSTOM'):'INHERIT');
  if(mode==='NONE'||item?.supportPlan?.type==='NONE'||spec.supportPlan?.type==='NONE')return 'Desactivado para esta pregunta';
  if(!['INHERIT','CUSTOM'].includes(mode))return 'Estado de apoyo no reconocido';
@@ -1366,6 +1375,7 @@ function renderAuthoringPhase(phase,pi,cfg){
       </div>
      </div>
      <p class="cr-question-statement"><b>Enunciado</b><br>${e(it.question||it.q||it.prompt||'(Sin enunciado)')}</p>
+     ${UI.graph.inline(it,editorSupportPlan(phase,it),cfg.language||cfg.lang)}
      <div class="cr-question-meta" aria-label="Estado de componentes de la pregunta ${ii+1}">
       <div data-testid="question-hints-count"><b>Pistas:</b> ${(it.hints||[]).length} ${(it.hints||[]).length===1?'configurada':'configuradas'}</div>
       <div data-testid="question-support-state"><b>Apoyo:</b> ${e(authoringSupportLabel(phase,it))}</div>
@@ -1373,7 +1383,7 @@ function renderAuthoringPhase(phase,pi,cfg){
      </div>
      <div class="cr-question-components" aria-label="Componentes de la pregunta ${ii+1}">
       <button type="button" class="btn btn-sm btn-ghost" data-act="crItemReference" data-pi="${pi}" data-ii="${ii}">📐 Referencia / Math</button>
-      <button type="button" class="btn btn-sm btn-ghost" data-act="crItemSupport" data-pi="${pi}" data-ii="${ii}">🖼 Apoyo visual</button>
+      <button type="button" class="btn btn-sm btn-ghost" data-act="crItemSupport" data-pi="${pi}" data-ii="${ii}">🖼 Apoyo visual</button>${graphAction(it,pi,ii)}
       <button type="button" class="btn btn-sm btn-ghost" data-act="crItemAssessment" data-pi="${pi}" data-ii="${ii}">${it.assessmentSpec?'Revisar evaluación':'Definir evaluación'}</button>
       ${cfg.responsePolicy?.version===2?`<button type="button" class="btn btn-sm btn-ghost" data-act="crItemAttempts" data-pi="${pi}" data-ii="${ii}" title="Heredar el máximo del taller o personalizarlo para esta pregunta">Intentos: ${e(responseAttemptLabel(cfg,it))}</button>`:''}
      </div>
@@ -1449,8 +1459,8 @@ function proposalStep(c){
  </div>`;
 
  const visualsPanel=`<div class="card" style="background:#f8fafc;border:1px solid #cbd5e1;margin:10px 0;padding:12px">
-  <div><b>Apoyos visuales por fase o pregunta</b><p class="mut">Crea una tabla, secuencia, organizador o ejemplo análogo. Un apoyo de fase solo se comparte con las preguntas que selecciones; cada pregunta puede heredarlo, sustituirlo o desactivarlo.</p></div>
-  ${(cfg.phases||[]).map((ph,pi)=>{const hasPlan=Boolean(ph.supportPlan?.plan),selectedCount=Array.isArray(ph.supportPlan?.questionIds)?ph.supportPlan.questionIds.length:0;return `<div class="card" style="margin:8px 0;padding:10px 12px"><div class="row"><b class="grow">Fase ${pi+1}: ${e(ph.name)}</b><span class="tag ${hasPlan?'info':'mut'}">${hasPlan?`${selectedCount} pregunta(s) seleccionada(s)`:'Sin apoyo compartido'}</span><button class="btn sm" data-act="crPhaseSupport" data-pi="${pi}">${hasPlan?'Editar apoyo de fase':'Crear apoyo para esta fase'}</button></div>${(ph.items||[]).map((it,ii)=>{const plan=editorSupportPlan(ph,it);return `<div class="row" style="gap:8px;margin-top:8px"><span class="grow">${e(it.question||it.prompt||`Pregunta ${ii+1}`)}</span><span class="tag ${plan?'info':'mut'}">${e(plan?.type||'Sin apoyo efectivo')}</span><button class="btn sm sec" data-act="crItemSupport" data-pi="${pi}" data-ii="${ii}">${it.supportPlanMode==='NONE'?'Configurar excepción':'Crear/editar apoyo'}</button></div>`}).join('')}</div>`}).join('')}
+  <div><b>Apoyos visuales por fase o pregunta</b><p class="mut">Crea una gráfica de función manualmente o con IA, una tabla, secuencia, organizador o ejemplo análogo. Un apoyo de fase solo se comparte con las preguntas que selecciones; cada pregunta puede heredarlo, sustituirlo o desactivarlo.</p></div>
+  ${(cfg.phases||[]).map((ph,pi)=>{const hasPlan=Boolean(ph.supportPlan?.plan),selectedCount=Array.isArray(ph.supportPlan?.questionIds)?ph.supportPlan.questionIds.length:0;return `<div class="card" style="margin:8px 0;padding:10px 12px"><div class="row"><b class="grow">Fase ${pi+1}: ${e(ph.name)}</b><span class="tag ${hasPlan?'info':'mut'}">${hasPlan?`${selectedCount} pregunta(s) seleccionada(s)`:'Sin apoyo compartido'}</span><button class="btn sm" data-act="crPhaseSupport" data-pi="${pi}">${hasPlan?'Editar apoyo de fase':'Crear apoyo para esta fase'}</button></div>${(ph.items||[]).map((it,ii)=>{const plan=editorSupportPlan(ph,it);return `<div class="row" style="gap:8px;margin-top:8px"><span class="grow">${e(it.question||it.prompt||`Pregunta ${ii+1}`)}</span><span class="tag ${plan?'info':'mut'}">${e(plan?.type==='FUNCTION_GRAPH'||App.graphCount(it)?authoringSupportLabel(ph,it):plan?.type||'Sin apoyo efectivo')}</span><button class="btn sm sec" data-act="crItemSupport" data-pi="${pi}" data-ii="${ii}">${it.supportPlanMode==='NONE'?'Configurar excepción':'Crear/editar apoyo'}</button>${graphAction(it,pi,ii)}</div>`}).join('')}</div>`}).join('')}
  </div>`;
 
  const editor=UI.card('Editor de Taller y Rúbrica Pedagógica',`${UI.field('Título del taller',UI.input('title',c.title,{bind:'creator.title',live:1}))}
@@ -1504,6 +1514,8 @@ function testStep(c){
    ${prv.workshopScore?`<span class="tag ok" data-testid="preview-score-tag">Puntos QUESTION_HELP_V1: <b>${prv.workshopScore.subtotalPoints}/${prv.workshopScore.totalMaxPoints}</b></span>`:''}
   </div>${prv.draftOutdated?`<div class="callout warn" role="status" data-testid="preview-outdated">Esta prueba corresponde a la revisión ${e(prv.draftRevision)} y conserva sus respuestas, ayudas y puntajes. El borrador está en la revisión ${e(prv.currentDraftRevision)}. ${UI.btn('Actualizar reglas y conservar el progreso','crSbAdopt',{kind:'sec',size:'sm',disabled:tp})}</div>`:''}
  </div>`:'';
+ const previewGraph=prv?.currentItem?.supportPlan?.type==='FUNCTION_GRAPH'?UI.questionSupport({plan:{...prv.currentItem.supportPlan,diagnosis:prv.currentItem.diagnosis},language:cfg.language||cfg.lang}):'';
+ const graphAt=sb?.log?.findLastIndex(m=>m.isQuestion&&m.itemId===prv?.currentItem?.itemId);
  const previewWelcomeRules=m=>{const r=m.messageType==='WELCOME'&&m.publicRules;if(!r)return'';return `<details class="welcome-public-rules"><summary>Ver reglas de evaluación</summary><ul>
   ${r.objective?`<li><b>Propósito:</b> ${e(r.objective)}</li>`:''}${r.totalPoints!=null?`<li><b>Puntaje total:</b> ${e(r.totalPoints)} puntos.</li>`:''}
   ${r.scaleMax!=null?`<li><b>Escala:</b> de 0 a ${e(r.scaleMax)}.</li>`:''}<li><b>Modo:</b> ${e(r.evaluationMode||'según la configuración del taller')}.</li>
@@ -1530,12 +1542,12 @@ function testStep(c){
      ?UI.danielaSticker('hint','💡 Pista gradual de Daniela')
      :UI.danielaIdentity(identityKind,identityLabel,{style:'margin-bottom:4px;color:'+(assessmentStatus==='CORRECT'?'#047857':assessmentStatus==='PARTIAL'?'#b45309':assessmentStatus==='INCORRECT'?'#b91c1c':m.r==='hint'?'#92400e':isQ?'#1d4ed8':'var(--brand)')});
    const activeCase=isQ&&m.itemId===prv?.currentItem?.itemId?prv.currentItem.scenario:'';
-   return `<div class="msg ${m.r}" style="${boxStyle}">${badge}${activeCase?`<details class="workshop-text-case"><summary>Leer el caso · disponible durante toda la pregunta</summary><div>${e(activeCase)}</div></details>`:''}<div class="workshop-message-body">${e(m.t)}</div>${previewWelcomeRules(m)}${m.visual?`<div class="ws-visual" style="margin-top:8px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:10px;overflow-x:auto">${U.renderVisualSafe(m.visual)}</div>`:''}</div>`;
+   return `<div class="msg ${m.r}" style="${boxStyle}">${badge}${activeCase?`<details class="workshop-text-case"><summary>Leer el caso · disponible durante toda la pregunta</summary><div>${e(activeCase)}</div></details>`:''}<div class="workshop-message-body">${e(m.t)}</div>${idx===graphAt?previewGraph:""}${previewWelcomeRules(m)}${m.visual?`<div class="ws-visual" style="margin-top:8px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:10px;overflow-x:auto">${U.renderVisualSafe(m.visual)}</div>`:''}</div>`;
   }).join('')}${tp?`<div class="msg ai typing">${UI.danielaIdentity('thinking','Daniela está analizando tu respuesta…')}<i></i><i></i><i></i></div>`:''}</div>
   ${prv?.assessmentUpdateNotice?`<p class="callout info">${e(prv.assessmentUpdateNotice)}</p>`:''}
   <label class="sr-only" for="cr-sbin">Tu respuesta de prueba</label><div class="chatin response-composer"><textarea id="cr-sbin" class="workshop-answer-textarea${App.ui.crEditorExpanded?' is-expanded':''}" rows="2" aria-label="Tu respuesta de prueba" data-in="crSbDraft" data-submit-shortcut="crSbSend" placeholder="Escribe tu respuesta. Puedes usar varias filas y completarla después." ${tp?'disabled':''}>${e(c.sandboxDraft||'')}</textarea>${UI.btn('Enviar respuesta','crSbSend',{icon:'send',title:'Enviar respuesta',dis:tp||!(prv?.permittedIntents||['SUBMIT_ANSWER']).includes('SUBMIT_ANSWER')})}</div>
   <div class="workshop-answer-context"><span>✍️ Tu respuesta de prueba${prv?.currentItem?.phase?` · ${e(prv.currentItem.phase)}`:''}</span></div>
-  ${prv?.currentItem?.supportPlan?.usage==='REQUIRED_INPUT'||!['TABLE','RESPONSE_ORGANIZER'].includes(prv?.currentItem?.supportPlan?.type)?UI.questionSupport({plan:prv?.currentItem?.supportPlan?{...prv.currentItem.supportPlan,diagnosis:prv?.currentItem?.diagnosis}:null,language:cfg.language||cfg.lang}):''}
+  ${prv?.currentItem?.supportPlan?.type==='FUNCTION_GRAPH'?(graphAt<0?previewGraph:''):prv?.currentItem?.supportPlan?.usage==='REQUIRED_INPUT'||!['TABLE','RESPONSE_ORGANIZER'].includes(prv?.currentItem?.supportPlan?.type)?UI.questionSupport({plan:prv?.currentItem?.supportPlan?{...prv.currentItem.supportPlan,diagnosis:prv?.currentItem?.diagnosis}:null,language:cfg.language||cfg.lang}):''}
   ${UI.responseOrganizer({key:sbDraftKey(c),diagnosis:prv?.currentItem?.diagnosis,format:prv?.currentItem?.responseFormat,supportPlan:prv?.currentItem?.supportPlan,question:prv?.currentItem?.question,action:'crSbOrganize',aid:c.draftId,itemId:prv?.currentItem?.itemId,context:`${c.draftId}:${c.revision}:${prv?.previewId||''}:${prv?.currentItem?.itemId||''}`,isContextActive:()=>{const live=CR(),current=live.previewSession?.currentItem;return App.parse().role==='docente'&&live.draftId===c.draftId&&live.revision===c.revision&&live.previewSession?.previewId===prv?.previewId&&current?.itemId===prv?.currentItem?.itemId},disabled:tp,language:cfg.language||cfg.lang})}
   <div class="workshop-composer-tools"><small class="mut">Enter añade una fila. Ctrl+Enter envía. Puedes corregir una respuesta parcial sin pedir otra pista.</small><button type="button" class="chip" data-act="crSbToggleEditor" aria-expanded="${!!App.ui.crEditorExpanded}">${App.ui.crEditorExpanded?'Reducir editor':'Ampliar editor'}</button></div>
   <div class="chips" style="margin-top:8px"><button class="chip" data-act="crSbQuick" data-v="ok" ${tp?'disabled':''}>Cargar referencia · docente</button><button class="chip" data-act="crSbQuick" data-v="bad" ${tp?'disabled':''}>Probar respuesta incorrecta</button><button class="chip" data-act="crSbQuick" data-v="idk" ${tp||!(prv?.permittedIntents||[]).includes('REQUEST_HELP')?'disabled':''}>Necesito más apoyo</button><button class="chip" data-act="crSbClarify" ${tp?'disabled':''}>Aclarar el enunciado</button><button class="chip" data-act="crSbHint" ${tp||!(prv?.permittedIntents||['REQUEST_HELP']).includes('REQUEST_HELP')?'disabled':''}>💡 Pedir pista</button>${(prv?.permittedIntents||[]).includes('REQUEST_REVIEW_AND_CONTINUE')?`<button class="chip" data-act="crSbReviewContinue" ${tp?'disabled':''}>Continuar y dejar para revisión</button>`:''}<button class="chip" data-act="crSbStart" ${tp?'disabled':''}>↺ Reiniciar prueba</button><button class="chip" data-act="crSbDiagnostics">Ver diagnóstico docente</button></div>
@@ -2503,7 +2515,7 @@ App.act('crEditItem', el => {
  const item = CR().cfg.phases?.[pi]?.items?.[ii];
  if (!item) return;
  const currentQ = item.question || item.q || item.prompt || '';
- const currentExp = (item.expectedAnswerRegexes || [])[0] || item.expectedSolution || '';
+ const currentExp = item.expectedSolution || (item.expectedAnswerRegexes || [])[0] || '';
  const currentHints = (item.hints || []).join('\n');
  const currentExpl = item.explanation || '';
  UI.modal({
@@ -2511,25 +2523,39 @@ App.act('crEditItem', el => {
   wide: true,
   submit: 'Guardar Cambios',
   body: UI.field('Enunciado de la pregunta / actividad', UI.area('question', currentQ, { rows: 3 })) +
+   UI.field('Caso y condiciones de la pregunta',UI.area('scenario',item.scenario||'',{rows:3})) +
    UI.field('Respuesta esperada o expresión', UI.input('expected', currentExp)) +
    UI.field('Pistas graduales (una por línea)', UI.area('hints', currentHints, { rows: 3 })) +
    UI.field('Explicación pedagógica', UI.area('explanation', currentExpl, { rows: 2 })),
-  onSubmit: d => {
+  onSubmit: async d => {
    if (!d.question.trim()) return UI.toast('El enunciado es obligatorio', 'err') || false;
    const hints = d.hints.split('\n').map(h => h.trim()).filter(Boolean);
+   const originalModal=App.ui.modal;
+   const changed=d.question.trim()!==currentQ.trim()||d.scenario.trim()!==(item.scenario||'').trim();
+   let synced=null;
+   if(changed&&item.supportPlan?.type==='FUNCTION_GRAPH'){
+    try{synced=await UI.graph.sync({...item,question:d.question.trim(),scenario:d.scenario.trim()},item.supportPlan)}
+    catch{UI.toast('No se pudo vincular la gráfica. Vuelve a intentar.','err');return false}
+    if(App.ui.modal!==originalModal||CR().cfg.phases?.[pi]?.items?.[ii]!==item)return false;
+   }
    const referenceChanged=d.expected.trim()!==currentExp.trim();
    App.mutate(s => {
     const it = s.creator.cfg.phases?.[pi]?.items?.[ii];
     if (!it) return;
-    if(d.question.trim()!==currentQ.trim()||referenceChanged)delete it.assessmentSpec;
+    if((changed||referenceChanged)&&it.assessmentSpec){
+     it.assessmentSpecNeedsReview={spec:structuredClone(it.assessmentSpec),reason:'La pregunta o referencia cambió. Revisa la evaluación anterior.'};
+     delete it.assessmentSpec;
+    }
+    if(synced)it.supportPlan=synced;
+    if(d.scenario.trim())it.scenario=d.scenario.trim();else delete it.scenario;
     it.question = d.question.trim();
     it.prompt = d.question.trim();
     it.q = d.question.trim();
      // Do not rewrite the semantic reference when the teacher only edits
      // hints/explanation. The field may be showing a legacy acceptance regex.
      if(referenceChanged){
-      it.expectedAnswerRegexes = [d.expected.trim() || '.*'];
-      it.expect = [...it.expectedAnswerRegexes];
+      if(it.expectedSolution){delete it.expectedAnswerRegexes;delete it.expect}
+      else{it.expectedAnswerRegexes = [d.expected.trim() || '.*'];it.expect = [...it.expectedAnswerRegexes]}
       it.sampleAnswer = d.expected.trim();
       it.expectedSolution = d.expected.trim();
      }
@@ -2716,7 +2742,10 @@ App.act('crItemReference',el=>{
     }
    }
    App.mutate(()=>{
-    if(d.expectedSolution.trim()!==(item.expectedSolution||'').trim())delete item.assessmentSpec;
+    if(d.expectedSolution.trim()!==(item.expectedSolution||'').trim()&&item.assessmentSpec){
+     item.assessmentSpecNeedsReview={spec:structuredClone(item.assessmentSpec),reason:'La referencia cambió. Revisa los requisitos.'};
+     delete item.assessmentSpec;
+    }
     if(d.expectedSolution.trim())item.expectedSolution=d.expectedSolution.trim();else delete item.expectedSolution;
     item.semanticVerificationRequired=!!d.semanticVerificationRequired;
     if(d.mathVerificationMode==='AUTO')delete item.mathVerificationPolicy;
@@ -2733,13 +2762,21 @@ function supportPlanFromForm(d){
  if(type==='TABLE'&&(!rows.length||!columns.length))return {error:'La tabla necesita al menos una fila y una columna.'};
  const usage=d.supportUsage||'SCAFFOLD';
  const values=(d.supportValues||'').trim()?(d.supportValues||'').split('\n').map(row=>row.split('|').map(cell=>cell.trim())):undefined;
- if(usage==='REQUIRED_INPUT'&&!['TABLE','TEXT'].includes(type))return {error:'El material requerido debe ser texto o una tabla con datos. Reformula cualquier referencia a una gráfica no disponible.'};
+ if(type==='FUNCTION_GRAPH'){
+  const graph=UI.graph.read(d);
+  if(graph.panels.some(p=>!p.family))return {error:'Elige la función de cada panel o solicita una propuesta.'};
+  if(!graph.panels.length||graph.panels.some(p=>p.altText.length<4))return {error:'Escribe una descripción accesible para cada gráfica.'};
+  if(graph.panels.some(p=>[...Object.values(p.parameters),...Object.values(p.x),...Object.values(p.y)].some(v=>!Number.isFinite(v))))return {error:'Completa los parámetros y los ejes.'};
+  return {type,graph,usage,trigger:usage==='REQUIRED_INPUT'?'INITIAL':d.supportTrigger,title:(d.supportTitle||'').trim(),content:(d.supportContent||'').trim(),reviewed:false};
+ }
+ if(usage==='REQUIRED_INPUT'&&!['TABLE','TEXT'].includes(type))return {error:'Elige una gráfica de función, texto o tabla para los datos necesarios.'};
  if(usage==='REQUIRED_INPUT'&&type==='TABLE'&&(!values||values.length!==rows.length||values.some(row=>row.length!==columns.length||row.some(cell=>!cell))))return {error:'Completa los valores de cada celda de la tabla requerida.'};
  if(usage==='REQUIRED_INPUT'&&type==='TEXT'&&!(d.supportContent||'').trim())return {error:'Escribe el contenido del material requerido.'};
  return {type,usage,...(values?{values}:{}),trigger:usage==='REQUIRED_INPUT'?'INITIAL':d.supportTrigger||'ON_REQUEST',title:(d.supportTitle||'').trim(),content:(d.supportContent||'').trim(),rows,columns,altText:(d.supportAltText||'').trim(),reviewed:false};
 }
 function supportPreview(plan){
  if(!plan||plan.type==='NONE')return '<div class="support-editor-preview mut">No hay apoyo visual activo. El recurso no consume pistas ni modifica la calificación.</div>';
+ if(plan.type==='FUNCTION_GRAPH')return '<div class="support-editor-preview" aria-live="polite">Configura la curva y su descripción para ver la gráfica.</div>';
  if(plan.usage==='REQUIRED_INPUT')return `<div class="support-editor-preview">${UI.questionSupport({plan,language:CR()?.cfg?.language||CR()?.cfg?.lang})}</div>`;
  const rows=(plan.rows||[]).map(row=>`<li>${e(row)}</li>`).join('');
  const columns=(plan.columns||[]).map(col=>`<span class="tag info">${e(col)}</span>`).join(' ');
@@ -2750,11 +2787,12 @@ function supportEditorFields(plan,mode,phase,phaseEditor){
  const precisionLabels={absoluteTolerance:'Tolerancia absoluta',relativeTolerance:'Tolerancia relativa',decimalPlaces:'Decimales',significantDigits:'Cifras significativas',roundingMode:'Redondeo'};
  const roundingLabels={HALF_UP:'Mitad alejándose de cero',HALF_EVEN:'Mitad al par',TOWARD_ZERO:'Hacia cero'};
  const precisionNotice=precision?`<div class="callout info" data-testid="support-numeric-precision"><b>Precisión declarada de los datos</b><p>${Object.entries(precision).map(([key,value])=>`${e(precisionLabels[key]||key)}: ${e(roundingLabels[value]||String(value))}`).join(' · ')}</p><small>Se conserva al editar esta tabla. Es la precisión de sus datos, no la política de calificación del estudiante.</small></div>`:'';
- const typeOptions=[['TEXT','Texto de entrada'],['NONE','Sin apoyo'],['TABLE','Tabla'],['SEQUENCE','Secuencia o pasos'],['RESPONSE_ORGANIZER','Organizador de respuesta'],['ANALOGOUS_EXAMPLE','Ejemplo análogo']];
+ const typeOptions=[['FUNCTION_GRAPH','Gráfica de función'],['TEXT','Texto de entrada'],['NONE','Sin apoyo'],['TABLE','Tabla'],['SEQUENCE','Secuencia o pasos'],['RESPONSE_ORGANIZER','Organizador de respuesta'],['ANALOGOUS_EXAMPLE','Ejemplo análogo']];
  const modeField=phaseEditor?'':UI.field('Uso en esta pregunta',UI.sel('supportMode',[['INHERIT','Heredar apoyo de fase (si aplica)'],['CUSTOM','Usar apoyo propio'],['NONE','Desactivar apoyo en esta pregunta']],mode||'INHERIT',{chg:'crSupportModeChanged'}));
  const itemPicker=phaseEditor?`<p>Marca únicamente las preguntas donde este recurso ayuda a pensar. Las preguntas sin marcar no lo recibirán.</p><fieldset class="support-question-picker"><legend>Preguntas de esta fase</legend>${phase.items.map((item,index)=>`<label><input type="checkbox" name="questionIds" value="${e(item.id)}" ${phase.selectedIds.includes(item.id)?'checked':''}> <span>Pregunta ${index+1}: ${e(item.question||item.q||item.prompt||'Sin enunciado')}</span></label>`).join('')}</fieldset>`:'';
  return `${modeField}${itemPicker}<section class="support-custom-fields" ${!phaseEditor&&mode!=='CUSTOM'?'hidden':''}><div class="grid g2">${UI.field('Tipo de recurso',UI.sel('supportType',typeOptions,plan?.type||'TABLE',{chg:'crSupportTypeChanged'}))}${UI.field('Cuándo aparece',UI.sel('supportTrigger',[['ON_REQUEST','Cuando el estudiante lo solicite'],['INITIAL','Al abrir la pregunta'],['WHEN_STUCK','Cuando se detecte bloqueo']],plan?.trigger||'ON_REQUEST'))}</div>
   ${UI.field('Finalidad',UI.sel('supportUsage',[['SCAFFOLD','Ayuda opcional / organizador'],['REQUIRED_INPUT','Datos necesarios para responder · visibles desde el inicio']],plan?.usage||'SCAFFOLD'))}
+  <div class="graph-builder" ${plan?.type==='FUNCTION_GRAPH'?'':'hidden'}>${UI.graph.fields(plan?.graph)}</div>
   ${UI.field('Valores de tabla (una fila por línea; separa celdas con |)',UI.area('supportValues',(plan?.values||[]).map(row=>row.join(' | ')).join('\n'),{rows:3,ph:'2 | 4\n3 | 9'}))}
   ${precisionNotice}
   ${UI.field('Título del apoyo',UI.input('supportTitle',plan?.title||'',{ph:'Ej. Organiza la evidencia del caso'}))}
@@ -2765,7 +2803,7 @@ function supportEditorFields(plan,mode,phase,phaseEditor){
   <div class="row" style="gap:8px;flex-wrap:wrap">${UI.btn('Insertar plantilla sugerida','crSupportTemplate',{kind:'sec',size:'sm'})}${UI.btn('Proponer con IA','crSupportGenerate',{kind:'sec',size:'sm'})}</div>
   <div class="support-ai-proposal" aria-live="polite"></div>${supportPreview(plan)}</section>`;
 }
-function openVisualSupportEditor({phase,item,phaseIndex,itemIndex,onApply}={}){
+function openVisualSupportEditor({phase,item,phaseIndex,itemIndex,onApply,graph=false}={}){
  if(phase)for(const [index,row] of (phase.items||[]).entries())if(!row.id){row.id=`visual_${phaseIndex||0}_${index}_${Date.now().toString(36)}`;App.ui.f.crDirty=true}
  const current=App.ui.modal,oldPlan=item?editorSupportPlan(phase,item):phase?.supportPlan?.plan;
  const priorMode=item?(item.supportPlanMode||item.assessmentSpec?.supportPlanMode||(item.supportPlan||item.assessmentSpec?.supportPlan?'CUSTOM':'INHERIT')):'CUSTOM';
@@ -2778,13 +2816,20 @@ function openVisualSupportEditor({phase,item,phaseIndex,itemIndex,onApply}={}){
  UI.modal({title:`Apoyo visual · ${context}`,wide:true,stack:!!current,trackDirty:true,submit:'Aplicar al borrador',body:
   `<div class="callout">El recurso facilita la organización o consulta de información. No da la respuesta, no consume pistas y no cambia los intentos ni la nota.</div>`+
   `<p class="mut"><b>Enunciado:</b> ${e(item?.question||item?.q||item?.prompt||'Este apoyo puede compartirse con las preguntas seleccionadas de la fase.')}</p>`+
-  supportEditorFields(oldPlan,priorMode,phaseModel,!item),
+  (graph&&oldPlan&&oldPlan.type!=='FUNCTION_GRAPH'?'<p class="callout info">Al aplicar esta gráfica sustituirás el apoyo de esta pregunta. La fase y las demás preguntas se conservan.</p>':'')+
+  supportEditorFields(graph&&oldPlan?.type!=='FUNCTION_GRAPH'?{type:'FUNCTION_GRAPH',usage:App.graphCount(item)?'REQUIRED_INPUT':'SCAFFOLD',trigger:App.graphCount(item)?'INITIAL':'ON_REQUEST',graph:{panels:Array(App.graphCount(item)||1).fill(null)}}:oldPlan,graph?'CUSTOM':priorMode,phaseModel,!item),
   onRequestClose:()=>{const modal=App.ui.modal;UI.confirm('Hay cambios sin aplicar en este apoyo. ¿Descartarlos?',()=>{modal.dirty=false;UI.close(true);UI.close(true)},{title:'Descartar cambios',ok:'Descartar',danger:true})},
-  onSubmit:(d,form)=>{
+  onSubmit:async(d,form)=>{
    const currentModal=App.ui.modal;
    const mode=item?(d.supportMode||'INHERIT'):'CUSTOM';let plan;
    if(mode==='CUSTOM'){
     plan=supportPlanFromForm(d);if(plan.error){UI.toast(plan.error,'err');return false}
+    if(plan.type==='FUNCTION_GRAPH'){
+     const stamp=visualSupportStamp(form);
+     try{await UI.graph.preview(form,plan,CR().cfg.language)}
+     catch(error){UI.toast(error.message||'Revisa los ejes y parámetros de la gráfica.','err');return false}
+     if(!form.isConnected||stamp!==visualSupportStamp(form))return false;
+    }
     if(plan.type==='TABLE'&&oldPlan?.numericAcceptance)plan.numericAcceptance=structuredClone(oldPlan.numericAcceptance);
     if(item&&plan.type==='NONE'){UI.toast('Elige «Desactivar apoyo» o selecciona un tipo de recurso personalizado.','err');return false}
    }
@@ -2795,7 +2840,7 @@ function openVisualSupportEditor({phase,item,phaseIndex,itemIndex,onApply}={}){
     App.mutate(()=>{
      if(mode==='CUSTOM'){item.supportPlanMode='CUSTOM';item.supportPlan=plan}
      else {item.supportPlanMode=mode;delete item.supportPlan}
-     if(item.assessmentSpec?.version===3){item.assessmentSpec.supportPlanMode=mode;delete item.assessmentSpec.supportPlan}
+     if([3,4].includes(item.assessmentSpec?.version)){delete item.assessmentSpec.supportPlanMode;delete item.assessmentSpec.supportPlan}
     });
    }else if(phase){
     App.mutate(()=>{if((d.supportType||'NONE')==='NONE')delete phase.supportPlan;else phase.supportPlan={questionIds:selectedIds,plan}});
@@ -2809,9 +2854,12 @@ function openVisualSupportEditor({phase,item,phaseIndex,itemIndex,onApply}={}){
  };
  updateType();
  const renderedForm=document.querySelector('#overlay form');if(renderedForm){
-  renderedForm.supportTarget={phase,item};
+  renderedForm.supportTarget={phase,item,draft:CR().draftId?{draftId:CR().draftId,revision:Number(CR().revision)}:{}};
+  if(item&&graph&&oldPlan?.type!=='FUNCTION_GRAPH')UI.graph.suggest(renderedForm,item);
+  UI.graph.update(renderedForm);
+  if(renderedForm.elements.supportType.value==='FUNCTION_GRAPH')renderSupportPreviewFromForm(renderedForm);
   const changed=()=>{if(renderedForm.supportAiProposal){renderedForm.supportAiProposal=null;renderedForm.querySelector('.support-ai-proposal').innerHTML='<p role="status">El apoyo cambió. Solicita una nueva propuesta para usar el contexto actualizado.</p>'}renderSupportPreviewFromForm(renderedForm)};
-  renderedForm.addEventListener('input',changed);renderedForm.addEventListener('change',()=>{updateType();changed()});
+  renderedForm.addEventListener('input',changed);renderedForm.addEventListener('change',event=>{updateType();UI.graph.update(renderedForm,event.target);changed()});
  }
 }
 App.act('crSupportTemplate',el=>{
@@ -2822,9 +2870,11 @@ function visualSupportContext(form){
  const {phase,item}=form.supportTarget||{},d=UI.formData(form),c=CR(),clip=(value,max)=>String(value||'').trim().slice(0,max);
  const selectedIds=[...form.querySelectorAll('input[name="questionIds"]:checked')].map(el=>el.value);
  const selected=item?[item]:(phase?.items||[]).filter(row=>selectedIds.includes(row.id));
- return {title:clip(c.title,180),objective:clip(c.cfg.objective,500),visualSupport:{
+ const graph=d.supportType==='FUNCTION_GRAPH';
+ return {language:c.cfg.language||c.cfg.lang||'es',title:clip(c.title,180),objective:clip(c.cfg.objective,500),visualSupport:{
+  ...(graph?{panelCount:Number(d.graphCount),currentGraph:UI.graph.read(d),targetPanel:d.graphCount==='2'?d.graphTarget:null}:{}),
   scope:item?'QUESTION':'PHASE',type:d.supportType||'TABLE',phase:{name:clip(phase?.name,120),learningGoal:clip(phase?.learningGoal,200)},
-  selectedQuestions:selected.slice(0,8).map(row=>({id:clip(row.id,80),text:clip(row.question||row.q||row.prompt,280),scenario:clip(row.scenario,180),learningPurpose:clip(row.learningPurpose,80),expectedEvidence:clip(row.expectedEvidence,100)})),
+  selectedQuestions:(graph?selected:selected.slice(0,8)).map(row=>({id:clip(row.id,80),text:clip(row.question||row.q||row.prompt,graph?Infinity:280),scenario:clip(row.scenario,graph?Infinity:180),learningPurpose:clip(row.learningPurpose,80),expectedEvidence:clip(row.expectedEvidence,100)})),
   current:{title:clip(d.supportTitle,120),content:clip(d.supportContent,500),rows:String(d.supportRows||'').split('\n').filter(x=>x.trim()).slice(0,8).map(x=>clip(x,60)),columns:String(d.supportColumns||'').split(',').filter(x=>x.trim()).slice(0,6).map(x=>clip(x,40)),altText:clip(d.supportAltText,180)}
  }};
 }
@@ -2837,39 +2887,69 @@ App.act('crSupportGenerate',async el=>{
  const form=el.closest('form');if(!form||form.supportAiBusy)return;
  const c=CR(),subjectId=sectionSubject(),context=visualSupportContext(form),slot=form.querySelector('.support-ai-proposal');
  if(!subjectId){UI.toast('Selecciona la sección y asignatura antes de solicitar una propuesta con IA.','err');return}
+ if(context.visualSupport.targetPanel&&supportPlanFromForm(UI.formData(form)).error){supportAiFailure(form,'Completa ambas gráficas antes de pedir que se conserve una.');return}
  if(context.visualSupport.type==='NONE'||!context.visualSupport.selectedQuestions.length){supportAiFailure(form,'Selecciona un tipo de recurso y al menos una pregunta para contextualizar el apoyo.');return}
  const stamp=visualSupportStamp(form),generateButton=form.querySelector('[data-act="crSupportGenerate"]');
  form.supportAiBusy=true;form.supportAiProposal=null;generateButton.disabled=true;generateButton.textContent='Generando…';
  slot.innerHTML='<p role="status">Daniela está preparando el apoyo para las preguntas seleccionadas…</p>';
  try{
-  const payload={subjectId,questionId:'visualStyle',action:'EXAMPLE',message:'Propón la orientación de uso editable de este apoyo visual para las preguntas seleccionadas. Usa los campos actuales. Pon solo el contenido para el estudiante en suggestedValue, sin revelar soluciones.',requestId:globalThis.crypto?.randomUUID?.()||`support-${Date.now()}`,currentDraft:context,knowledgeSourceIds:(c.cfg.knowledgeSourceIds||[]).slice(0,12)};
+  const payload={subjectId,questionId:'visualStyle',action:'EXAMPLE',message:context.visualSupport.type==='FUNCTION_GRAPH'?'Propón la gráfica de la pregunta, con su escala, símbolos, datos y descripción. Indica los supuestos para revisión del docente.':'Propón la orientación de uso editable de este apoyo visual para las preguntas seleccionadas. Usa los campos actuales. Pon solo el contenido para el estudiante en suggestedValue, sin revelar soluciones.',requestId:globalThis.crypto?.randomUUID?.()||`support-${Date.now()}`,currentDraft:context,knowledgeSourceIds:(c.cfg.knowledgeSourceIds||[]).slice(0,12)};
   if(c.draftId){payload.draftId=c.draftId;payload.expectedRevision=Number(c.revision)}
   const result=await App.api.post('/api/v1/authoring/turn',payload,{timeout:45000});
   if(!form.isConnected)return;
   if(stamp!==visualSupportStamp(form)){supportAiFailure(form,'El apoyo cambió durante la generación. Reintenta para usar el contexto actualizado.');return}
+  if(context.visualSupport.type==='FUNCTION_GRAPH'){
+   if(result.source!=='llm'||!result.graph){supportAiFailure(form,result.reply);return}
+   const preview=await UI.graph.preview(form,{graph:result.graph},context.language);
+   if(!form.isConnected||stamp!==visualSupportStamp(form))return;
+   form.supportAiProposal={graph:result.graph,stamp};
+   slot.innerHTML=`<div class="callout info" style="display:block"><b>Propuesta para revisar</b><p>${e(result.reply)}</p>${(result.assumptions||[]).map(s=>`<p>${e(s)}</p>`).join('')}${preview}<button type="button" class="btn sm pri" data-act="crSupportUseAi">Usar propuesta y editar</button></div>`;
+   return;
+  }
   const value=typeof result.suggestedValue==='string'?result.suggestedValue.trim():'';
   if(result.source!=='llm'||result.questionId!=='visualStyle'||!['EXAMPLE','ANSWER_CANDIDATE'].includes(result.intent)||!value||value.length>1000){supportAiFailure(form,result.reply);return}
   form.supportAiProposal={value,stamp};
   slot.innerHTML=`<div class="callout ok" style="display:block"><b>Propuesta de IA para revisar</b><p style="white-space:pre-wrap">${e(value)}</p><button type="button" class="btn sm sec" data-act="crSupportUseAi">Insertar en el contenido</button><details><summary>Explicación para el docente</summary><p>${e(result.reply||'')}</p></details></div>`;
  }catch(error){if(form.isConnected)supportAiFailure(form,error.message||'No se pudo consultar la IA.');}
- finally{form.supportAiBusy=false;if(generateButton.isConnected){generateButton.disabled=false;generateButton.textContent='Proponer con IA'}}
+ finally{form.supportAiBusy=false;if(generateButton.isConnected){generateButton.disabled=false;generateButton.textContent=form.elements.supportType.value==='FUNCTION_GRAPH'?'Proponer gráfica con IA':'Proponer con IA'}}
 });
 App.act('crSupportUseAi',el=>{
  const form=el.closest('form'),textarea=form?.elements.supportContent,proposal=form?.supportAiProposal;
  if(!textarea||!proposal)return;
  if(proposal.stamp!==visualSupportStamp(form)){supportAiFailure(form,'El apoyo cambió. Solicita una nueva propuesta.');return}
+ if(proposal.graph){
+  form.supportAiProposal=null;
+  form.querySelector('.graph-builder').innerHTML=UI.graph.fields(proposal.graph);
+  form.querySelector('.support-ai-proposal').innerHTML='<p role="status">Revisa los parámetros y aplica la gráfica al borrador.</p>';
+  form.elements.graphCount.dispatchEvent(new Event('input',{bubbles:true}));
+  return;
+ }
  form.supportAiProposal=null;textarea.value=[textarea.value.trim(),proposal.value].filter(Boolean).join('\n\n');
  textarea.dispatchEvent(new Event('input',{bubbles:true}));
  form.querySelector('.support-ai-proposal').innerHTML='<p role="status">Propuesta insertada para editar. Aplica al borrador cuando termines de revisarla.</p>';
 });
-App.act('crSupportTypeChanged',el=>{const form=el.closest('form'),rows=form?.elements.supportRows?.closest('.field'),cols=form?.elements.supportColumns?.closest('.field');if(rows)rows.querySelector('label').textContent=el.value==='SEQUENCE'?'Pasos sugeridos (uno por línea)':el.value==='ANALOGOUS_EXAMPLE'?'Partes del ejemplo (una por línea)':'Filas, pasos o partes (una por línea)';if(cols)cols.hidden=el.value!=='TABLE';renderSupportPreviewFromForm(form)});
+App.act('crSupportTypeChanged',el=>{const form=el.closest('form'),rows=form?.elements.supportRows?.closest('.field'),cols=form?.elements.supportColumns?.closest('.field');if(rows)rows.querySelector('label').textContent=el.value==='SEQUENCE'?'Pasos sugeridos (uno por línea)':el.value==='ANALOGOUS_EXAMPLE'?'Partes del ejemplo (una por línea)':'Filas, pasos o partes (una por línea)';if(cols)cols.hidden=el.value!=='TABLE';UI.graph.update(form,el);renderSupportPreviewFromForm(form)});
 App.act('crSupportModeChanged',el=>{const section=el.closest('form')?.querySelector('.support-custom-fields');if(section)section.hidden=el.value!=='CUSTOM';});
 function phaseContextLabel(item){for(const [pi,phase] of (CR().cfg.phases||[]).entries()){const ii=(phase.items||[]).indexOf(item);if(ii>=0)return `Fase ${pi+1}: ${phase.name||'Fase'} · Pregunta ${ii+1}`}return 'Pregunta del taller'}
 function pruneWorkshopContextDependencies(config){
  const ordered=(config?.phases||[]).flatMap(phase=>phase.items||[]),positions=new Map(ordered.map((item,index)=>[String(item.id||''),index]));
  ordered.forEach((item,index)=>{if(!Array.isArray(item.contextDependencyIds))return;item.contextDependencyIds=item.contextDependencyIds.filter(id=>positions.has(String(id))&&positions.get(String(id))<index)});
 }
-function renderSupportPreviewFromForm(form){const slot=form?.querySelector('.support-editor-preview');if(!slot)return;const d=UI.formData(form),plan=supportPlanFromForm(d);slot.outerHTML=supportPreview(plan.error?{type:'NONE'}:plan)}
+function renderSupportPreviewFromForm(form){
+ const slot=form?.querySelector('.support-editor-preview');if(!slot)return;
+ clearTimeout(form.graphPreviewTimer);
+ const plan=supportPlanFromForm(UI.formData(form)),version=form.previewVersion=(form.previewVersion||0)+1;
+ if(plan.error){slot.textContent=plan.error;return}
+ if(plan.type!=='FUNCTION_GRAPH'){slot.outerHTML=supportPreview(plan);return}
+ slot.textContent='Preparando vista previa…';
+ form.graphPreviewTimer=setTimeout(async()=>{
+  if(!form.isConnected)return;
+  try{
+   const html=await UI.graph.preview(form,plan,CR()?.cfg?.language);
+   if(version===form.previewVersion)slot.innerHTML=html;
+  }catch(error){if(version===form.previewVersion)slot.textContent=error.message||'Revisa los parámetros de la gráfica.'}
+ },250);
+}
 function openAssessmentEditor(item,proposal){
  let spec=structuredClone(proposal||item.assessmentSpec||item.assessmentSpecNeedsReview?.spec||{});const legacy=spec.version!==3&&spec.version!==4;
  const allItems=(CR().cfg.phases||[]).flatMap((phase,phaseIndex)=>(phase.items||[]).map((row,itemIndex)=>({item:row,phaseIndex,itemIndex})));
@@ -3138,7 +3218,7 @@ function openAssessmentEditor(item,proposal){
      ...(spec.supportPlan?{supportPlan:spec.supportPlan}:{}),...(spec.supportPlanMode?{supportPlanMode:spec.supportPlanMode}:{})};
     if(next.responseType==='CHOICE_WITH_REASON')next.options=(d.options||'').split(',').map(x=>x.trim()).filter(Boolean);
     if(next.responseType==='STRUCTURED_ROWS')next.responseFormat={rows:(d.rows||'').split('\n').map(x=>x.trim()).filter(Boolean),columns:(d.columns||'').split(',').map(x=>x.trim()).filter(Boolean)};
-    App.ui.modal.dirty=false;App.mutate(()=>{item.assessmentSpec=next;item.contextDependencyIds=[...contextDependencyIds];if(planEnabled&&activityPlan){item.activityPlan=structuredClone(activityPlan);item.learningPurpose=activityPlan.purpose;item.cognitiveOperation=activityPlan.cognitiveOperation;item.expectedEvidence=activityPlan.evidenceUnits.map(unit=>unit.description).join('; ');item.scenario=activityScenario;item.curriculum={...(item.curriculum||{}),...(activityPlan.curriculum||{}),criterionIds:[...activityPlan.criterionIds]}}if(spec.supportPlanMode==='CUSTOM'&&spec.supportPlan){item.supportPlanMode='CUSTOM';item.supportPlan=spec.supportPlan}else if(spec.supportPlanMode){item.supportPlanMode=spec.supportPlanMode;delete item.supportPlan}delete item.assessmentSpecNeedsReview;
+    App.ui.modal.dirty=false;App.mutate(()=>{item.assessmentSpec=next;item.contextDependencyIds=[...contextDependencyIds];if(planEnabled&&activityPlan){item.activityPlan=structuredClone(activityPlan);item.learningPurpose=activityPlan.purpose;item.cognitiveOperation=activityPlan.cognitiveOperation;item.expectedEvidence=activityPlan.evidenceUnits.map(unit=>unit.description).join('; ');item.scenario=activityScenario;item.curriculum={...(item.curriculum||{}),...(activityPlan.curriculum||{}),criterionIds:[...activityPlan.criterionIds]}}if(spec.supportPlanMode==='CUSTOM'&&spec.supportPlan){item.supportPlanMode='CUSTOM';item.supportPlan=spec.supportPlan}else if(spec.supportPlanMode){item.supportPlanMode=spec.supportPlanMode;delete item.supportPlan}delete next.supportPlan;delete next.supportPlanMode;delete item.assessmentSpecNeedsReview;
       const cfg=CR().cfg,allActivities=(cfg.phases||[]).flatMap(phase=>phase.items||[]);if(allActivities.length&&allActivities.every(row=>row.activityPlan?.activityId&&row.activityPlan?.purpose&&row.activityPlan?.cognitiveOperation&&row.activityPlan?.evidenceUnits?.length&&row.activityPlan?.criterionIds?.length))cfg.pedagogicalDesignVersion=Math.max(Number(cfg.pedagogicalDesignVersion)||1,allActivities.every(row=>row.activityPlan?.responseDemand&&row.activityPlan?.preparation)?2:1);
       cfg.pedagogicalReview={version:1,status:'NEEDS_REVIEW',issues:[{severity:'WARN',code:'TEACHER_ACTIVITY_PLAN_EDITED',path:`phases.${phaseContextLabel(item)}`,message:'La ficha, la consigna o su evaluación cambió después de la revisión. Confirma que las evidencias solicitadas y los criterios locales siguen alineados.',action:'Revisa la coherencia del candidato antes de publicar'}]};
     });
@@ -3193,7 +3273,7 @@ App.act('crItemAttempts',el=>{
 App.act('crItemSupport',el=>{
  const pi=Number(el.dataset.pi),ii=Number(el.dataset.ii),phase=CR().cfg.phases?.[pi],item=phase?.items?.[ii];if(!phase||!item)return;
  if(!item.id){item.id=`visual_${pi}_${ii}_${Date.now().toString(36)}`;App.ui.f.crDirty=true}
- openVisualSupportEditor({phase,item,phaseIndex:pi,itemIndex:ii});
+ openVisualSupportEditor({phase,item,phaseIndex:pi,itemIndex:ii,graph:el.dataset.graph==='1'});
 });
 App.act('crPhaseSupport',el=>{
  const pi=Number(el.dataset.pi),phase=CR().cfg.phases?.[pi];if(!phase)return;
