@@ -114,11 +114,15 @@ window.UI={
  },
  focusActiveWorkshopQuestion(chat){
   const stageWidth=document.getElementById('stage')?.getBoundingClientRect().width||innerWidth;
-  if(!chat||chat.dataset.scrollMode==='reading'||stageWidth>860)return;
-  const question=chat.querySelector('[data-current-question="1"]');
+  if(!chat||chat.dataset.scrollMode==='reading')return;
+  const graph=chat.querySelector('.function-material, [data-act="sesRevealGraph"]');
+  if(!graph&&stageWidth>860)return;
+  const question=graph?.closest('.msg')||chat.querySelector('[data-current-question="1"]');
+  if(graph&&question?.nextElementSibling)return;
   if(!question||question.getBoundingClientRect().height<=chat.clientHeight)return;
   const chatTop=chat.getBoundingClientRect().top;
-  const questionTop=question.getBoundingClientRect().top-chatTop+chat.scrollTop;
+  const anchor=graph&&question.querySelector('.workshop-message-body')||question;
+  const questionTop=anchor.getBoundingClientRect().top-chatTop+chat.scrollTop;
   chat.scrollTop=Math.max(0,questionTop-4);
   chat.dataset.scrollMode='reading';
  },
