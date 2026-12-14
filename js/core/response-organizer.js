@@ -84,9 +84,10 @@
   });
  });
 
- UI.questionSupport=({plan})=>{
+ UI.questionSupport=({plan,language='es'})=>{
   if(!plan||!plan.type||plan.type==='NONE')return '';
   if(plan.usage!=='REQUIRED_INPUT'&&plan.trigger==='WHEN_STUCK'&&!((plan.diagnosis?.requirements||[]).some(row=>row.status!=='MET')))return '';
+  if(plan.type==='FUNCTION_GRAPH')return UI.graph.render(plan,language);
   const open=plan.usage==='REQUIRED_INPUT'||plan.trigger==='INITIAL'?'open':'';
   const title=plan.title||({TABLE:'Tabla de trabajo',SEQUENCE:'Secuencia de pasos',ANALOGOUS_EXAMPLE:'Ejemplo análogo',RESPONSE_ORGANIZER:'Organiza tu respuesta'}[plan.type]||'Apoyo');
   const rows=Array.isArray(plan.rows)?plan.rows:[],cols=Array.isArray(plan.columns)?plan.columns:[];

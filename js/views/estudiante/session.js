@@ -177,7 +177,7 @@ App.reg('estudiante','workshop',{
    const [result,sessionResult]=await Promise.all([App.api.get('/api/v1/student/assignments/'+encodeURIComponent(aid)),existing||App.api.get('/api/v1/tutor/sessions/'+encodeURIComponent(sessionId))]);
    const data=result.workshop,server=sessionResult.session;
    if(!data?.workshopId||!server)throw new Error('No fue posible cargar el taller y su sesión.');
-   const config={title:data.title,objective:data.objective||'',phases:(data.phases||[]).map(phase=>({...phase,items:(phase.items||[]).map(item=>({...item,q:item.question,hints:item.unlockedHints||[]}))}))};
+   const config={language:data.language||'es',title:data.title,objective:data.objective||'',phases:(data.phases||[]).map(phase=>({...phase,items:(phase.items||[]).map(item=>({...item,q:item.question,hints:item.unlockedHints||[]}))}))};
    const flat=App.tutor.flat(config),index=flat.findIndex(x=>x.pi===server.currentPhaseIndex&&x.ii===server.currentItemIndex);
    const session={id:server.id,studentId:server.studentId,assignmentId:aid,v:server.workshopVersionNumber,status:server.status==='COMPLETED'?'Completada':server.status==='PAUSED'?'Pausada':'En curso',cur:index>=0?index:flat.length,curItem:server.currentItemIndex||0,tA:server.totalAttempts||0,tH:server.totalHints||0,hints:server.hintsCount||0,hintsCount:server.hintsCount||0,wrong:server.attemptsCount||0,answers:[],startedAt:server.startedAt,last:server.lastActivityAt,log:(server.log||[]).map(m=>({r:['ai','assistant'].includes(m.role)?'ai':['me','student'].includes(m.role)?'me':m.role==='hint'?'hint':'sys',t:m.text??m.content??'',messageType:m.messageType||m.type||null,assessmentStatus:m.assessmentStatus||null,publicRules:m.publicRules||null,itemId:m.itemId||null,phaseIndex:Number.isInteger(m.phaseIndex)?m.phaseIndex:null,itemIndex:Number.isInteger(m.itemIndex)?m.itemIndex:null,isFeedback:(m.messageType||m.type)==='FEEDBACK'||m.isFeedback===true,isQuestion:m.messageType==='QUESTION'||m.isQuestion===true,isWelcome:['WELCOME','GREETING'].includes(m.messageType||m.type)||m.isWelcome===true,at:m.timestamp||m.at||Date.now()}))};
    Object.assign(session,publicProgress(server));
@@ -252,8 +252,17 @@ App.reg('estudiante','workshop',{
  const caseSelections=App.ui.workshopCaseSelection||(App.ui.workshopCaseSelection={});
  const selectedCaseId=caseSelections[caseStateKey]||activeCase?.id||'';
  const tabId=canvasTabId(aid,ses.v);
- const defaultRightTab=curItem&&curItem.visual?'vis':contexts.hasCases?'cases':'guide';
+ const graph=curSupportPlan?.type==='FUNCTION_GRAPH';
+ const graphError=curItem?.materialUnavailable||(graph&&!UI.graph.valid(curSupportPlan.scene));
+ const graphHtml=graphError?'<p role="alert">No se pudo cargar la gráfica. Recarga la página o avisa al docente. Tu intento no se descontará.</p>':graph?UI.questionSupport({plan:{...curSupportPlan,diagnosis:currentResult?.diagnosis},language:cfg.language||cfg.lang}):'';
+ const requiredGraph=graphHtml&&curSupportPlan?.usage==='REQUIRED_INPUT';
+ const graphKey=`${ses.id}:${ses.cur}`;
+ if(requiredGraph&&App.ui.activeGraphKey!==graphKey)App.ui.tab[tabId]='vis';
+ App.ui.activeGraphKey=graphKey;
+ const defaultRightTab=graphHtml||curItem&&curItem.visual?'vis':contexts.hasCases?'cases':'guide';
  let rightTab=UI.tabOf(tabId,defaultRightTab);
+ const graphInCanvas=graphHtml&&!rightCollapsed&&rightTab==='vis'&&window.innerWidth>860;
+ const graphZoom=graphHtml&&!graphError?`<button type="button" class="ws-tbtn" data-act="sesZoomVisual" data-aid="${e(aid)}">Ampliar gráfica</button>`:'';
  const rightTabs=[
   {k:'vis',l:'📊 Recurso Visual'},
   ...(contexts.hasCases?[{k:'cases',l:'🗂️ Casos'}]:[]),
@@ -386,7 +395,7 @@ App.reg('estudiante','workshop',{
    ?`<div><button type="button" class="ev-inline-pill" data-act="sesOpenEvTab" data-aid="${e(aid)}" title="Ver detalle en la pestaña de Evidencias">🏅 Evidencia registrada en ${e(linkedEv.activity)} · ${linkedEv.ai&&linkedEv.ai.independenceMode==='INDEPENDENT'?'Logro Independiente':'Logro Asistido'} · Propuesta IA: <b>${linkedEv.ai&&linkedEv.ai.suggestedScore!=null?linkedEv.ai.suggestedScore:'—'}/5.0</b> →</button></div>`
    :'';
 
-  return `<div class="msg ai${isQ&&!isFb?' question-active':''}"${isQ&&!isFb?' data-current-question="1"':''} style="${bubbleStyle}">${headHtml}${caseHtml}<div class="workshop-message-body">${bodyHtml}</div>${welcomeRulesHtml}${mathAuditHtml}${visHtml}${evHtml}</div>`;
+  return `<div class="msg ai${isQ&&!isFb?' question-active':''}"${isQ&&!isFb?' data-current-question="1"':''} style="${bubbleStyle}">${headHtml}${caseHtml}${isActiveQuestion&&!graphInCanvas?graphHtml:''}<div class="workshop-message-body">${bodyHtml}</div>${welcomeRulesHtml}${mathAuditHtml}${visHtml}${evHtml}</div>`;
  };
 
  /* Preparación del Compositor de Respuesta (Modo Por Puntos vs. Modo Multilínea Libre) */
@@ -422,7 +431,7 @@ App.reg('estudiante','workshop',{
         }).join('')}</div>`
       :`<textarea id="ses-in" class="ans-free-ta workshop-answer-textarea${App.ui.sesEditorExpanded?' is-expanded':''}" rows="2" aria-label="Tu respuesta" data-in="sesFreeIn" data-key="${e(curDraftKey)}" data-submit-shortcut="sesSend" data-aid="${aid}" placeholder="Escribe tu respuesta. Enter añade una fila; Ctrl+Enter envía." ${tp?'disabled':''}>${e(freeDraft)}</textarea>`}
      <div class="workshop-answer-context"><span aria-label="Tu respuesta para ${e(curPhaseName)}">✍️ <b><span class="workshop-answer-caption">Tu respuesta para </span>${e(curPhaseName)}</b></span><span class="workshop-answer-context-actions"><button type="button" class="ws-tbtn workshop-show-question" data-act="sesShowQuestion" data-phase="${e(curPhaseName)}" data-question="${e(curItem?.q||'')}">📌 Ver pregunta</button>${curItem&&curItem.visual?`<button type="button" class="ws-tbtn" data-act="sesZoomVisual" data-aid="${aid}">🔍 Apoyo visual</button>`:''}${!hasMultiParts||ansMode==='free'?`<button type="button" class="chip" data-act="sesToggleEditor" aria-expanded="${!!App.ui.sesEditorExpanded}" aria-label="${App.ui.sesEditorExpanded?'Reducir':'Ampliar'} el editor de respuesta">${App.ui.sesEditorExpanded?'Reducir':'Ampliar'}</button>`:''}</span></div>
-     ${curSupportPlan?.usage==='REQUIRED_INPUT'||questionHelp&&!['TABLE','RESPONSE_ORGANIZER'].includes(curSupportPlan?.type)?UI.questionSupport({plan:curSupportPlan?{...curSupportPlan,diagnosis:currentResult?.diagnosis}:null}):''}
+     ${graphHtml?graphZoom:graph?'':curSupportPlan?.usage==='REQUIRED_INPUT'||questionHelp&&!['TABLE','RESPONSE_ORGANIZER'].includes(curSupportPlan?.type)?UI.questionSupport({plan:curSupportPlan?{...curSupportPlan,diagnosis:currentResult?.diagnosis}:null}):''}
      ${questionHelp?UI.responseOrganizer({key:draftKey(ses),diagnosis:currentResult?.diagnosis,format:currentResult?.responseFormat,supportPlan:{...(curSupportPlan||{}),diagnosis:currentResult?.diagnosis},question:curItem?.q,action:'sesOrganize',aid,itemId:curItem?.id||currentResult?.itemId,context:`${ses.id}:${currentResult?.itemId||''}:${ses.cur}`,isContextActive:()=>{const live=S().sessions.find(row=>row.id===ses.id),item=live&&App.tutor.flat(cfg)[live.cur]?.item;return App.parse().param===aid&&!!item&&item.id===(curItem?.id||currentResult?.itemId)},disabled:tp}):''}
      ${turnError?`<div class="callout err" role="alert" data-testid="session-turn-error"><div><b>${ses.turnPending?'Resultado pendiente de confirmar':'No se pudo procesar la respuesta'}</b><p>${e(turnError)} Tu texto se conserva.${ses.turnPending?' Consulta el resultado guardado antes de enviar otra respuesta.':' Puedes volver a intentarlo.'}</p>${ses.turnPending?UI.btn('Recuperar resultado','sesRecoverTurn',{kind:'sec',size:'sm',data:{aid}}):''}</div></div>`:''}
      <div class="row" style="margin-top:8px">
@@ -431,12 +440,13 @@ App.reg('estudiante','workshop',{
        ${questionHelp?`<button class="chip" data-act="sesClarify" data-aid="${aid}" ${permitted('CLARIFY_STATEMENT')?'':'disabled'}><span class="only-wide">Aclarar el enunciado</span><span class="only-narrow">Aclarar</span></button>`:`<button class="chip" data-act="sesQuick" data-aid="${aid}" data-k="idk"><span class="only-wide">❓ No sé cómo seguir</span><span class="only-narrow">❓ No sé</span></button>`}
       </div>
       <span class="sp"></span>
-      ${UI.btn('Enviar respuesta','sesSend',{icon:'send',data:{aid},disabled:questionHelp?!permitted('SUBMIT_ANSWER'):tp||ses.status==='Pausada'})}
+      ${UI.btn('Enviar respuesta','sesSend',{icon:'send',data:{aid},disabled:graphError||(questionHelp?!permitted('SUBMIT_ANSWER'):tp||ses.status==='Pausada')})}
      </div>
     </div>`;
 
  /* Panel Derecho Organizado en 3 Pestañas Limpias (sin doble scroll vertical) */
- const rightVisualPane=curItem&&curItem.visual
+ const requiredMaterial=curSupportPlan?.usage==='REQUIRED_INPUT'&&!graph?UI.questionSupport({plan:curSupportPlan,language:cfg.language||cfg.lang}):'';
+ const rightVisualPane=graphHtml?(graphInCanvas?graphHtml+graphZoom:'La gráfica está junto a la pregunta.'):requiredMaterial?requiredMaterial:curItem&&curItem.visual
   ?`<div class="sticky-q-bar">
      <div class="row" style="margin-bottom:4px"><b style="color:#1d4ed8">📌 Pregunta activa que estás respondiendo (${e(curPhaseName)}):</b><span class="sp"></span><button type="button" class="btn sec sm" data-act="sesZoomVisual" data-aid="${aid}">🔍 Pantalla completa</button></div>
      ${hasMultiParts
@@ -444,7 +454,7 @@ App.reg('estudiante','workshop',{
       :`<div>${e(curItem.q)}</div>`}
     </div>
     <div id="ses-right-vis" style="font-size:13px;overflow-x:auto">${U.renderVisualSafe(curItem.visual)}</div>`
-  :UI.empty('Esta fase no requiere tabla o gráfico adicional; puedes consultar tu guía o evidencias en las pestañas superiores.','file');
+  :UI.empty('No hay material visual disponible en esta pregunta.','file');
 
  const rightCasePane=contexts.hasCases?`<section class="workshop-cases" aria-label="Casos y contextos trabajados">
   ${done?`<div class="callout info workshop-cases-status"><div><b>Taller completado</b><p>Puedes volver a consultar los contextos que acompañaron las preguntas.</p></div></div>`:activeCase?`<article class="workshop-case-card is-current" data-testid="active-workshop-case" data-active-case-id="${e(activeCase.id)}"><div class="workshop-case-heading"><span class="tag ok">En uso ahora</span><b>${e(activeCase.references[activeCase.references.length-1]?.label||curPhaseName)}</b></div><div class="workshop-case-text">${e(activeCase.text)}</div><small>Contexto asociado a: ${activeCase.references.map(ref=>e(ref.label)).join(' · ')}</small></article>`:''}
@@ -710,6 +720,12 @@ App.act('sesZoomVisual',el=>{
  const {ses,cfg}=pack,fl=App.tutor.flat(cfg),done=ses.status==='Completada'||ses.cur>=fl.length;
  const curStep=fl[Math.min(ses.cur,fl.length-1)];
  const idx=el.dataset.idx!=null?parseInt(el.dataset.idx,10):-1;
+ const support=curStep?.item?.supportPlan;
+ if(idx===-1&&support?.type==='FUNCTION_GRAPH'){
+  const content=UI.questionSupport({plan:{...support,diagnosis:ses.currentItemResult?.diagnosis},language:cfg.language||cfg.lang});
+  if(content)UI.modal({xwide:true,title:'Gráfica de la pregunta',submit:null,cancelLabel:'Cerrar visor',body:`<p>${e(curStep.item.q)}</p>${content}`});
+  return;
+ }
  const msgVis=idx>=0&&ses.log[idx]?ses.log[idx].visual:null;
  const vis=msgVis||(curStep&&curStep.item.visual)||'';
  const qText=(idx>=0&&ses.log[idx]&&ses.log[idx].isQuestion)?ses.log[idx].t:(curStep?curStep.item.q:'');

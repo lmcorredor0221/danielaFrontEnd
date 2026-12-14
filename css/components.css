@@ -535,3 +535,17 @@ body.help-mode .hbadge{opacity:1;color:var(--brand-600);font-weight:700}
 @media(max-width:760px){.cohort-gauss-controls{grid-template-columns:minmax(0,1fr)}.cohort-gauss-help{grid-column:auto}.cohort-gauss-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:420px){.cohort-gauss-kpis{gap:8px}.cohort-gauss-kpis .card{min-width:0;padding:10px}.cohort-gauss-kpis .kpi .v{font-size:20px}.cohort-gauss-chart-card{padding:12px}}
 @media(prefers-reduced-motion:reduce){.cohort-gauss-chart-scroll{scroll-behavior:auto}}
+
+/* Shared function resources */
+.graph-edit-panels,.function-panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px}
+.graph-card,.function-panel{margin:0;min-width:0;border:1px solid #d1dced;border-radius:12px;background:#fff;padding:12px;color:#203451}
+.graph-card legend,.function-panel figcaption,.function-material>summary{font-weight:650;color:#1e438b}
+.graph-card label,.graph-builder>label{display:grid;gap:4px;min-width:0;margin:6px 0;font-size:13px}
+.graph-card input,.graph-card select,.graph-card textarea{min-width:0;width:100%;padding:7px}
+.graph-numbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(65px,1fr));gap:6px}
+.function-material{background:#f4f8ff;border-radius:10px;margin:8px 0;padding:10px;font-size:14px;overflow-wrap:anywhere}
+.function-material summary{cursor:pointer}
+.function-panels{margin:8px 0}
+.function-panel svg{display:block;width:100%;max-height:480px;margin:auto}
+.function-panel details{font-size:13px}
+.graph-builder[hidden],.graph-card[hidden],.graph-part[hidden],.support-custom-fields [hidden]{display:none!important}
