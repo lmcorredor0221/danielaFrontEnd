@@ -1265,7 +1265,7 @@ function graphAction(it,pi,ii){
 function authoringSupportLabel(phase,item){
  const current=editorSupportPlan(phase,item),count=App.graphCount(item);
  if(count&&(current?.type!=='FUNCTION_GRAPH'||current.usage!=='REQUIRED_INPUT'))return count===2?'Faltan las gráficas A y B':'Falta la gráfica de la pregunta';
- if(current?.type==='FUNCTION_GRAPH')return count===2&&current.graph?.panels?.length!==2?'Falta la gráfica B':(item.supportPlanMode==='CUSTOM'?'Gráfica configurada':'Gráfica heredada de la fase');
+ if(current?.type==='FUNCTION_GRAPH')return count===2&&current.graph?.panels?.length!==2?'Falta la gráfica B':(current===phase?.supportPlan?.plan?'Gráfica heredada de la fase':'Gráfica configurada');
  const spec=item?.assessmentSpec||{},mode=item?.supportPlanMode||item?.supportPlan?.mode||spec.supportPlanMode||(spec.supportPlan?(spec.supportPlan.type==='NONE'?'NONE':'CUSTOM'):'INHERIT');
  if(mode==='NONE'||item?.supportPlan?.type==='NONE'||spec.supportPlan?.type==='NONE')return 'Desactivado para esta pregunta';
  if(!['INHERIT','CUSTOM'].includes(mode))return 'Estado de apoyo no reconocido';
