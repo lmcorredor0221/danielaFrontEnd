@@ -3728,7 +3728,7 @@ function applyParsedCurriculum(parsed,fileName,analysis={},accepted=null){
    return `<div class="card" style="margin:8px 0;padding:10px" data-testid="document-review-field"><label><input type="checkbox" name="take_${index}" ${empty?'checked':''}> <b>${e(names[key]||key)}</b>${empty?' · vacío en el borrador':' · conservar valor actual si no lo seleccionas'}</label><details><summary>Comparar valor actual y propuesta completos</summary><b>Actual</b><pre style="white-space:pre-wrap;max-height:25vh;overflow:auto">${e(preview(before))}</pre><b>Documento</b><pre style="white-space:pre-wrap;max-height:40vh;overflow:auto">${e(preview(after))}</pre></details></div>`;
   }).join('');
   UI.modal({title:'Revisar propuesta del documento',wide:true,submit:'Aplicar campos seleccionados',
-   body:`<div class="callout info" data-testid="document-review-summary">El archivo «${e(fileName)}» ya quedó vinculado al borrador. Elige qué campos incorporar; ninguno sustituye tu trabajo hasta confirmar. Las respuestas privadas y la rúbrica requieren revisión antes de publicar.</div><label><input type="checkbox" name="selectSource" checked> Seleccionar este archivo como fuente del taller</label><div style="max-height:55vh;overflow:auto">${rows}</div>`,
+   body:`<div class="callout info" data-testid="document-review-summary">El archivo «${e(fileName)}» quedó guardado como evidencia de conversión. Elige qué campos incorporar y si el taller podrá usarlo como fuente; guarda el borrador para confirmar esa selección. Las respuestas privadas y la rúbrica requieren revisión antes de publicar.</div><label><input type="checkbox" name="selectSource" checked> Seleccionar este archivo como fuente del taller</label><div style="max-height:55vh;overflow:auto">${rows}</div>`,
    onSubmit:data=>{
     if(CR().draftId!==original.draftId||Number(CR().revision)!==Number(original.revision)||sectionSubject()!==sub){UI.toast('El borrador cambió; vuelve a abrir la propuesta documental.','warn');return false}
     const selected=proposed.filter((key,index)=>data[`take_${index}`]);
@@ -3768,7 +3768,7 @@ function applyParsedCurriculum(parsed,fileName,analysis={},accepted=null){
   c.log.push({r:'me',t:`📄 Documento cargado: ${fileName}`});
   const extraction=analysis.extractionMethod==='LLM'?'IA (LLM)':'reglas locales';
   const warnings=Array.isArray(analysis.warnings)?analysis.warnings.filter(Boolean):[];
-  const details=[`Extracción: ${extraction}.`,`${(parsed.phases||[]).length} fases y ${(parsed.rubricCriteria||[]).length} criterios propuestos.`,`La fuente «${fileName}» quedó vinculada.`];
+  const details=[`Extracción: ${extraction}.`,`${(parsed.phases||[]).length} fases y ${(parsed.rubricCriteria||[]).length} criterios propuestos.`,accepted.selectSource?`La fuente «${fileName}» se seleccionó en el editor; guarda el borrador para confirmar su uso.`:`La fuente «${fileName}» permanece solo como evidencia de conversión; no se seleccionó para el taller.`];
   if(unmatched.length)details.push(`Competencias del documento sin asociación automática: ${unmatched.join('; ')}. Selecciónalas o vincúlalas en el editor.`);
   if(warnings.length)details.push(`Avisos: ${warnings.join(' ')}`);
   if(analysis.extractionMethod!=='LLM')details.push('Revisa especialmente los campos inferidos; esta propuesta se completó con reglas locales y no con una respuesta LLM.');
@@ -3817,7 +3817,7 @@ async function handleCurriculumFile(file){
     const live=CR(),liveSectionId=live.sectionId||Q.sectionOfTeacher()?.id;
     if(liveSectionId!==importContext.sectionId||(live.draftId||null)!==importContext.draftId||Number(live.revision||0)!==importContext.revision||App.ui.f.crDirty||JSON.stringify({title:live.title,cfg:live.cfg})!==importContext.localContent){
      App.ui.typing=null;clearCreatorActionProgress();App.refresh();
-     UI.toast(`La guía quedó asociada al borrador de «${sub?.name||'la asignatura original'}», pero el editor cambió durante la importación. Vuelve a ese borrador para aplicar la propuesta.`,'warn');
+     UI.toast(`La guía quedó guardada como evidencia de conversión para «${sub?.name||'la asignatura original'}», pero el editor cambió durante la importación. Vuelve a ese borrador para aplicar la propuesta.`,'warn');
      return;
     }
     const selectedIds=Array.isArray(live.cfg.knowledgeSourceIds)?live.cfg.knowledgeSourceIds:[];
