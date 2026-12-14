@@ -1560,9 +1560,15 @@ function publishStep(c){
  const s=S(),cfg=c.cfg,my=Q.mySections(App.me('docente').id).filter(x=>x.subjectId===sectionSubject());
  if(!c.pub)c.pub={sectionId:c.sectionId||(my[0]&&my[0].id),weight:cfg.weight==null?20:cfg.weight,type:(cfg.weight===0?'Formativo':'Calificable'),evalMode:cfg.evalMode||'Híbrida',minConfidence:cfg.minConfidence||75,due:new Date(Date.now()+12096e5).toISOString().slice(0,10),notify:true};
  const p=c.pub,sec=Q.section(p.sectionId),cur=sec?Q.weightSum(sec.id):0,add=p.type==='Calificable'?+p.weight||0:0,tot=cur+add;
- const miss=[];if(!c.title)miss.push('título');if(!cfg.objective)miss.push('objetivo');if(!(cfg.exampleQ&&cfg.exampleA))miss.push('ejercicio ejemplo');
+ const miss=[];if(!c.title)miss.push('título');
+ if(cfg.creationMode==='MANUAL'){
+  if(!(cfg.phases||[]).some(phase=>(phase.items||[]).length))miss.push('al menos una pregunta');
+ }else{
+  if(!cfg.objective)miss.push('objetivo');
+  if(!(cfg.exampleQ&&cfg.exampleA))miss.push('ejercicio ejemplo');
+ }
  const welcome=cfg.pedagogicalWelcome;
- if(cfg.schemaVersion===2&&!welcome?.text)miss.push('bienvenida pedagógica generada');
+ if(cfg.schemaVersion===2&&!welcome?.text)miss.push('bienvenida pedagógica');
  const warn=App.cfgWarnings(cfg).filter(x=>x.k==='err');
  const reviewState=c.pedagogicalReviewState||(['IN_REVIEW','APPROVED'].includes(c.draftStatus)?'CURRENT':'MISSING');
  const reviewStatus=c.draftStatus==='APPROVED'&&reviewState==='CURRENT'
@@ -1571,8 +1577,8 @@ function publishStep(c){
   ?UI.callout('La revisión pedagógica está vigente. Prepara esta versión y decide después si la apruebas; aprobarla todavía no la publica.','ok')
   :reviewState==='CURRENT'?UI.callout('La revisión pedagógica está vigente. Prepara la versión para comprobar los requisitos antes de aprobarla.','info')
   :reviewState==='PARTIAL'?UI.callout('Revisión parcial: se revisaron el fragmento y sus dependencias. Corrige las preguntas pendientes y ejecuta la revisión global; la publicación sigue bloqueada.','warn')
-  :reviewState==='STALE'?UI.callout('Hay cambios desde la última revisión. Guarda el borrador y ejecuta «Revisar coherencia con IA» antes de publicar.','warn')
-  :UI.callout('Primero guarda el borrador y ejecuta «Revisar coherencia con IA». Esa revisión es explícita; publicar no genera ni revisa contenido con IA.','info');
+  :reviewState==='STALE'?UI.callout('Hay cambios desde la última revisión. Guarda y revisa de nuevo antes de publicar.','warn')
+  :UI.callout('Guarda el borrador y revisa el contenido con IA o mediante revisión docente. Ninguna de las dos vías publica automáticamente.','info');
  const preparedFor=c.publicationPreparedFor;
  const preparedMatches=!App.ui.f.crDirty&&c.draftStatus==='IN_REVIEW'&&reviewState==='CURRENT'&&!!c.contentHash
   &&Number(preparedFor?.revision)===Number(c.revision)&&preparedFor?.contentHash===c.contentHash;
@@ -1596,12 +1602,12 @@ function publishStep(c){
   <div class="grid g2">${UI.field('Modo de evaluación',UI.sel('evalMode',[['Híbrida','Híbrida'],['Automática','Automática'],['Manual','Manual']],p.evalMode||'Híbrida',{bind:'creator.pub.evalMode'}))}${UI.field('Fecha límite',UI.input('due',p.due,{type:'date',bind:'creator.pub.due'}))}</div>
   <label class="check"><input type="checkbox" ${p.notify?'checked':''} data-bind="creator.pub.notify"> Notificar a los estudiantes al publicar</label>
   <hr><p>Después de publicar, asigna el corte y revisa los pesos en «Pesos de talleres». Cada corte con talleres debe sumar 100 % en su componente de talleres.</p>`)}</div>
-  <div>${UI.card('Bienvenida pedagógica de Daniela',`${welcome?.text?`<p class="mut">Preparada con proveedor ${e(welcome.provider||'—')} · ${e(welcome.model||'—')} · ${welcome.editedByTeacher?'editada por el docente':'editable antes de revisar'}.</p><label class="field"><span>Mensaje que verá el estudiante</span><textarea class="in" rows="6" data-in="crWelcomeEdit" aria-label="Bienvenida pedagógica">${e(welcome.text)}</textarea></label>`:`<p class="mut">Genera una bienvenida breve con el objetivo y las reglas verificadas. Se almacenará en la versión del taller y se reutilizará al iniciar cada sesión, sin llamadas adicionales al LLM.</p>`}${App.ui.f.crDirty?UI.callout('Hay cambios sin guardar. Al guardar, una bienvenida que ya no corresponda al objetivo o a las reglas se invalidará y habrá que generarla de nuevo.','warn'):''}${UI.btn(welcome?'Actualizar bienvenida con IA':'Generar bienvenida con IA','crGenerateWelcome',{kind:'sec',icon:'spark',dis:App.ui.f.crSending})}`)}
+  <div>${UI.card('Bienvenida pedagógica de Daniela',`${welcome?.text?`<p class="mut">Preparada con proveedor ${e(welcome.provider||'—')} · ${e(welcome.model||'—')} · ${welcome.editedByTeacher?'editada por el docente':'editable antes de revisar'}.</p><label class="field"><span>Mensaje que verá el estudiante</span><textarea class="in" rows="6" data-in="crWelcomeEdit" aria-label="Bienvenida pedagógica">${e(welcome.text)}</textarea></label>`:`<p class="mut">Genera una bienvenida breve con el objetivo y las reglas verificadas. Se almacenará en la versión del taller y se reutilizará al iniciar cada sesión, sin llamadas adicionales al LLM.</p>`}${App.ui.f.crDirty?UI.callout('Hay cambios sin guardar. Al guardar, una bienvenida que ya no corresponda al objetivo o a las reglas se invalidará y habrá que generarla de nuevo.','warn'):''}${UI.btn(welcome?'Actualizar bienvenida con IA':'Generar bienvenida con IA','crGenerateWelcome',{kind:'sec',icon:'spark',dis:App.ui.f.crSending})}${UI.btn('Escribir bienvenida sin IA','crManualWelcome',{kind:'sec',dis:App.ui.f.crSending})}`)}
    ${UI.card('Artefactos inmutables a crear al publicar',`<div class="cfgrow"><div class="k">WorkshopVersion</div><div class="v"><b>${e(c.title||'Sin título')} · v1</b></div></div><div class="cfgrow"><div class="k">Prompts compilados</div><div class="v"><span class="tag info">TutorPromptVersion v1</span> <span class="tag info">EvaluatorPromptVersion v1</span></div></div><div class="cfgrow"><div class="k">Evaluación y Rúbrica</div><div class="v">${e(p.evalMode||'Híbrida')} · ${cfg.rubricCriteria?.length||0} criterios · conf. mín. ${cfg.minConfidence||75} %</div></div><div class="cfgrow"><div class="k">Competencias</div><div class="v">${App.workshopCompetencySelection(cfg).ids.map(id=>UI.tag(e(Q.comp(id)?.name||id),'gr')).join(' ')||'—'}</div></div><div class="cfgrow"><div class="k">Pistas TutorAgent</div><div class="v">máx. ${cfg.maxHints==null?3:cfg.maxHints}</div></div>
   ${miss.length?UI.callout('Falta completar: <b>'+miss.join(', ')+'</b>','err','alert'):''}${warn.map(x=>UI.callout(x.m,'err','alert')).join('')}${reviewStatus}
   <p class="mut">La revisión de coherencia con IA puede tardar. Durante cada etapa verás qué está haciendo la plataforma y podrás recuperar el estado sin regenerar la propuesta.</p>
   <div data-testid="authoring-approval-progress" role="status">${UI.callout(approvalProgress,approvalMatches?'ok':'info',approvalMatches?'check':'info')}${approvalReceipt}</div>
-  <div class="row" style="margin-top:12px">${UI.btn(actionStage==='SAVE'?'Guardando…':'Guardar borrador','crPub',{kind:'sec',data:{m:'draft'},dis:App.ui.f.crSending})}${UI.btn(actionStage==='REVIEW'?'Revisando…':'Revisar coherencia con IA','crPub',{kind:'sec',data:{m:'review'},dis:App.ui.f.crSending})}${approvalActions}</div>`)}
+  <div class="row" style="margin-top:12px">${UI.btn(actionStage==='SAVE'?'Guardando…':'Guardar borrador','crPub',{kind:'sec',data:{m:'draft'},dis:App.ui.f.crSending})}${UI.btn(actionStage==='REVIEW'?'Revisando…':'Revisar coherencia con IA','crPub',{kind:'sec',data:{m:'review'},dis:App.ui.f.crSending})}${UI.btn('Revisar personalmente sin IA','crPub',{kind:'sec',data:{m:'reviewManual'},dis:App.ui.f.crSending})}${approvalActions}</div>`)}
   <div style="margin-top:16px">${UI.btn('Volver a la prueba','crStep',{kind:'sec',data:{k:'test'}})}</div></div></div>`;
 }
 
@@ -1618,6 +1624,24 @@ App.act('crWelcomeEdit',el=>App.mutate(state=>{
  const artifact=state.creator?.cfg?.pedagogicalWelcome;if(!artifact)return;
  artifact.text=String(el.value||'');artifact.editedByTeacher=true;
 },true));
+App.act('crManualWelcome',()=>{
+ UI.modal({title:'Bienvenida escrita por el docente',submit:'Guardar bienvenida sin IA',
+  body:'<p>Escribe la apertura. Daniela añadirá las reglas públicas de evaluación verificadas para esta versión.</p>'+UI.field('Apertura para el estudiante',UI.area('opening',CR().cfg.pedagogicalWelcome?.opening||'',{rows:4})),
+  onSubmit:async d=>{
+   const opening=String(d.opening||'').trim();
+   if(opening.length<12||opening.length>320||/[<>]/.test(opening)){UI.toast('Escribe entre 12 y 320 caracteres, sin etiquetas HTML.','err');return false}
+   if(!await saveAuthoringDraft())return false;
+   const c=CR(),draftId=c.draftId,revision=Number(c.revision);
+   try{
+    const result=await App.api.post(`/api/v1/authoring/drafts/${encodeURIComponent(draftId)}/pedagogical-welcome/manual`,{expectedRevision:revision,opening});
+    if(CR().draftId!==draftId||Number(CR().revision)!==revision)throw new Error('El borrador cambió durante la escritura. Recarga para consultar la bienvenida guardada.');
+    const saved=result.draft;
+    App.mutate(state=>{state.creator.cfg=editorConfigFromApi(saved.config);state.creator.revision=Number(saved.revision);state.creator.draftStatus=saved.status;state.creator.contentHash=saved.contentHash||null;state.creator.approval=saved.approval||null;state.creator.pedagogicalReviewState=saved.pedagogicalReviewState||'MISSING';});
+    App.ui.f.crDirty=false;App.store.save();await loadAuthoringDrafts(false,true);
+    UI.toast('Bienvenida y reglas públicas guardadas sin IA.','ok');return true;
+   }catch(error){UI.toast(error?.message||'No se pudo guardar la bienvenida. El borrador se conserva.','warn');return false}
+  }});
+});
 App.act('crGenerateWelcome',async()=>{
  if(App.ui.f.crSending)return;
  if(!await saveAuthoringDraft())return;
@@ -2604,7 +2628,7 @@ App.act('crAddCriterion', () => {
    const w = parseInt(d.weight, 10);
    if (isNaN(w) || w <= 0 || w > 100) return UI.toast('El peso debe ser entre 1 y 100', 'err') || false;
    App.mutate(s => {
-    s.creator.cfg.rubricCriteria = s.creator.cfg.rubricCriteria || App.defaultRubric(s.creator.cfg);
+    s.creator.cfg.rubricCriteria = s.creator.cfg.rubricCriteria || [];
     s.creator.cfg.rubricCriteria.push({
      id: 'crit_' + Date.now(),
      name: d.name.trim(),
@@ -3525,7 +3549,7 @@ App.act('crPub',async el=>{
   if(['prepare','approve','publish'].includes(m)&&(!draftId||App.ui.f.crDirty))
    return UI.toast(!draftId?'Guarda el borrador y revisa coherencia antes de continuar.':'Hay cambios sin guardar. Guarda y vuelve a revisar antes de preparar, aprobar o publicar.','warn');
   App.ui.f.crSending=true;App.ui.f.crSaveError='';
-  const shouldSave=m==='draft'||(m==='review'&&(!draftId||App.ui.f.crDirty));
+  const shouldSave=m==='draft'||(['review','reviewManual'].includes(m)&&(!draftId||App.ui.f.crDirty));
   setCreatorActionProgress(shouldSave?'SAVE':m==='prepare'?'PREPARE':m==='approve'?'APPROVE':m==='publish'?'PUBLISH':'REVIEW',
    shouldSave?'Guardando el contenido y la asignación del borrador.':m==='prepare'?'Comprobando requisitos sin consultar al proveedor LLM.':m==='approve'?'Registrando la decisión docente sobre la versión mostrada.':m==='publish'?'Publicando la versión que ya fue aprobada.':'Consultando el borrador guardado.',
    shouldSave?'Guardando borrador':m==='prepare'?'Preparando aprobación':m==='approve'?'Aprobando versión':m==='publish'?'Publicando versión':'Consultando borrador');
@@ -3553,9 +3577,10 @@ App.act('crPub',async el=>{
     c.cfg=editorConfigFromApi(draftResponse.config||cfg);App.ui.f.crDirty=false;App.store.save();
     await loadAuthoringDrafts(false,true);UI.toast('Borrador guardado sin llamadas al LLM.','ok');App.refresh();return;
    }
-   if(m==='review'){
-    setCreatorActionProgress('REVIEW','Analizando la coherencia pedagógica del taller. Esta revisión puede consultar al proveedor de IA.','Daniela está revisando el taller');
-    const reviewed=await App.api.post('/api/v1/authoring/drafts/'+encodeURIComponent(draftId)+'/review',{expectedRevision:draftRevision},{timeoutProfile:'aiInteractive',timeoutMs:270000});
+   if(m==='review'||m==='reviewManual'){
+    if(m==='reviewManual'&&!confirm('Confirma que revisaste el contenido, la rúbrica, las respuestas privadas y la vista del estudiante. El servidor verificará estructura y permisos antes de permitir la aprobación.'))return;
+    setCreatorActionProgress('REVIEW',m==='reviewManual'?'Validando estructura, permisos y contenido de tu revisión sin IA.':'Analizando la coherencia pedagógica del taller. Esta revisión puede consultar al proveedor de IA.',m==='reviewManual'?'Registrando revisión docente':'Daniela está revisando el taller');
+    const reviewed=await App.api.post('/api/v1/authoring/drafts/'+encodeURIComponent(draftId)+'/review',{expectedRevision:draftRevision,...(m==='reviewManual'?{method:'TEACHER',teacherConfirmed:true}:{})},{timeoutProfile:'aiInteractive',timeoutMs:270000});
     const reviewedDraft=reviewed?.draft;draftRevision=Number(reviewedDraft?.revision);
     if(!Number.isInteger(draftRevision)||!reviewedDraft?.contentHash)throw new Error('La revisión no devolvió una versión y hash aprobables. El contenido permanece guardado.');
     c.revision=draftRevision;c.draftStatus=reviewedDraft.status;c.contentHash=reviewedDraft.contentHash;c.approval=reviewedDraft.approval||null;
@@ -3690,13 +3715,33 @@ App.act('crToggleSrc',el=>App.mutate(s=>{
  const id=el.dataset.id,i=cfg.knowledgeSourceIds.indexOf(id);
  i>=0?cfg.knowledgeSourceIds.splice(i,1):cfg.knowledgeSourceIds.push(id);
 }));
-function applyParsedCurriculum(parsed,fileName,analysis={}){
+function applyParsedCurriculum(parsed,fileName,analysis={},accepted=null){
  const sub=sectionSubject(),comps=S().competencies.filter(x=>x.subjectId===sub);
+ const original=CR(),sourceIds=[...new Set([...(original.cfg.knowledgeSourceIds||[]),...(parsed.knowledgeSourceIds||[])])];
+ const proposed=Object.keys(parsed).filter(key=>!['creationMode','knowledgeSourceIds','documentChunks','provenance','coverage','phaseNames'].includes(key));
+ if(accepted===null){
+  const names={title:'Título',objective:'Objetivo',phases:'Fases y preguntas (incluye respuestas privadas)',rubricCriteria:'Rúbrica',competencyNames:'Competencias propuestas',language:'Idioma',knowledgeMode:'Uso de fuentes',evalMode:'Evaluación'};
+  const preview=value=>typeof value==='string'?value:JSON.stringify(value??null,null,2);
+  const rows=proposed.map((key,index)=>{
+   const before=key==='title'?original.title:original.cfg[key],after=parsed[key];
+   const empty=before==null||before===''||(Array.isArray(before)&&!before.length);
+   return `<div class="card" style="margin:8px 0;padding:10px" data-testid="document-review-field"><label><input type="checkbox" name="take_${index}" ${empty?'checked':''}> <b>${e(names[key]||key)}</b>${empty?' · vacío en el borrador':' · conservar valor actual si no lo seleccionas'}</label><details><summary>Comparar valor actual y propuesta completos</summary><b>Actual</b><pre style="white-space:pre-wrap;max-height:25vh;overflow:auto">${e(preview(before))}</pre><b>Documento</b><pre style="white-space:pre-wrap;max-height:40vh;overflow:auto">${e(preview(after))}</pre></details></div>`;
+  }).join('');
+  UI.modal({title:'Revisar propuesta del documento',wide:true,submit:'Aplicar campos seleccionados',
+   body:`<div class="callout info" data-testid="document-review-summary">El archivo «${e(fileName)}» ya quedó vinculado al borrador. Elige qué campos incorporar; ninguno sustituye tu trabajo hasta confirmar. Las respuestas privadas y la rúbrica requieren revisión antes de publicar.</div><label><input type="checkbox" name="selectSource" checked> Seleccionar este archivo como fuente del taller</label><div style="max-height:55vh;overflow:auto">${rows}</div>`,
+   onSubmit:data=>{
+    if(CR().draftId!==original.draftId||Number(CR().revision)!==Number(original.revision)||sectionSubject()!==sub){UI.toast('El borrador cambió; vuelve a abrir la propuesta documental.','warn');return false}
+    const selected=proposed.filter((key,index)=>data[`take_${index}`]);
+    applyParsedCurriculum(parsed,fileName,analysis,{fields:selected,selectSource:data.selectSource});
+    return true;
+   }});
+  return;
+ }
  App.mutate(s=>{
   const c=s.creator;
-  c.title=parsed.title||fileName.replace(/\.[^.]+$/,'');
+  if(accepted.fields.includes('title'))c.title=parsed.title||fileName.replace(/\.[^.]+$/,'');
   const compIds=[],unmatched=[];
-  (parsed.competencyNames||[]).forEach(nm=>{
+  (accepted.fields.includes('competencyNames')?parsed.competencyNames||[]:[]).forEach(nm=>{
    const normalize=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
    const query=normalize(nm),exact=comps.filter(x=>normalize(x.name)===query);
    const partial=exact.length?exact:comps.filter(x=>normalize(x.name).includes(query)||query.includes(normalize(x.name)));
@@ -3714,9 +3759,12 @@ function applyParsedCurriculum(parsed,fileName,analysis={}){
     });
    });
   }
-  c.cfg=Object.assign({},c.cfg,parsed,{compIds,competencyIds:[...compIds]});
-  c.qi=QS.length;
-  c.step='proposal';
+  const patch=Object.fromEntries(accepted.fields.map(key=>[key,parsed[key]]));
+  if(accepted.fields.includes('competencyNames'))Object.assign(patch,{compIds,competencyIds:[...compIds]});
+  if(accepted.selectSource)patch.knowledgeSourceIds=sourceIds;
+  if(accepted.fields.length){patch.creationMode='DOCUMENT';patch.provenance=parsed.provenance;patch.coverage=parsed.coverage}
+  c.cfg=Object.assign({},c.cfg,patch);
+  if(accepted.fields.length){c.qi=QS.length;c.step='proposal'}
   c.log.push({r:'me',t:`📄 Documento cargado: ${fileName}`});
   const extraction=analysis.extractionMethod==='LLM'?'IA (LLM)':'reglas locales';
   const warnings=Array.isArray(analysis.warnings)?analysis.warnings.filter(Boolean):[];
@@ -3724,8 +3772,9 @@ function applyParsedCurriculum(parsed,fileName,analysis={}){
   if(unmatched.length)details.push(`Competencias del documento sin asociación automática: ${unmatched.join('; ')}. Selecciónalas o vincúlalas en el editor.`);
   if(warnings.length)details.push(`Avisos: ${warnings.join(' ')}`);
   if(analysis.extractionMethod!=='LLM')details.push('Revisa especialmente los campos inferidos; esta propuesta se completó con reglas locales y no con una respuesta LLM.');
-  c.log.push({r:'ai',t:`Propuesta preparada desde el archivo. ${details.join(' ')}`,safeText:true});
+  c.log.push({r:'ai',t:`Propuesta del archivo revisada: ${accepted.fields.length} campo(s) incorporado(s). ${details.join(' ')}`,safeText:true});
  });
+ App.ui.f.crDirty=true;App.store.save();
 }
 async function handleCurriculumFile(file){
  if(!file)return;
@@ -3737,7 +3786,7 @@ async function handleCurriculumFile(file){
   initial=CR();
  }
  const initialSection=Q.section(initial.sectionId)||Q.sectionOfTeacher();
- const importContext={sectionId:initialSection?.id||null,subjectId:initialSection?.subjectId||null,draftId:initial.draftId||null,revision:Number(initial.revision||0)};
+ const importContext={sectionId:initialSection?.id||null,subjectId:initialSection?.subjectId||null,draftId:initial.draftId||null,revision:Number(initial.revision||0),localContent:JSON.stringify({title:initial.title,cfg:initial.cfg})};
  if(!importContext.subjectId){UI.toast('Selecciona una sección docente válida antes de subir documentos.','err');return}
  if(!importContext.draftId){UI.toast('Guarda el borrador antes de asociar una guía al taller.','err');return}
  App.ui.typing='pdf';setCreatorActionProgress('DOCUMENT_UPLOAD','Subiendo el documento de origen…','Daniela está analizando el documento');
@@ -3766,7 +3815,7 @@ async function handleCurriculumFile(file){
     const sourceId=d.sourceId;
     await loadWorkshopSources(true,importContext.draftId);
     const live=CR(),liveSectionId=live.sectionId||Q.sectionOfTeacher()?.id;
-    if(liveSectionId!==importContext.sectionId||(live.draftId||null)!==importContext.draftId||Number(live.revision||0)!==importContext.revision){
+    if(liveSectionId!==importContext.sectionId||(live.draftId||null)!==importContext.draftId||Number(live.revision||0)!==importContext.revision||App.ui.f.crDirty||JSON.stringify({title:live.title,cfg:live.cfg})!==importContext.localContent){
      App.ui.typing=null;clearCreatorActionProgress();App.refresh();
      UI.toast(`La guía quedó asociada al borrador de «${sub?.name||'la asignatura original'}», pero el editor cambió durante la importación. Vuelve a ese borrador para aplicar la propuesta.`,'warn');
      return;
