@@ -1855,7 +1855,7 @@ function showCandidateReviewModal(op) {
 
    ${target?renderTargetSummary(CR().cfg,target,{actualImpact:dependencyImpact,testId:'candidate-target-summary'}):''}
 
-   ${op.scope==='FULL'?`<section data-testid="candidate-field-selection"><b>Elige qué incorporar al borrador</b><p class="mut">Los campos que ya contienen trabajo docente quedan sin seleccionar. Abre cada comparación antes de reemplazarlos.</p><div style="max-height:28vh;overflow:auto">${selectionRows}</div></section>`:''}
+   ${op.scope==='FULL'?`<section data-testid="candidate-field-selection"><b>Elige qué incorporar al borrador</b><p class="mut">Los campos que ya contienen trabajo docente quedan sin seleccionar. Abre cada comparación antes de reemplazarlos. Puedes elegir preguntas concretas abajo: se añaden sin borrar las fases existentes.</p><div style="max-height:28vh;overflow:auto">${selectionRows}</div></section>`:''}
 
    ${cand.title ? `<div><b>Título Propuesto:</b> <div class="card" style="padding:8px 10px;margin-top:4px;background:#f8fafc" data-testid="candidate-title"><b>${e(cand.title)}</b></div></div>` : ''}
    ${cand.objective ? `<div><b>Objetivo Observable:</b> <div class="card" style="padding:8px 10px;margin-top:4px;background:#f8fafc" data-testid="candidate-objective">${e(cand.objective)}</div></div>` : ''}
@@ -1869,7 +1869,7 @@ function showCandidateReviewModal(op) {
         <b>Fase ${pi + 1}: ${e(ph.name)}</b>
         ${(ph.items || []).map((it, ii) => `
          <div style="margin-top:6px;padding-left:8px;border-left:2px solid var(--brand);font-size:12px">
-          <div><b>Pregunta ${ii + 1}:</b> <span class="candidate-question-text">${e(it.question || it.q || '')}</span></div>
+          <div>${op.scope==='FULL'&&it.id?`<label><input type="checkbox" data-candidate-question="${e(it.id)}" ${!(current.cfg?.phases||[]).length?'checked':''}> Incorporar esta pregunta</label> · `:''}<b>Pregunta ${ii + 1}:</b> <span class="candidate-question-text">${e(it.question || it.q || '')}</span></div>
           <div style="color:#475569;margin-top:3px"><b>Propósito / operación:</b> ${e(it.activityPlan?.purpose || it.learningPurpose || 'Pendiente de propósito')} · ${e(it.activityPlan?.cognitiveOperation || it.cognitiveOperation || 'Operación no declarada')}</div>
           <div style="color:#64748b;margin-top:2px"><b>Evidencia / criterios locales:</b> ${e((it.activityPlan?.evidenceUnits || []).map(unit=>unit.description).join('; ') || it.expectedEvidence || 'Pendiente de evidencia')} · ${e((it.activityPlan?.criterionIds || it.curriculum?.criterionIds || []).join(', ') || 'sin criterios locales')}</div>
           <div style="color:#64748b;margin-top:2px"><b>Pistas (${(it.hints || []).length}):</b> <span class="candidate-hints-text">${e((it.hints || []).join(' → '))}</span></div>
@@ -2277,18 +2277,24 @@ App.act('crComposeInstruction',async el=>{
  finally{if(prep)prep.composing=false;clearCreatorActionProgress();const currentButton=authoringPrepForm()?.querySelector('[data-act="crComposeInstruction"]');if(currentButton)currentButton.disabled=false;else if(el.isConnected)el.disabled=false}
 });
 
-function selectedCandidateFields(){
+function selectedCandidateSelection(){
  const fields=[...document.querySelectorAll('[data-testid="ai-candidate-modal"] [data-candidate-field]')];
  if(!fields.length)return null;
  const selected=fields.filter(field=>field.checked).map(field=>field.dataset.candidateField);
+ const phaseField=fields.find(field=>field.dataset.candidateField==='phases');
+ const questions=[...document.querySelectorAll('[data-testid="ai-candidate-modal"] [data-candidate-question]')];
+ const selectedQuestions=questions.filter(question=>question.checked).map(question=>question.dataset.candidateQuestion);
+ if(phaseField?.checked&&questions.length&&!selectedQuestions.length){UI.toast('Selecciona alguna pregunta o desmarca Fases y preguntas.','warn');return false}
+ if(!phaseField?.checked&&selectedQuestions.length)selected.push('phases');
  if(!selected.length){UI.toast('Selecciona al menos un campo de la propuesta.','warn');return false}
  const op=CR().pendingOperation;
- if(op?.scope==='FULL'&&selected.length===fields.length){
+ const questionIds=questions.length&&selectedQuestions.length&&(!phaseField?.checked||selectedQuestions.length<questions.length)?selectedQuestions:undefined;
+ if(op?.scope==='FULL'&&selected.length===fields.length&&!questionIds){
   for(const key of ['pedagogicalDesignVersion','pedagogicalReview'])if(Object.hasOwn(op.candidate||{},key))selected.push(key);
  }
- return selected;
+ return {fields:selected,questionIds};
 }
-async function applyCandidateToDraft(editTarget=null,acceptDependencyImpact=false,candidateModalOwner=null,selectedFields=null){
+async function applyCandidateToDraft(editTarget=null,acceptDependencyImpact=false,candidateModalOwner=null,selection=null){
  const op = CR().pendingOperation;
  if (!op || !op.candidate) {
   UI.toast('No hay propuesta pendiente para aplicar', 'err');
@@ -2297,14 +2303,15 @@ async function applyCandidateToDraft(editTarget=null,acceptDependencyImpact=fals
  }
 
  const target=targetFromOperation(op,CR()?.cfg||{}),dependencyImpact=op.progress?.dependencyImpact;
- if(selectedFields===null&&op.scope==='FULL')selectedFields=selectedCandidateFields();
- if(selectedFields===false)return false;
+ if(selection===null&&op.scope==='FULL')selection=selectedCandidateSelection();
+ if(selection===false)return false;
+ const selectedFields=selection?.fields,selectedQuestionIds=selection?.questionIds;
  if(dependencyImpact?.requiresAcknowledgement&&!acceptDependencyImpact){
   const affected=targetImpactRows(CR().cfg,target,dependencyImpact),names=affected.map(row=>`${row.phaseName}: ${row.item?.question||row.item?.prompt||row.itemId}`);
   const detail=names.length?` Preguntas dependientes: ${names.join('; ')}.`:' Hay preguntas dependientes identificadas por el servidor.';
   const candidateModal=App.ui.modal;
   UI.confirm(`Este cambio puede afectar actividades que usan la pregunta o fase como prerrequisito/contexto.${detail} El sistema no las regenerará automáticamente. Confirma si quieres aplicar solo el destino y revisar después las dependencias.`,
-   ()=>applyCandidateToDraft(editTarget,true,candidateModal,selectedFields),{title:'Confirmar impacto en dependencias',ok:'Aplicar destino y revisar dependencias'});
+   ()=>applyCandidateToDraft(editTarget,true,candidateModal,selection),{title:'Confirmar impacto en dependencias',ok:'Aplicar destino y revisar dependencias'});
   return;
  }
  const applyingId=App.ui.f.crApplyOperationId;
@@ -2368,6 +2375,7 @@ async function applyCandidateToDraft(editTarget=null,acceptDependencyImpact=fals
     draftId,
     expectedRevision: op.baseRevision,
     ...(Array.isArray(selectedFields)?{selectedFields}:{}),
+    ...(Array.isArray(selectedQuestionIds)?{selectedQuestionIds}:{}),
     ...(acceptDependencyImpact===true?{acceptDependencyImpact:true}:{})
    });
 
