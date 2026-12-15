@@ -3749,26 +3749,39 @@ async function showDocumentImportOperation(operation){
  await loadWorkshopSources(true,draftId);
  if(CR()?.draftId!==draftId||Number(CR()?.revision)!==revision)return;
  const parsed=U.clone(operation.candidate),fileName=operation.progress?.fileName||parsed.provenance?.fileName||'Documento';
- applyParsedCurriculum(parsed,fileName,{extractionMethod:operation.progress?.extractionMethod||'HEURISTIC'});
+ applyParsedCurriculum(parsed,fileName,{extractionMethod:operation.progress?.extractionMethod||'HEURISTIC',operationId:operation.id});
 }
 function applyParsedCurriculum(parsed,fileName,analysis={},accepted=null){
  const sub=sectionSubject(),comps=S().competencies.filter(x=>x.subjectId===sub);
  const original=CR(),sourceIds=[...new Set([...(original.cfg.knowledgeSourceIds||[]),...(parsed.knowledgeSourceIds||[])])];
  const proposed=Object.keys(parsed).filter(key=>!['creationMode','knowledgeSourceIds','documentChunks','provenance','coverage','phaseNames'].includes(key));
+ if(accepted!==null&&analysis.operationId&&(original.appliedDocumentOperationIds||[]).includes(analysis.operationId)){
+  UI.toast('Esta propuesta documental ya se incorporó al editor. Guarda o revisa el borrador antes de volver a aplicarla.','warn');return;
+ }
  if(accepted===null){
   const names={title:'Título',objective:'Objetivo',phases:'Fases y preguntas (incluye respuestas privadas)',rubricCriteria:'Rúbrica',competencyNames:'Competencias propuestas',language:'Idioma',knowledgeMode:'Uso de fuentes',evalMode:'Evaluación'};
   const preview=value=>typeof value==='string'?value:JSON.stringify(value??null,null,2);
   const rows=proposed.map((key,index)=>{
    const before=key==='title'?original.title:original.cfg[key],after=parsed[key];
    const empty=before==null||before===''||(Array.isArray(before)&&!before.length);
+   if(key==='phases'&&Array.isArray(after)){
+    const phaseRows=after.map((phase,pi)=>{
+     const items=Array.isArray(phase.items)?phase.items:[];
+     const itemRows=items.map((item,ii)=>`<label style="display:block;margin:7px 0" data-testid="document-review-question"><input type="checkbox" name="take_phase_${pi}_item_${ii}" ${empty?'checked':''}> Pregunta ${ii+1}: ${e(item.question||item.q||'Sin enunciado')}</label>`).join('');
+     return `<div class="card" style="margin:6px 0;padding:8px"><b>${e(phase.name||`Fase ${pi+1}`)}</b>${itemRows||`<label style="display:block;margin:7px 0"><input type="checkbox" name="take_phase_${pi}_empty" ${empty?'checked':''}> Conservar fase sin preguntas para completarla manualmente</label>`}</div>`;
+    }).join('');
+    return `<div class="card" style="margin:8px 0;padding:10px" data-testid="document-review-field"><b>Fases y preguntas</b><p class="mut">Selecciona cada pregunta. Las fases existentes se conservan; lo elegido se incorpora en fases nuevas para que puedas revisarlo.</p>${phaseRows}<details><summary>Comparar fases completas, incluidas respuestas privadas</summary><b>Actual</b><pre style="white-space:pre-wrap;max-height:25vh;overflow:auto">${e(preview(before))}</pre><b>Documento</b><pre style="white-space:pre-wrap;max-height:40vh;overflow:auto">${e(preview(after))}</pre></details></div>`;
+   }
    return `<div class="card" style="margin:8px 0;padding:10px" data-testid="document-review-field"><label><input type="checkbox" name="take_${index}" ${empty?'checked':''}> <b>${e(names[key]||key)}</b>${empty?' · vacío en el borrador':' · conservar valor actual si no lo seleccionas'}</label><details><summary>Comparar valor actual y propuesta completos</summary><b>Actual</b><pre style="white-space:pre-wrap;max-height:25vh;overflow:auto">${e(preview(before))}</pre><b>Documento</b><pre style="white-space:pre-wrap;max-height:40vh;overflow:auto">${e(preview(after))}</pre></details></div>`;
   }).join('');
   UI.modal({title:'Revisar propuesta del documento',wide:true,submit:'Aplicar campos seleccionados',
    body:`<div class="callout info" data-testid="document-review-summary">El archivo «${e(fileName)}» quedó guardado como evidencia de conversión. Elige qué campos incorporar y si el taller podrá usarlo como fuente; guarda el borrador para confirmar esa selección. Las respuestas privadas y la rúbrica requieren revisión antes de publicar.</div><label><input type="checkbox" name="selectSource" checked> Seleccionar este archivo como fuente del taller</label><div style="max-height:55vh;overflow:auto">${rows}</div>`,
    onSubmit:data=>{
     if(CR().draftId!==original.draftId||Number(CR().revision)!==Number(original.revision)||sectionSubject()!==sub){UI.toast('El borrador cambió; vuelve a abrir la propuesta documental.','warn');return false}
-    const selected=proposed.filter((key,index)=>data[`take_${index}`]);
-    applyParsedCurriculum(parsed,fileName,analysis,{fields:selected,selectSource:data.selectSource});
+    const selected=proposed.filter((key,index)=>key!=='phases'&&data[`take_${index}`]);
+    const selectedPhases=(parsed.phases||[]).map((phase,pi)=>({phaseIndex:pi,itemIndexes:(phase.items||[]).map((_,ii)=>ii).filter(ii=>data[`take_phase_${pi}_item_${ii}`]),includeEmpty:Boolean(data[`take_phase_${pi}_empty`])})).filter(row=>row.itemIndexes.length||row.includeEmpty);
+    if(selectedPhases.length)selected.push('phases');
+    applyParsedCurriculum(parsed,fileName,analysis,{fields:selected,selectedPhases,selectSource:data.selectSource});
     return true;
    }});
   return;
@@ -3796,11 +3809,18 @@ function applyParsedCurriculum(parsed,fileName,analysis={},accepted=null){
    });
   }
   const patch=Object.fromEntries(accepted.fields.map(key=>[key,parsed[key]]));
+  if(accepted.fields.includes('phases')){
+   const chosen=(accepted.selectedPhases||[]).map(({phaseIndex,itemIndexes})=>{
+    const phase=U.clone(parsed.phases[phaseIndex]);phase.items=itemIndexes.map(ii=>phase.items[ii]);return phase;
+   });
+   patch.phases=[...(Array.isArray(c.cfg.phases)?c.cfg.phases:[]),...chosen];
+  }
   if(accepted.fields.includes('competencyNames'))Object.assign(patch,{compIds,competencyIds:[...compIds]});
   if(accepted.selectSource)patch.knowledgeSourceIds=sourceIds;
   if(accepted.fields.length){patch.creationMode='DOCUMENT';patch.provenance=parsed.provenance;patch.coverage=parsed.coverage}
   c.cfg=Object.assign({},c.cfg,patch);
   if(accepted.fields.length){c.qi=QS.length;c.step='proposal'}
+  if(analysis.operationId)c.appliedDocumentOperationIds=[...new Set([...(c.appliedDocumentOperationIds||[]),analysis.operationId])];
   c.log.push({r:'me',t:`📄 Documento cargado: ${fileName}`});
   const extraction=analysis.extractionMethod==='LLM'?'IA (LLM)':'reglas locales';
   const warnings=Array.isArray(analysis.warnings)?analysis.warnings.filter(Boolean):[];
@@ -3867,7 +3887,7 @@ async function handleCurriculumFile(file){
     };
     delete parsed.documentChunks;
     App.ui.typing=null;
-    applyParsedCurriculum(parsed,name,{extractionMethod:d.extractionMethod,warnings:d.warnings});
+    applyParsedCurriculum(parsed,name,{extractionMethod:d.extractionMethod,warnings:d.warnings,operationId:d.operationId});
     clearCreatorActionProgress();App.refresh();
     UI.toast(d.extractionMethod==='LLM'?`Propuesta generada con IA desde ${name}; revisa los campos inferidos.`:`Se preparó una propuesta local desde ${name}; revisa los campos inferidos.`,'warn');
    }catch(err){App.ui.typing=null;clearCreatorActionProgress();App.refresh();UI.toast(err.message||'No fue posible procesar y guardar el documento.','err')}
