@@ -787,3 +787,18 @@
 .d7 .creator-operation-progress[data-stage=DOCUMENT_ANALYSIS]{color:#182d54}
 .d7 .creator-operation-progress[data-stage=DOCUMENT_ANALYSIS] b{font-size:19px;line-height:1.42}
 .d7 .creator-operation-progress[data-stage=DOCUMENT_ANALYSIS] .creator-operation-message span{font-size:15px;line-height:1.6}
+
+/* Bloques de recuperación · mantener el menú institucional y el área de trabajo. */
+#overlay .ov .mod.d7-denied{width:min(600px,calc(100vw - 32px))}
+#overlay .d7-denied .callout.warn{background:#fff5eb;color:#874110;border:1px solid #f4c9a0;padding:14px;border-radius:10px}
+.d7 .creator-operation-progress.d7-reading-progress[data-stage]{position:fixed;top:50%;bottom:auto;left:50%;transform:translate(-50%,-50%);max-width:min(600px,calc(100vw - 32px));max-height:calc(100dvh - 30px);overflow:auto;display:grid;grid-template-columns:minmax(0,1fr);gap:18px;color:#182d54;background:#fff;border-radius:17px;padding:clamp(16px,3vw,26px);box-shadow:0 0 0 100vmax #10204452,0 18px 60px #172b4929}
+.d7 .d7-reading-progress>.creator-operation-message{gap:10px}
+.d7 .d7-reading-progress .creator-operation-message>b{font-size:21px;letter-spacing:-.025em}
+.d7 .d7-reading-progress .creator-operation-message>small{font-weight:650;color:#344ec3;font-size:13px}
+.d7 .d7-reading-progress .creator-operation-message>span{font-size:15px;line-height:1.55}
+.d7 .d7-reading-progress progress{width:100%;height:10px;accent-color:#374bd0}
+.d7 .d7-reading-progress .d7-row{border-top:1px solid #e0e5f4;padding-top:14px;justify-content:flex-end}
+@media(min-width:1025px){
+ #app.role-docente:not(.side-collapsed,.focus-mode) .d7 .d7-reading-progress[data-stage]{left:calc(50% + 124px)}
+ #stage:has(#app.role-docente:not(.side-collapsed,.focus-mode) .d7) #overlay .ov:has(.d7-denied){padding-left:264px}
+}

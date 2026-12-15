@@ -2,7 +2,7 @@
 (()=>{
 const e=U.esc,S=()=>App.S(),Q=App.q,QS=App.QS,ws=()=>App.ws;
 const CR=()=>S().creator;
-let creatorContextEpoch=0;
+let creatorContextEpoch=0,activeReading=null;
 const creatorContextsBySection=new Map();
 const creatorWorkspaceId=()=>U.uid('authoring_workspace');
 const activeTeacherSectionPreferenceKey=()=>{
@@ -56,6 +56,7 @@ function newCreatorWorkspace(sectionId=null){
  return {workspaceId:creatorWorkspaceId(),step:'proposal',qi:0,log:[],cfg:{creationMode:'MANUAL',evalMode:'Híbrida',minConfidence:75,lang:S()?.brand?.workshopLang||'es'},title:'',sectionId,workshopId:null,sandbox:null,previewError:null,previewSession:null,done:null};
 }
 function clearCreatorUiContext(){
+ if(activeReading){clearTimeout(activeReading.timer);activeReading=null;if(App.ui.typing==='pdf')App.ui.typing=null}
  const flags=App.ui?.f;if(!flags)return;
  for(const key of Object.keys(flags))if(key.startsWith('cr')||key.startsWith('authoringGeneration'))delete flags[key];
  flags.aiPreparation=null;flags.workshopSourcesError=null;
@@ -235,6 +236,11 @@ function setCreatorActionProgress(stage,message,title='La plataforma está proce
 function creatorActionProgress(){
  const p=App.ui.f.crActionProgress;if(!p)return '';
  const busy=p.busy!==false;
+ if(activeReading&&p.stage.startsWith('DOCUMENT_'))return `<section class="creator-operation-progress d7-reading-progress" data-testid="creator-operation-progress" data-stage="${e(p.stage)}" role="region" aria-label="Lectura del documento">
+   <span class="creator-operation-message" role="status" aria-live="polite"><small>Daniela · Importar archivo con IA</small><b data-role="creator-operation-title">${e(p.title)}</b>
+   <span data-role="creator-operation-message">${e(p.message)}</span><progress aria-label="Secciones procesadas"></progress>
+   <span data-role="creator-operation-context" ${p.context?'':'hidden'}>${e(p.context||'')}</span></span>
+   <div class="d7-row"><button class="btn btn-sec" type="button" data-act="crCancelReading">Cancelar lectura</button></div></section>`;
  return `<div class="creator-operation-progress" data-testid="creator-operation-progress" data-stage="${e(p.stage)}" role="region" aria-label="Estado de generación del taller" aria-busy="${busy}">${busy?'<span class="authoring-generation-spinner" aria-hidden="true"></span>':''}<span class="creator-operation-message" role="status" aria-live="polite"><b data-role="creator-operation-title">${e(p.title)}</b><span data-role="creator-operation-message">${e(p.message)}</span><small data-role="creator-operation-context" ${p.context?'':'hidden'}>${e(p.context||'')}</small></span>${busy&&p.operationId?`<button type="button" class="btn btn-sm btn-danger" data-act="crStopFailedGeneration" data-operation-id="${e(p.operationId)}" data-testid="creator-cancel-generation" aria-label="Cancelar generación y conservar avances">Cancelar y conservar</button>`:''}</div>`;
 }
 function clearCreatorActionProgress(){delete App.ui.f.crActionProgress;document.querySelector('[data-testid="creator-operation-progress"]')?.remove()}
@@ -5147,6 +5153,62 @@ function applyParsedCurriculum(parsed,fileName,analysis={},accepted=null){
  App.ui.f.crDirty=true;App.store.save();
 }
 let pendingCurriculumUpload=null;
+function closeReading(job){
+ if(activeReading!==job)return;
+ clearTimeout(job.timer);activeReading=null;
+ if(App.ui.typing==='pdf')App.ui.typing=null;
+ if(App.ui.f.crActionProgress?.stage.startsWith('DOCUMENT_'))clearCreatorActionProgress();
+}
+function ownsReading(job){
+ return activeReading===job&&creatorWorkspaceContextIsCurrent(job.owner)&&CR().draftId===job.draftId&&Number(CR().revision)===job.revision;
+}
+async function readingOperation(job){
+ if(!job.fileId||!ownsReading(job))return null;
+ const {operation:op}=await App.api.get(`/api/v1/authoring/drafts/${encodeURIComponent(job.draftId)}/generation/latest`,{timeout:5000,noRetry:true});
+ if(!ownsReading(job)||op?.draftId!==job.draftId||Number(op.baseRevision)!==job.revision||
+  !op.id||op.status!=='PENDING'||op.progress?.kind!=='DOCUMENT_IMPORT'||op.progress.fileId!==job.fileId)return null;
+ return op;
+}
+function observeReading(job){
+ const watch=async()=>{
+  if(!ownsReading(job)||job.cancelled)return;
+  try{
+   const op=await readingOperation(job);
+   if(job.cancelled||!ownsReading(job))return;
+   const total=Number(op?.progress.totalParts),done=Number(op?.progress.completedParts);
+   if(Number.isInteger(total)&&total>0&&Number.isInteger(done)&&done>=0&&done<=total){
+    setCreatorActionProgress('DOCUMENT_ANALYSIS',`${done} de ${total} secciones procesadas. Tu borrador se conserva.`,'Leyendo la guía',{refresh:false,context:'Actualizado a las '+new Date().toLocaleTimeString('es-CO')});
+    const bar=document.querySelector('.d7-reading-progress progress');
+    if(bar){bar.max=total;bar.value=done}
+   }
+  }catch{/* A missing status update never starts another extraction. */}
+  if(ownsReading(job)&&!job.cancelled)job.timer=setTimeout(watch,5000);
+ };
+ job.timer=setTimeout(watch,1800);
+}
+App.act('crCancelReading',async el=>{
+ const job=activeReading;if(!job||job.cancelled||!ownsReading(job))return;
+ job.cancelled=true;clearTimeout(job.timer);el.disabled=true;el.textContent='Cancelando…';
+ let stopped=false;
+ try{
+  if(job.sent){
+   const op=await readingOperation(job);
+   if(op&&ownsReading(job)){
+    const result=await App.api.post(`/api/v1/authoring/operations/${encodeURIComponent(op.id)}/cancel`,{},{timeout:8000});
+    stopped=result?.cancelled===true;
+   }
+  }
+ }catch{/* Never claim server-side cancellation without its receipt. */}
+ if(activeReading!==job)return;
+ const same=ownsReading(job);closeReading(job);
+ if(!same)return;
+ if(stopped)pendingCurriculumUpload=null;
+ App.refresh();document.querySelector('[data-m=DOCUMENT]')?.focus({preventScroll:true});
+ UI.toast(!job.sent?'Lectura cancelada antes de analizar. Tu borrador se conserva.':stopped?
+ 'Lectura cancelada. Tu borrador se conserva.':'El borrador sigue intacto. El servidor puede terminar la lectura. Consulta el historial.','warn');
+});
+window.addEventListener('hashchange',()=>{if(activeReading&&App.parse().key!=='create')closeReading(activeReading)});
+
 function stageImport(file){
  const modal=App.ui.modal;
  if(!modal?.importOwner||!creatorWorkspaceContextIsCurrent(modal.importOwner))return;
@@ -5195,8 +5257,12 @@ async function handleCurriculumFile(file){
  const importContext={sectionId:initialSection?.id||null,subjectId:initialSection?.subjectId||null,draftId:initial.draftId||null,revision:Number(initial.revision||0),localContent:JSON.stringify({title:initial.title,cfg:initial.cfg})};
  if(!importContext.subjectId){UI.toast('Selecciona una sección docente válida antes de subir documentos.','err');return}
  if(!importContext.draftId){UI.toast('Guarda el borrador antes de asociar una guía al taller.','err');return}
+ if(activeReading)return;
  const importOwner=captureCreatorWorkspaceContext();
+ const job=activeReading={owner:importOwner,draftId:importContext.draftId,revision:importContext.revision};
+ const stop=()=>{if(job.cancelled)return true;if(ownsReading(job))return false;closeReading(job);return true};
  App.ui.typing='pdf';setCreatorActionProgress('DOCUMENT_UPLOAD','Subiendo el documento de origen…','Daniela está analizando el documento');
+ document.querySelector('[data-act=crCancelReading]')?.focus({preventScroll:true});
  const processDocument=async()=>{
   const subjectId=importContext.subjectId,sub=Q.subject(subjectId);
   const comps=activeCompetencies().map(x=>({id:x.id,name:x.name}));
@@ -5205,6 +5271,7 @@ async function handleCurriculumFile(file){
    // Names, sizes and modification dates can collide. Resume only for the same
    // bytes in the same authorized draft and revision. No persistent client cache.
    const fileHash=crypto.subtle?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),v=>v.toString(16).padStart(2,'0')).join(''):crypto.randomUUID();
+    if(stop())return;
    const uploadKey=JSON.stringify([creatorContextScope(initial),importContext.draftId,importContext.revision,name,fileHash]);
    if(!creatorWorkspaceContextIsCurrent(importOwner)||CR().draftId!==importContext.draftId||Number(CR().revision)!==importContext.revision)throw new Error('La clase o el taller cambió.');
    let fileId=pendingCurriculumUpload?.key===uploadKey?pendingCurriculumUpload.fileId:null;
@@ -5212,11 +5279,13 @@ async function handleCurriculumFile(file){
     setCreatorActionProgress('DOCUMENT_UPLOAD','Subiendo el archivo y asociándolo al borrador…','Daniela está analizando el documento',{refresh:false});
     const form=new FormData();form.append('file',file,file.name);
     const uploaded=await App.api.post('/api/v1/files/upload',form,{timeout:120000});
+    if(stop())return;
     fileId=uploaded?.file?.id;if(!fileId)throw new Error('El servidor no confirmó el archivo subido.');
     pendingCurriculumUpload={key:uploadKey,fileId};
    }
    if(!creatorWorkspaceContextIsCurrent(importOwner)||CR().draftId!==initial.draftId||Number(CR().revision)!==importContext.revision)throw new Error('El borrador cambió antes de la lectura.');
-   setCreatorActionProgress('DOCUMENT_ANALYSIS','Extrayendo contenido y preparando campos para revisión por secciones…','Daniela está estructurando el taller',{refresh:false});
+   setCreatorActionProgress('DOCUMENT_ANALYSIS','Extrayendo contenido y preparando campos para revisión por secciones…','Leyendo la guía',{refresh:false,context:'Tu borrador se conserva.'});
+    job.fileId=fileId;job.sent=true;observeReading(job);
    const d=await App.api.post('/api/v1/authoring/parse-document',{
     purpose:'workshop',fileId,fileName:name,
     subjectId,
@@ -5225,15 +5294,17 @@ async function handleCurriculumFile(file){
     knowledgeMode:initial.cfg.knowledgeMode||'HYBRID',language:apiConfigFromEditor(initial.cfg).language||S()?.brand?.workshopLang||S()?.brand?.defaultWorkshopLang||'es',persistChunks:true,
     draftId:importContext.draftId,baseRevision:importContext.revision
    },{timeout:600000});
+    if(stop())return;
     if(!d||!d.success||!d.config)throw new Error((d&&d.error)||'Formato no admitido o documento ilegible');
     const text=String(d.markdownText||'').trim();
     if(text.length<20)throw new Error('El documento no contiene texto suficiente para vincular una fuente verificable.');
     if(!d.sourceId)throw new Error('El servidor no confirmó una fuente asociada al borrador del taller.');
     const sourceId=d.sourceId;
     await loadWorkshopSources(true,importContext.draftId);
+    if(stop())return;
     const live=CR(),liveSectionId=live.sectionId||Q.sectionOfTeacher()?.id;
     if(liveSectionId!==importContext.sectionId||(live.draftId||null)!==importContext.draftId||Number(live.revision||0)!==importContext.revision||App.ui.f.crDirty||JSON.stringify({title:live.title,cfg:live.cfg})!==importContext.localContent){
-     App.ui.typing=null;clearCreatorActionProgress();App.refresh();
+     closeReading(job);App.refresh();
      UI.toast(`La guía quedó guardada como evidencia de conversión para «${sub?.name||'la asignatura original'}», pero el editor cambió durante la importación. Vuelve a ese borrador para aplicar la propuesta.`,'warn');
      return;
     }
@@ -5250,12 +5321,12 @@ async function handleCurriculumFile(file){
     pendingCurriculumUpload=null;
     App.ui.typing=null;
     applyParsedCurriculum(parsed,name,{documentText:text,extractionMethod:d.extractionMethod,warnings:d.warnings,operationId:d.operationId});
-    clearCreatorActionProgress();App.refresh();
+    closeReading(job);App.refresh();
     UI.toast(d.extractionMethod==='LLM'?`Propuesta generada con IA desde ${name}; revisa los campos inferidos.`:`Se preparó una propuesta local desde ${name}; revisa los campos inferidos.`,'warn');
-   }catch(err){App.ui.typing=null;clearCreatorActionProgress();App.refresh();UI.toast(`${err.message||'No fue posible procesar el documento.'} Selecciona el mismo archivo para continuar desde las secciones guardadas.`,'err')}
+   }catch(err){if(stop())return;closeReading(job);App.refresh();UI.toast(`${err.message||'No fue posible procesar el documento.'} Selecciona el mismo archivo para continuar desde las secciones guardadas.`,'err')}
    return;
   }
-  App.ui.typing=null;clearCreatorActionProgress();App.refresh();UI.toast('El servicio de documentos no está disponible.','err');
+  closeReading(job);App.refresh();UI.toast('El servicio de documentos no está disponible.','err');
  };
  processDocument();
 }

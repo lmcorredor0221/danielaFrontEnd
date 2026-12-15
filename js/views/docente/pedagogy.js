@@ -109,6 +109,11 @@ App.loadTeacherCurriculumContext=async function(force=false,sectionId=null){
  const prior=App.store.server.get(cacheKey);
  const snapshot=()=>curriculumSnapshot(subjectId,scope,cacheKey);
  if(!force&&prior.status==='success'&&Date.now()-(prior.data?.loadedAt||0)<60000)return snapshot();
+ // A failed refresh must not restore the last permitted snapshot from the HTTP cache.
+ // The authoring view can remount at each refresh. Only the explicit retry may
+ // query a denied scope again during the cache window.
+ if(!force&&prior.status==='error'&&Date.now()-prior.updatedAt<60000)throw prior.error;
+ const refreshCatalog=force||prior.status==='error';
  const loadingKey=`${tenantId}:${me.id}:${scopeKey}`;
  if(curriculumLoading.has(loadingKey))return curriculumLoading.get(loadingKey);
  const contextKey='teacher_tutor_context_'+tenantId+'_'+me.id;
@@ -117,8 +122,8 @@ App.loadTeacherCurriculumContext=async function(force=false,sectionId=null){
   try{
    const query=new URLSearchParams({offeringMode:mode,...(scope.offeringId?{offeringId:scope.offeringId}:{})});
    const [curriculum,competencies]=await Promise.all([
-    App.api.getResource('/api/v1/academic/subjects/'+encodeURIComponent(subjectId)+'/curriculum?'+query,{ttlMs:60000,force}),
-    App.api.getResource('/api/v1/academic/competencies?'+new URLSearchParams({subjectId,...(scope.offeringId?{offeringId:scope.offeringId}:{}),offeringMode:mode}),{ttlMs:60000,force})
+    App.api.getResource('/api/v1/academic/subjects/'+encodeURIComponent(subjectId)+'/curriculum?'+query,{ttlMs:60000,force:refreshCatalog}),
+    App.api.getResource('/api/v1/academic/competencies?'+new URLSearchParams({subjectId,...(scope.offeringId?{offeringId:scope.offeringId}:{}),offeringMode:mode}),{ttlMs:60000,force:refreshCatalog})
    ]);
    const current=Q.sectionOfTeacher(),currentScope={subjectId:current?.subjectId||current?.subject_id,offeringId:current?.offeringId||current?.offering_id||null};
    if(current?.id!==section.id||currentScope.subjectId!==subjectId||currentScope.offeringId!==offeringId){App.store.server.set(cacheKey,null,'idle');return null}

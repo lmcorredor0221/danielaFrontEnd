@@ -154,7 +154,7 @@
  }
 
  // Reuse the same dialog and transaction from the question, grading and matrix.
- async function edit(el,workshop=false){
+ async function edit(el,workshop=false,force=false){
   const parent=el.dataset.act==='crAssessmentLinks'?App.ui.modal:null;
   if(App.ui.f.crSending||App.ui.modal&&!parent)return;
   if(parent?.dirty||parent?.pendingAssessment){UI.toast('Aplica o cancela los cambios de evaluación antes de revisar los vínculos.','warn');return;}
@@ -164,9 +164,9 @@
   if(!workshop&&!item)return;
   const stamp=JSON.stringify([item,focus(cfg)]),returnTo=restore(el);
   try{
-   const context=await App.loadTeacherCurriculumContext(false,c.sectionId);
+   const context=await App.loadTeacherCurriculumContext(force,c.sectionId);
    if(!current()||(App.ui.modal||null)!==parent)return;
-   if(!context)throw Error();
+   if(!context)throw Object.assign(new Error(),{status:409});
    const m=project(cfg,context),q=m.questions.find(q=>q.item===item);
    const selected=workshop?m.selected:q.links;
    const grading=el.dataset.act==='grCurriculum',limited=!workshop&&!grading&&selected.size>0;
@@ -224,7 +224,20 @@
      return true;
     }});
    if(!grading)wirePicker(document.querySelector('#overlay form.mod'),m,selected,item);
-  }catch{UI.toast('No fue posible abrir el programa de esta sección. Vuelve a intentarlo.','err')}
+  }catch(error){
+   if(!current()||(App.ui.modal||null)!==parent)return;
+   if(App.parse().key!=='create'){UI.toast('No fue posible abrir el programa de esta sección. Vuelve a intentarlo.','err');return}
+   const reason=error?.status===403?'No tienes permiso para consultar este programa.':
+    error?.status===409?'La oferta académica cambió. Comprueba la clase seleccionada.':'No fue posible abrir el programa de esta sección.';
+   UI.modal({title:'Programa y aprendizajes',className:'d7-dialog d7-denied',stack:!!parent,
+    body:`<p role="alert" class="callout warn">${reason} Se conserva tu borrador.</p>
+      <p>Puedes seguir editando y volver al programa cuando recuperes el acceso.</p>`,
+    cancelLabel:'Definir después',submit:'Reintentar',onClosed:returnTo,onSubmit:()=>{
+     UI.close(true);
+     if(current()&&(App.ui.modal||null)===parent)edit(el,workshop,true);
+     return false;
+    }});
+  }
  }
  function multiSelect(name,label,rows,selected=[]){
   const checked=new Set(selected||[]);
