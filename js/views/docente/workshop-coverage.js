@@ -194,7 +194,7 @@
       <label><input type="checkbox" name="syncPlan"> Actualizar también los vínculos de la ficha de actividad</label></div>`:''}
     ${item?`<p>La rúbrica se revisa por separado. Si cambias vínculos, revisa la evaluación antes de publicar.</p>${grading?multiSelect('criterionIds','Criterios de la rúbrica del taller',cfg.rubricCriteria||[],item.curriculum?.criterionIds):''}`:''}
     </div>`;
-   UI.modal({stack:!!parent,title:workshop?'Programa y aprendizajes':'Vínculo curricular de la pregunta',wide:true,body,onClosed:returnTo,
+   UI.modal({className:'d7-dialog d7-catalog',stack:!!parent,title:workshop?'Programa y aprendizajes':'Vínculo curricular de la pregunta',wide:true,body,onClosed:returnTo,
     submit:workshop?'Aplicar al taller':'Guardar vínculo',
     onSubmit:(data,form)=>{
      const error=msg=>{UI.toast(msg,'err');return false};

@@ -128,6 +128,7 @@ function editorConfigFromApi(config){
  if(!Array.isArray(result.compIds)&&Array.isArray(result.competencyIds))result.compIds=[...result.competencyIds];
  return result;
 }
+App.authoringConfigForDisplay=editorConfigFromApi;
 function candidateReviewIssues(op){
  const rows=[...(op?.candidate?.pedagogicalReview?.issues||[]),...(op?.progress?.authoringDiagnostics?.findings||[])];
  const seen=new Set();
@@ -1017,7 +1018,7 @@ App.openAuthoringDraft=async(draftId,options={})=>{
   const publication=draft.publication||{},targetIds=publication.targetSectionIds||[];
   const sections=Q.mySections(App.me('docente').id),section=sections.find(row=>targetIds.includes(row.id))||sections.find(row=>row.subjectId===draft.subjectId);
   if(!section)throw new Error('No tienes una sección asignada para editar este taller.');
-  const due=publication.dueDate?new Date(publication.dueDate).toISOString().slice(0,10):new Date(Date.now()+12096e5).toISOString().slice(0,10);
+  const deadline=workshopDeadline(publication.dueDate);
   const cfg=editorConfigFromApi(draft.config||{}),resumeQuestionId=draft.progress?.nextQuestionId||null,foundIndex=resumeQuestionId?QS.findIndex(row=>row.id===resumeQuestionId):QS.length,resumeIndex=foundIndex<0?0:foundIndex;
   rememberCreatorSection(CR());
   creatorContextEpoch++;clearCreatorUiContext();
@@ -1027,7 +1028,7 @@ App.openAuthoringDraft=async(draftId,options={})=>{
     pedagogicalReviewState:draft.pedagogicalReviewState||'MISSING',publication:U.clone(publication),
     sourceWorkshopId:draft.sourceWorkshopId||null,basePublishedVersion:draft.basePublishedVersion||null,
     pub:{sectionId:section.id,type:publication.isGraded?'Calificable':'Formativo',weight:publication.weight??0,
-     evalMode:publication.evalMode||draft.config?.evalMode||'Híbrida',due,notify:false},
+     evalMode:publication.evalMode||draft.config?.evalMode||'Híbrida',...deadline,notify:publication.notify===true},
     sandbox:null,previewError:null,previewSession:null,done:null};
   App.mutate(state=>{
    state.ctx.sectionId=section.id;
@@ -1088,14 +1089,73 @@ function aiReply(q,text){
 }
 function next(){const c=CR();App.ui.f.crUseSuggestionArmed=false;App.ui.f.crSelectedCompIds=null;App.ui.f.crSelectedCompIdsFor=null;App.ui.f.crSelectedSourceIds=null;App.ui.f.crSelectedSourceIdsFor=null;App.ui.f.crSaveError='';c.qi++;if(c.qi>=QS.length){const w=App.cfgWarnings(c.cfg),p=App.cfgPending(c.cfg);c.log.push({r:'ai',t:`¡Listo! Generé la propuesta estructurada, la rúbrica analítica y los prompts separados para <b>TutorAgent</b> y <b>EvaluatorAgent</b>. Encontré ${w.length} advertencia(s) y ${p.length} pregunta(s) pendiente(s). Pasa a la pestaña «Propuesta» para revisar.`})}else c.log.push({r:'ai',t:QS[c.qi].q})}
 
+// Keep the pending answer in the candidate while the server revision is inspected.
+// A copy is an independent draft, never another PUT against the contested version.
+async function compareDraftRevisions(candidate, question=null){
+ const owner=captureCreatorContext(),id=candidate.draftId;
+ const snapshot=()=>stableJson([CR()?.revision,CR()?.title,CR()?.cfg,CR()?.pub,App.ui.f.crInput]);
+ const start=snapshot();
+ const valid=()=>creatorContextIsCurrent(owner)&&CR()?.draftId===id&&snapshot()===start;
+ if(!id||!valid()||App.ui.modal)return;
+ let saved;
+ try{saved=(await App.api.get('/api/v1/authoring/drafts/'+encodeURIComponent(id),{noRetry:true}))?.draft}
+ catch{if(valid())UI.toast('No pude consultar la otra revisión. Tu edición sigue en esta pestaña.','warn');return}
+ if(!valid()||App.ui.modal||saved?.id!==id||saved.subjectId!==sectionSubject())return;
+ const left=saved.config||{},right=apiConfigFromEditor(candidate.cfg);
+ const field=question?.k,key=configAliases[field]||field;
+ const title=question?.label||'Contenido del taller';
+ const summary=(name,config)=>{
+  const value=field==='title'?name:config[key];
+  if(field&&['string','boolean','number'].includes(typeof value))return String(value);
+  return [name,...(config.phases||[]).flatMap(p=>(p.items||[]).map(q=>q.question||q.q))].filter(Boolean).join('\n');
+ };
+ const detail=(caption,name,config)=>`<article><b>${caption}</b><p>${e(summary(name,config)||'Sin definir')}</p></article>`;
+ const modal={title:'Hay otra revisión guardada',className:'d7-dialog d7-conflict',confirmation:true,
+  body:`<section data-testid="draft-comparison"><p>Compara antes de decidir. Tu edición sigue en esta pestaña.</p>
+   <strong>${e(title)}</strong>
+   ${detail('Guardada · revisión '+Number(saved.revision),saved.title,left)}
+   ${detail('Tu edición · desde la revisión '+Number(candidate.revision),candidate.title,right)}
+   <p>La copia se guarda como borrador independiente. Revisa los materiales y la entrega antes de publicarla.</p>
+   <button class="btn btn-sec" type="button" data-act="crReloadConflict">Recuperar la guardada</button></section>`,
+  cancelLabel:'Seguir editando',submit:'Guardar como copia',submittingLabel:'Guardando copia…',
+  onSubmit:async()=>{
+   if(!valid())throw new Error('Cambió la edición. Vuelve a comparar las revisiones.');
+   if(modal.copyId)throw new Error('La copia ya está guardada. Ábrela desde Mis talleres.');
+   const copy={...candidate,draftId:null,title:((candidate.title||'Taller').slice(0,145)+' · Copia')};
+   const created=await persistAuthoringDraft(copy);
+   modal.copyId=created.id;
+   if(!valid())return;
+   await App.openAuthoringDraft(created.id);
+   if(CR()?.draftId===created.id)UI.toast('Copia guardada. El original conserva la revisión anterior.','ok');
+   else UI.toast('Copia guardada. Puedes abrirla desde Mis talleres.','warn');
+  }};
+ UI.modal(modal);
+}
+function retryDraftNotice(){
+ if(App.ui.modal||!App.ui.f.crSaveError)return;
+ const owner=captureCreatorContext();
+ UI.modal({title:'No se pudo guardar',className:'d7-dialog',cancelLabel:'Seguir editando',submit:'Reintentar guardado',
+  body:`<p role="alert">${e(App.ui.f.crSaveError)}</p>`,
+  onSubmit:async()=>{
+   if(!creatorContextIsCurrent(owner))return;
+   const ok=await saveAuthoringDraft();
+   if(!ok&&creatorContextIsCurrent(owner)&&App.ui.f.crConflictDraftId){
+    setTimeout(()=>{if(creatorContextIsCurrent(owner))void compareDraftRevisions(U.clone(CR()))},0);
+    return;
+   }
+   return ok;
+  }});
+}
 async function commitAuthoringAnswer(q,text){
  const base=CR(),baseDraftId=base.draftId||null,baseRevision=Number(base.revision||0),baseQi=base.qi,subjectId=sectionSubject();
+ const owner=captureCreatorContext(),workspace=captureCreatorWorkspaceContext(base);
  const candidate=U.clone(base),selected=q.kind==='comp'?selectedCatalogIds('comp',base):q.kind==='sources'?selectedCatalogIds('sources',base):[];
  const error=apply(candidate,q,text,selected);
  if(error){App.ui.f.crSaveError=error;UI.toast(error,'err');App.refresh();return false}
  App.ui.f.crInput=text;App.ui.f.crSaveError='';App.ui.f.crConflictDraftId=null;App.ui.f.crSending=true;App.ui.typing='creator';setCreatorActionProgress('AUTHORING_ANSWER','Guardando tu respuesta y actualizando el borrador…','Daniela está trabajando');
  try{
   const saved=await persistAuthoringDraft(candidate);
+  if(!creatorContextIsCurrent(owner)){rememberSavedCreatorDraft(candidate,saved);return false}
   const current=CR();
   if(!current||(current.draftId||null)!==baseDraftId||Number(current.revision||0)!==baseRevision||current.qi!==baseQi||sectionSubject()!==subjectId){
    App.ui.f.crConflictDraftId=saved.id;App.ui.f.crSaveError='El servidor guardó la respuesta, pero el editor cambió durante el envío. Recarga el borrador para continuar desde la revisión guardada.';UI.toast(App.ui.f.crSaveError,'warn');return false;
@@ -1108,11 +1168,12 @@ async function commitAuthoringAnswer(q,text){
   App.mutate(state=>{state.creator=candidate});App.ui.f.crDirty=false;
   next();App.store.save();return true;
  }catch(error){
+  if(!creatorContextIsCurrent(owner))return false;
   const conflict=Number(error?.status)===409||error?.code==='DRAFT_REVISION_CONFLICT';
   App.ui.f.crSaveError=conflict?'El borrador cambió en otra pestaña. Recarga la revisión vigente antes de seguir.':saveFailureMessage(error,'No se pudo guardar la respuesta. Tu texto sigue disponible para reintentar.');
-  if(conflict)App.ui.f.crConflictDraftId=baseDraftId;
+  if(conflict){App.ui.f.crConflictDraftId=baseDraftId;void compareDraftRevisions(candidate,q)}
   UI.toast(App.ui.f.crSaveError,conflict?'warn':'err');return false;
- }finally{App.ui.f.crSending=false;App.ui.typing=null;clearCreatorActionProgress();App.refresh()}
+ }finally{if(creatorWorkspaceContextIsCurrent(workspace)){App.ui.f.crSending=false;App.ui.typing=null;clearCreatorActionProgress();App.refresh()}}
 }
 
 function saveFailureMessage(error,fallback){
@@ -1133,8 +1194,10 @@ async function saveAuthoringDraft(){
   publication.isGraded=candidate.pub.type==='Calificable';
   publication.weight=candidate.pub.type==='Formativo'?0:Number(candidate.pub.weight)||0;
   publication.evalMode=candidate.pub.evalMode||candidate.cfg.evalMode||'Híbrida';
-  const dueDate=candidate.pub.due?new Date(candidate.pub.due).getTime():NaN;
+  const dueDate=workshopInstant(candidate.pub,publication.dueDate);
   if(Number.isSafeInteger(dueDate)&&dueDate>=0)publication.dueDate=dueDate;
+  else if(candidate.pub.dueTime!=null)delete publication.dueDate;
+  if(candidate.pub.notify||'notify' in publication)publication.notify=!!candidate.pub.notify;
   candidate.publication=publication;
  }
  App.ui.f.crSaveError='';App.ui.f.crConflictDraftId=null;App.ui.f.crSending=true;setCreatorActionProgress('DRAFT_SAVE','Guardando los cambios del taller…','Guardando borrador');
@@ -1153,7 +1216,8 @@ async function saveAuthoringDraft(){
   if(!creatorContextIsCurrent(owner))return false;
   const conflict=Number(error?.status)===409||error?.code==='DRAFT_REVISION_CONFLICT';
   App.ui.f.crSaveError=conflict?'El borrador cambió en otra pestaña. Recarga la revisión vigente antes de guardar de nuevo.':saveFailureMessage(error,'No se pudo guardar el borrador. Tus cambios siguen en el editor para reintentar.');
-  if(conflict)App.ui.f.crConflictDraftId=baseDraftId;
+  if(conflict){App.ui.f.crConflictDraftId=baseDraftId;void compareDraftRevisions(candidate)}
+  else if(baseDraftId&&baseStep==='proposal'&&Number(error?.status)===503)retryDraftNotice();
   UI.toast(App.ui.f.crSaveError,conflict?'warn':'err');return false;
  }finally{if(creatorWorkspaceContextIsCurrent(workspaceOwner)){App.ui.f.crSending=false;App.ui.typing=null;clearCreatorActionProgress();App.refresh()}}
 }
@@ -1173,6 +1237,7 @@ function ensureImportInput(){
    if(App.parse().role!=='docente'||App.parse().key!=='create'||owner&&!creatorWorkspaceContextIsCurrent(owner)){
     UI.toast('La clase cambió. Selecciona de nuevo el documento.','warn');return;
    }
+   if(App.ui.modal?.importOwner)return stageImport(file);
    handleCurriculumFile(file);
   });
  }
@@ -1189,20 +1254,25 @@ App.act('crChooseClass',async el=>{
  App.refresh();
  document.querySelector('#studio-class')?.focus({preventScroll:true});
 });
+function courseExamples(){
+ const presets=(App.promptPresets||[]).filter(p=>p.subjectId===sectionSubject());
+ if(!presets.length)return '';
+ return `<section class="d7-examples"><b>Ejemplos de esta asignatura</b><div class="chips">${presets.map(p=>`<button class="chip" data-act="crPreset" data-id="${e(p.id)}">${e(p.title)}</button>`).join('')}</div></section>`;
+}
 function modeSelectorBar(c){
  const m=c.step==='chat'?'AI':App.ui.f.crImport===true||App.ui.f.crImport==null&&c.cfg.creationMode==='DOCUMENT'?'DOCUMENT':'MANUAL',pdfBusy=App.ui.typing==='pdf',start=r7Fresh(c);
  const section=Q.section(c.sectionId)||Q.sectionOfTeacher(),subject=Q.subject(section?.subjectId);
  const options=[['MANUAL','edit','Escribir desde cero','Redacta las preguntas a tu ritmo. Puedes terminar sin usar IA.'],
   ['AI','spark','Conversar con Daniela','Explica tu idea y elige qué incluir de su propuesta.'],
   ['DOCUMENT','file','Importar archivo con IA','Compara la guía con lo que Daniela interpreta antes de añadirlo.']];
- const modes=options.map(([mode,icon,label,desc])=>`<button type="button" ${!start&&mode==='AI'?'data-act="crStep" data-k="chat"':'data-act="crSetMode"'} data-m="${mode}" class="${start?'d7-option':mode==='AI'?'step btn btn-sm btn-sec':'btn btn-sm btn-sec'}" ${!start&&m===mode?'aria-pressed="true"':''}>
-  ${start?`<span class="d7-row"><span class="d7-icon">${UI.i(icon,20)}</span><span aria-hidden="true">→</span></span><strong>${label}</strong><span>${desc}</span>`:mode==='MANUAL'?'Manual':mode==='AI'?label:'Importar'}</button>`).join('');
+ const modes=(start?options:[options[0],options[2],options[1]]).map(([mode,icon,label,desc])=>`<button type="button" ${!start&&mode==='AI'?'data-act="crStep" data-k="chat"':'data-act="crSetMode"'} data-m="${mode}" class="${start?'d7-option':mode==='AI'?'step btn btn-sm btn-sec':'btn btn-sm btn-sec'}" ${!start&&m===mode?'aria-pressed="true"':''}>
+  ${start?`<span class="d7-row"><span class="d7-icon">${UI.i(icon,20)}</span><span aria-hidden="true">→</span></span><strong>${label}</strong><span>${desc}</span>`:mode==='MANUAL'?'Manual':mode==='AI'?UI.i('spark',16)+' '+label:UI.i('file',15)+' Importar'}</button>`).join('');
  const selected=coverage.focus(c.cfg),n=coverage.keysOf(selected).length;
  ensureImportInput();
  const upload=`<button class="btn btn-sm btn-sec" data-act="crPickPdf" data-testid="btn-upload-doc" ${pdfBusy?'disabled':''}>${pdfBusy?'Analizando…':'Subir archivo'}</button>`;
- const generate=`<button class="btn btn-sm btn-sec" data-act="crOpenAiModal" data-scope="FULL">${UI.i('spark',15)} Asistente IA</button>`;
+ const generate=`<button class="btn btn-sm btn-sec" data-act="crOpenAiModal" data-scope="FULL" aria-label="Asistente IA" title="Generar taller completo con IA">${UI.i('spark',15)} <span>Asistente IA</span></button>`;
  const course=`${e(subject?.name||'Clase')} · ${e(section?.name||section?.group||'Sección actual')}${Q.period(section?.periodId)?.name?' · '+e(Q.period(section.periodId).name):''}`;
- const back=UI.btn('Mis talleres','goWsList',{kind:'sec',size:'sm'});
+ const back=UI.btn('← Mis talleres','goWsList',{kind:'sec',size:'sm'});
  if(start)return `<div class="d7-row"><h1>Crear un taller</h1>${back}</div>
   <div class="d7-course d7-row"><label for="studio-class">Clase</label>
    ${UI.sel('studioClass',Q.mySections(App.me('docente')?.id).map(s=>[s.id,[Q.secName(s),Q.period(s.periodId)?.name].filter(Boolean).join(' · ')]),section?.id,{chg:'crChooseClass',id:'studio-class',dis:App.ui.f.crSending||pdfBusy})}
@@ -1212,11 +1282,14 @@ function modeSelectorBar(c){
    <div class="d7-counts">${['Competencias','Conceptos','Objetivos','Logros'].map((label,i)=>`<span>${label} <b>${Object.values(selected)[i].length}</b></span>`).join('')}</div></div>
    <button class="btn btn-sec" data-act="crProgram">${n?'Ajustar programa':'Explorar catálogo'}</button></section>
   <h2>¿Cómo quieres empezar?</h2><div class="stepper d7-options">${modes}</div>
-  <div class="d7-quick d7-row"><div class="grow"><strong>¿Ya tienes una estructura en mente?</strong>
-   <div>Define el alcance y las fuentes antes de pedir una propuesta.</div></div>${generate}</div>`;
- return `<header class="d7-bar d7-row wsbar">${back}<span class="grow">${course}</span><small role="status">${App.ui.f.crDirty?'Cambios sin guardar':c.draftId?'Borrador · r'+Number(c.revision):'Sin guardar'}</small>
+  <div class="d7-quick d7-row"><div class="grow"><small>ASISTENTE DE DISEÑO</small><strong>¿Ya tienes una estructura en mente?</strong>
+   <div>Define el alcance y las fuentes antes de pedir una propuesta.</div></div>${generate}</div>${courseExamples()}`;
+ return `<header class="d7-bar d7-row wsbar">${back}<span class="grow" title="${course}">${course}</span>
+  <span class="d7-revision">${App.ui.f.crDirty?'Borrador':c.draftStatus==='APPROVED'?'Aprobada':c.draftStatus==='IN_REVIEW'?'En revisión':'Borrador'}${c.draftId?' · r'+Number(c.revision):''}</span>
+  <small role="status">${App.ui.f.crSending?'Guardando…':App.ui.f.crDirty?'Sin guardar':c.draftId?'Guardado':'Sin guardar'}</small>
+  ${UI.btn('Guardar','crQuickSave',{kind:'sec',size:'sm',disabled:App.ui.f.crSending})}
   ${UI.btn('Guardar y salir','crSaveExit',{kind:'sec',size:'sm',disabled:App.ui.f.crSending})}
-  <button class="btn btn-sm btn-sec" data-act="crProgram">Programa · ${n}</button>${modes}${generate}</header>
+  <button class="btn btn-sm btn-sec" data-act="crProgram">${UI.i('book',15)} Programa · ${n}</button>${modes}${generate}</header>
   ${App.ui.f.crImport||m==='DOCUMENT'||pdfBusy?`<div class="d7-upload d7-row"><div class="grow"><b>Importar una guía</b><div>PDF, Word, TXT o Markdown. Revisa las secciones antes de aplicar los cambios.</div></div>${upload}</div>`:''}`;
 }
 function reviewStep(c){
@@ -1235,58 +1308,108 @@ function reviewStep(c){
  ];
  const preview=link('Ver como estudiante','crStaticRead');
  const configured=warnings.length||pending.length;
- return `<div class="d7-review">${coverage.matrix(model)}
+ const origin=model.questions.find(q=>activeQuestion(q.item));
+ const mode=({AI_ONLY:'Solo IA',STRICT_DOCS:'Mis fuentes',HYBRID:'Mixto'})[workshopMode(c.cfg)]||'Mixto';
+ const docs=c.cfg.knowledgeSourceIds?.length||0;
+ return `<div class="d7-review">
+  <section class="d7-checklist d7-review-content" aria-labelledby="d7-review-title">
+   <div class="d7-row"><h2 tabindex="-1" id="d7-review-title">Revisa y prueba</h2>
+    ${origin?link(`Volver a P${origin.number}`,'crResumeQuestion'):link('Volver al editor','crReturn')}</div>
+   <p>Resuelve los pendientes y comprueba la vista del estudiante antes de preparar la entrega.</p>
+   <div class="d7-row d7-sources-row"><div class="grow"><b>Fuentes · ${mode} · ${docs} ${docs===1?'documento':'documentos'}</b>
+    <div>${mode==='Solo IA'?'Se conserva el texto que escribiste o importaste en el borrador.':'Puedes revisar la selección sin modificar tus preguntas.'}</div></div>
+    ${link('Revisar fuentes','crSources')}</div>
+   <div class="d7-row d7-review-summary"><strong>${e(c.title||'Taller sin título')}</strong>
+    <small>${model.questions.length} ${model.questions.length===1?'pregunta':'preguntas'} · ${needs.length?`${needs.length} ${needs.length===1?'pendiente':'pendientes'}`:'Revisar cobertura'}</small></div>
+   ${needs.length?`<div class="d7-checks">${needs.join('')}</div>`:''}
+  </section>
+  ${coverage.matrix(model)}
   <section class="d7-review-content"><div class="d7-row"><h2>Contenido y evaluación</h2>
    ${model.questions.length?preview:''}<button class="btn btn-sec" data-act="crStep" data-k="test" ${ready()?'':'disabled'}>Ensayar una respuesta</button></div>
    <p>${needsReview.length} preguntas con vínculos por revisar. Los requisitos de publicación se comprueban por separado.</p>
-   ${needs.length?`<h3>Antes de continuar</h3><div class="d7-row">${needs.join('')}</div>`:''}
+
    ${configured?`<details class="d7-origin"><summary>Ver ${warnings.length+pending.length} avisos de configuración</summary>
     ${warnings.map(renderWarning).join('')}<div class="d7-row">${pending.map(name=>{
      const q=QS.find(x=>x.label===name);
      return q&&q.kind!=='rubric'?link(name,'crEdit',`data-k="${e(q.k)}"`):link(name,'crReviewTab',`data-tab="${q?'rubric':'settings'}"`);
     }).join('')}</div></details>`:''}
-   ${model.questions.map(q=>`<article class="d7-row"><div class="grow"><b>P${q.number} · ${e(q.item.question||q.item.q||q.item.prompt||'Sin enunciado')}</b>
-    <div>${needsReview.includes(q)?'Por revisar':'Vinculada'} · ${e(String(q.item.maxPoints??'—'))} puntos · Rúbrica · ${e(rubric.filter(r=>q.item.curriculum?.criterionIds?.includes(r.id)).map(r=>r.label||r.name||r.text).join(', ')||'Sin asignar')}</div></div>
-    <button data-act="crLocate" class="btn btn-sm btn-sec" data-pi="${q.pi}" data-ii="${q.ii}">Editar pregunta</button></article>`).join('')}
-   <div class="d7-row">${UI.btn('Volver al editor','crReturn',{kind:'sec'})}${UI.btn('Continuar a publicación','crStep',{data:{k:'publish'},disabled:!ready()})}</div>
+   ${model.questions.map(q=>`<article><div class="qreview-head"><b>P${q.number} · ${e(q.item.question||q.item.q||q.item.prompt||'Sin enunciado')}</b>
+    <button data-act="crLocate" class="btn btn-sm btn-sec" data-pi="${q.pi}" data-ii="${q.ii}">Editar pregunta</button></div>
+    <div class="d7-review-links">${needsReview.includes(q)?'Por revisar':'Vinculada'} · ${e(String(q.item.maxPoints??'—'))} puntos · Rúbrica · ${e(rubric.filter(r=>q.item.curriculum?.criterionIds?.includes(r.id)).map(r=>r.label||r.name||r.text).join(', ')||'Sin asignar')}</div></article>`).join('')}
+   <div class="d7-row">${UI.btn('Continuar a publicación','crStep',{data:{k:'publish'},disabled:!ready()})}</div>
   </section></div>`;
 }
+App.act('crResumeQuestion',()=>{
+ const q=coverage.getModel().questions.find(q=>activeQuestion(q.item));
+ if(q)locateQuestion(q);
+});
 App.act('crReviewTab',el=>{
  const tab=el.dataset.tab;
  App.ui.f.crReview=false;CR().step='proposal';App.ui.tab.crpt=tab==='settings'?'phases':tab;App.refresh();
  document.querySelector('[data-panel-view="'+(tab==='settings'?'config':'editor')+'"]')?.click();
 });
-App.act('crStaticRead',()=>{
+App.act('crStaticRead',el=>{
  const c=CR(),model=coverage.getModel();
- const cards=model.questions.map(({item,number,pi})=>{
+ const cards=model.questions.filter(q=>!el.dataset.only||q.item.id===el.dataset.only).map(({item,number,pi})=>{
   const plan=editorSupportPlan(c.cfg.phases[pi],item);
   const required=plan?.usage==='REQUIRED_INPUT'||plan?.trigger==='INITIAL';
   const resource=plan?.type==='FUNCTION_GRAPH'?UI.graph.inline(item,plan,c.cfg.language||c.cfg.lang):plan?supportPreview(plan):'';
   return `<article><h3>Pregunta ${number}</h3>${item.scenario?`<p>${e(item.scenario)}</p>`:''}
    <p>${e(item.question||item.q||item.prompt||'Sin enunciado')}</p>
-   ${resource&&!required?`<details><summary>Apoyo opcional</summary>${resource}</details>`:resource}</article>`;
+   ${resource&&!required?`<details><summary>Apoyo opcional</summary>${resource}</details>`:resource}<label class="field"><span>Respuesta de prueba</span>
+   <textarea class="in" rows="3" placeholder="Solo para esta vista. Al cerrarla se borra el texto."></textarea></label></article>`;
  });
- UI.modal({title:'Vista del enunciado para el estudiante',wide:true,body:`<section class="d7-static" data-testid="student-reading"><p>Lectura del borrador. Aquí no se registran intentos ni se generan respuestas. Para practicar, usa Ensayar una respuesta.</p>${cards.join('')}</section>`,cancel:false});
+ UI.modal({className:'d7-dialog d7-attached d7-reading',title:'Vista del estudiante · Simulación',wide:true,body:`<section class="d7-static" data-testid="student-reading"><h2>${e(c.title||"Taller sin título")}</h2><p>${c.done?'Lectura del taller publicado.':'Lectura del borrador. Para practicar, usa Ensayar una respuesta.'} Aquí no se registran intentos ni se generan respuestas.</p>${cards.join('')}</section>`,cancel:false});
 });
 function activeQuestion(item){
  return item.id&&item.id===App.ui.f.crActiveId&&App.ui.f.crActiveContext===creatorContextKey();
 }
-function questionIndex(model){
- if(!model.questions.length)return '';
- return `<nav class="d7-index" aria-label="Índice del taller"><b>Contenido · ${model.questions.length} ${model.questions.length===1?"pregunta":"preguntas"}</b>${model.questions.map(q=>`${!q.ii?`<strong>${q.pi+1}. ${e(CR().cfg.phases[q.pi].name)}</strong>`:''}<button data-act="crLocate" data-pi="${q.pi}" data-ii="${q.ii}" ${activeQuestion(q.item)?'aria-current="true"':''}><b>P${q.number}${q.item.maxPoints?' · '+e(String(q.item.maxPoints))+' pts':''}</b><span>${e(q.item.question||q.item.q||q.item.prompt||'Sin enunciado')}</span></button>`).join('')}</nav>`;
+// Presentation only. Selection belongs to the current authoring context, never to the saved workshop.
+function focusItem(item){
+ App.ui.f.crActiveId=item?.id;
+ App.ui.f.crActiveContext=creatorContextKey();
+ App.ui.f.crSingle=!!item?.id;
 }
+function questionIndex(model,hidden){
+ if(hidden||!model.questions.length)return '';
+ const questions=model.questions;
+ const entries=questions.map(({pi,ii,item,number},index)=>`
+  ${!ii?`<strong>${pi+1}. ${e(CR().cfg.phases[pi].name)}</strong>`:''}
+  <button data-act="crLocate" data-pi="${pi}" data-ii="${ii}" ${activeQuestion(item)?'aria-current="true"':''}>
+   <b>P${number}${item.maxPoints?' · '+e(String(item.maxPoints))+' pts':''}</b><span>${e(item.question||item.q||item.prompt||'Sin enunciado')}</span>
+  </button>
+  ${questions[index+1]?.pi!==pi?`<button class="d7-insert" data-act="crIndexAdd" data-pi="${pi}" aria-label="Añadir pregunta a fase ${pi+1}">+ Pregunta</button>`:''}`);
+ return `<nav class="d7-index" id="d7-index" aria-label="Índice del taller"><b>Contenido · ${questions.length} ${questions.length===1?'pregunta':'preguntas'}</b>${entries.join('')}</nav>`;
+}
+App.act('crIndexAdd',el=>addQuestion(Number(el.dataset.pi)));
+App.act('crQuickSave',()=>saveAuthoringDraft());
+App.act('crIndexToggle',()=>{
+ App.ui.f.crHiddenIndex=App.ui.f.crHiddenIndex===creatorContextKey()?null:creatorContextKey();
+ App.refresh();
+ document.querySelector('[data-act="crIndexToggle"]')?.focus({preventScroll:true});
+});
+App.act('crViewQuestions',()=>{
+ const {questions}=coverage.getModel();
+ const selected=questions.find(q=>activeQuestion(q.item));
+ if(selected&&App.ui.f.crSingle){
+  App.ui.f.crSingle=false;App.refresh();
+  returnToQuestion(selected.pi,selected.ii);
+ }else if(questions.length)locateQuestion(selected||questions[0]);
+});
+App.act('crOrder',el=>el.closest('article')?.querySelector(`[data-act="crMoveItem"][data-dir="${el.dataset.dir==='1'?1:-1}"]`)?.click());
 App.act('crSaveExit',async()=>{if(await saveAuthoringDraft()&&!App.ui.f.crDirty)App.go('docente','workshops')});
 App.act('crCoverage',()=>{
  if(App.ui.f.crSending)return;
  App.ui.f.crReview=true;App.ui.f.crStarted=true;delete App.ui.f.crCoverageFilter;
- App.refresh();document.getElementById('coverage-title')?.focus();
+ App.refresh();document.getElementById('d7-review-title')?.focus({preventScroll:true});document.getElementById('view').scrollTop=0;
 });
 App.act('crReturn',()=>{App.ui.f.crReview=false;CR().step='proposal';App.refresh()});
-App.act('crLocate',el=>{
- const pi=Number(el.dataset.pi),ii=Number(el.dataset.ii),phase=CR().cfg.phases[pi];
+App.act('crLocate',el=>locateQuestion(el.dataset));
+function locateQuestion({pi,ii}){
+ pi=Number(pi);ii=Number(ii);
+ const phase=CR().cfg.phases[pi];
  if(!phase?.items[ii])return;
- App.ui.f.crActiveId=phase.items[ii].id;
- App.ui.f.crActiveContext=creatorContextKey();
+ focusItem(phase.items[ii]);
  const key=authoringPhaseUiKey(phase,pi);
  App.ui.f.crReview=false;CR().step='proposal';App.ui.tab.crpt='phases';
  if(!App.authoringPanels.phaseExpanded(key))App.authoringPanels.togglePhase(key);
@@ -1294,55 +1417,155 @@ App.act('crLocate',el=>{
  const card=document.querySelector(`[data-testid="question-card-${pi}-${ii}"]`);
  if(card&&!card.getClientRects().length){document.querySelector('[data-panel-view=editor]')?.click()}
  const visible=document.querySelector(`[data-testid="question-card-${pi}-${ii}"]`);
- if(visible){visible.focus({preventScroll:true});visible.scrollIntoView({block:'start'})}
-});
+ if(!visible)return;
+ const index=document.querySelector('.d7-index'),current=index?.querySelector('[aria-current=true]');
+ if(current)current.scrollIntoView({block:'nearest',inline:'nearest'});
+ visible.focus({preventScroll:true});
+ const view=document.getElementById('view');
+ view.scrollTop=0;
+ const target=visible.querySelector('.d7-stem,.cr-question-statement')||visible;
+ if(target.getBoundingClientRect().bottom>Math.min(innerHeight,view.getBoundingClientRect().bottom)-120)
+  revealAuthoringField(target);
+}
+function revealAuthoringField(target){
+ const view=document.getElementById('view');
+ if(!target?.isConnected||!view||!target.getClientRects().length)return;
+ const top=view.getBoundingClientRect().top;
+ const height=Math.min(innerHeight,view.getBoundingClientRect().bottom)-top;
+ const box=target.getBoundingClientRect();
+ if(box.bottom<=top+height-100&&box.top>=top+8)return;
+ // Keep the phase and question controls above the input, and room for decisions below.
+ view.scrollTop+=box.top-top-Math.max(8,Math.min(275,(height-box.height-120)*.55));
+}
 App.act('crDuplicateItem',el=>{
  const pi=Number(el.dataset.pi),ii=Number(el.dataset.ii),phase=CR().cfg.phases[pi];
  if(!phase?.items[ii]||App.ui.f.crSending)return;
  const copy=U.clone(phase.items[ii]);copy.id=freshItemId();
  if(copy.activityPlan?.activityId){copy.activityPlan.activityId=freshItemId();if(copy.activityId)copy.activityId=copy.activityPlan.activityId}
+ if(App.ui.f.crSingle&&activeQuestion(phase.items[ii]))focusItem(copy);
  App.mutate(()=>{if(phase.supportPlan?.questionIds?.includes(phase.items[ii].id))phase.supportPlan.questionIds.push(copy.id);phase.items.splice(ii+1,0,copy);CR().previewSession=null;CR().sandbox=null});
  UI.toast('Pregunta duplicada. Revisa los puntos y las dependencias.','ok');
 });
+function workshopMode(cfg){
+ return App.knowledge.resolveMode(cfg);
+}
+function setSourcePolicy(cfg,mode,ids){
+ cfg.knowledgeMode=mode;
+ cfg.knowledgeSourceIds=mode==='AI_ONLY'?[]:[...new Set(ids||[])];
+ if(cfg.knowledgeSourceRoles)cfg.knowledgeSourceRoles=Object.fromEntries(Object.entries(cfg.knowledgeSourceRoles).filter(([id])=>cfg.knowledgeSourceIds.includes(id)));
+ App.ui.f.crSelectedSourceIds=null;
+}
 App.act('crSources',()=>{
- const c=CR(),prep=ensureAiPreparation(c);
- prep.tab='sources';prep.values.knowledgeSourceIds=[...(c.cfg.knowledgeSourceIds||[])];prep.values.knowledgeMode=c.cfg.knowledgeMode||'HYBRID';App.refresh();
+ const c=CR(),previous=App.ui.f.aiPreparation;
+ const prep=App.ui.f.aiPreparation={key:aiPrepContextKey(c),tab:'sources',open:true,sourcesOnly:true,previous,
+  values:{scope:'FULL',curriculumFocus:aiPrepInitialSelection(c),lockedFields:[],knowledgeSourceIds:[...(c.cfg.knowledgeSourceIds||[])],knowledgeMode:workshopMode(c.cfg)}};
+ if(prep.values.knowledgeMode==='AI_ONLY')prep.values.knowledgeSourceIds=[];
+ App.refresh();
+});
+function syncSourcePreparation(c){
+ const prep=App.ui.f.aiPreparation;
+ if(!prep||prep.key!==aiPrepContextKey(c))return;
+ prep.values.knowledgeMode=workshopMode(c.cfg);
+ prep.values.knowledgeSourceIds=[...(c.cfg.knowledgeSourceIds||[])];
+}
+App.act('crPolicyMode',el=>{
+ App.ui.f.crDirty=true;
+ App.mutate(({creator:c})=>{
+  setSourcePolicy(c.cfg,el.value,c.cfg.knowledgeSourceIds);
+  syncSourcePreparation(c);
+ });
+});
+App.act('crWorkshopLanguage',el=>{
+ App.ui.f.crDirty=true;
+ App.mutate(({creator:c})=>{c.cfg.lang=el.value;c.cfg.language=el.value});
 });
 App.act('crSourcesApply',el=>{
  const prep=App.ui.f.aiPreparation;if(!prep||prep.generating||prep.key!==aiPrepContextKey(CR()))return;
  captureAiPreparation(el.closest('form'));
  const {knowledgeSourceIds,knowledgeMode}=prep.values;
- if(knowledgeMode==='STRICT_DOCS'&&!knowledgeSourceIds.length)return UI.toast('Selecciona al menos una fuente para usar solo documentos.','warn');
- prep.open=false;
- App.mutate(({creator:c})=>{c.cfg.knowledgeMode=knowledgeMode;c.cfg.knowledgeSourceIds=knowledgeMode==='AI_ONLY'?[]:[...knowledgeSourceIds];App.ui.f.crSelectedSourceIds=null});
+ if(!prep.sourcesOnly||!validSources(prep.values,authorizedSources(CR())))return;
+ App.ui.f.aiPreparation=prep.previous;
+ App.ui.f.crDirty=true;
+ App.mutate(({creator:c})=>{setSourcePolicy(c.cfg,knowledgeMode,knowledgeSourceIds);syncSourcePreparation(c)});
+ document.querySelector('[data-act="crSources"]')?.focus({preventScroll:true});
 });
 
 function conversationQuestion(c,questions=coverage.getModel().questions){
  if(c.step!=='chat')return null;
- return questions.find(q=>q.item.id&&q.item.id===App.ui.f.crActiveId)||questions[App.ui.f.crActiveIndex]||questions[0];
+ return questions.find(q=>activeQuestion(q.item))||questions[0];
 }
 function studioConversation(c){
  const model=coverage.getModel(),questions=model.questions;
  const active=conversationQuestion(c,questions);
  const position=active?.number||0;
  return `<div class="d7-conversation">
-  <section class="d7-context"><small>${e(Q.subject(sectionSubject())?.name||'Clase actual')}</small>
-   <h2>${e(c.title||'Nuevo taller')}</h2>
+  <section class="d7-context">
+   <small>${e(Q.subject(sectionSubject())?.name||'Clase actual')}</small>
+   <h2>${e(c.title||'Taller sin título')}</h2>
+   <div class="d7-row d7-context-tags">
+    <span>Programa · ${coverage.keysOf(coverage.focus(c.cfg)).length}</span>
+    ${UI.btn('Fuentes · '+({AI_ONLY:'Solo IA',STRICT_DOCS:'Mis fuentes',HYBRID:'Mixto'})[workshopMode(c.cfg)],'crSources',{kind:'sec',size:'sm'})}
+    <span>${questions.length} preguntas</span>
+   </div>
    <p>${e(c.cfg.objective||'Describe lo que quieres que tus estudiantes sean capaces de hacer.')}</p>
-   ${active?`<div class="d7-row"><b>Pregunta ${position} de ${questions.length}</b><div>
+   ${active?`<div class="d7-read"><nav class="d7-index" aria-label="Contenido del taller">
+    <b>Contenido · ${questions.length}</b>
+    ${questions.map(q=>`${q.ii===0?`<strong>${q.pi+1}. ${e(c.cfg.phases[q.pi].name)}</strong>`:''}
+     <button type="button" data-act="crChatJump" data-at="${q.number-1}" ${position===q.number?'aria-current="true"':''}><b>P${q.number}</b><span>${e(q.item.question||q.item.q||q.item.prompt||'Sin enunciado')}</span></button>`).join('')}
+   </nav><div><h3>${e(c.cfg.phases[active.pi].name)}</h3>
+   <div class="d7-row"><b>Pregunta ${position} de ${questions.length}</b><div>
     ${UI.btn('Anterior','crReadQuestion',{kind:'sec',size:'sm',disabled:position===1,data:{at:position-2}})}
     ${UI.btn('Siguiente','crReadQuestion',{kind:'sec',size:'sm',disabled:position===questions.length,data:{at:position}})}</div></div>
-    <p class="cr-question-statement">${e(active.item.question||active.item.q||active.item.prompt||'Sin enunciado')}</p>
+    <b>Enunciado</b><p class="cr-question-statement">${e(active.item.question||active.item.q||active.item.prompt||'Sin enunciado')}</p>
     ${UI.graph.inline(active.item,editorSupportPlan(c.cfg.phases[active.pi],active.item),c.cfg.language||c.cfg.lang)}
     ${coverage.summary(model,active.pi,active.ii)}
-    <button class="btn btn-sec" data-act="crLocate" data-pi="${active.pi}" data-ii="${active.ii}">Volver a editar P${position}</button>`:
-    `<div class="d7-row">${UI.btn('Ver programa','crProgram',{kind:'sec'})}${UI.btn('Ir al editor','crReturn',{kind:'sec'})}</div>`}
+    <button class="btn btn-sec" data-act="crLocate" data-pi="${active.pi}" data-ii="${active.ii}">Volver a editar P${position}</button></div></div>`:
+    `<div class="d7-empty-read"><h3>Primera fase</h3><b>Pregunta 1</b>
+     <p class="cr-question-statement">Escribe tu pregunta en el editor o pide una primera propuesta a Daniela.</p>
+     </div>`}
    <details class="d7-details" ${App.ui.f.crChatDetails?'open':''}><summary>Configuración y pendientes</summary>${cfgPanel(!App.ui.f.crSending)}</details>
   </section>
-  <aside class="drawer-talk" aria-label="Conversar con Daniela"><div class="d7-scope d7-row">
-   <span>${active?`Trabajando en P${position} · ${questions.length} ${questions.length===1?'pregunta':'preguntas'} en el taller`:'Preparando el taller'}</span>${UI.btn('Cerrar','crReturn',{kind:'sec',size:'sm'})}</div>
-   ${chatStep(c)}</aside></div>`;
+  <aside class="drawer-talk" aria-label="Conversar con Daniela"><header class="d7-scope d7-row"><div class="grow"><small>Daniela · ${e(Q.subject(sectionSubject())?.name||'Curso')}</small><strong>Conversar con Daniela</strong>
+   </div>${UI.btn('Cerrar ×','crCloseChat',{kind:'sec',size:'sm'})}
+   <div class="d7-row d7-session"><span>${active?`Trabajando en P${position} de ${questions.length}`:'Preparando el taller'}</span>
+    <span>${e(({es:'Español',en:'English',pt:'Português',fr:'Français'})[c.cfg.lang||c.cfg.language||'es'])} · Programa ${coverage.keysOf(coverage.focus(c.cfg)).length||'por definir'}</span></div>
+  </header>
+   ${chatStep(c)}
+   <footer class="d7-drawer-footer">
+    ${UI.btn('Volver al editor','crChatReturn',{kind:'sec',size:'sm'})}
+    ${active&&QS[c.qi]?UI.btn('Pista de P'+position,'crChatHint',{kind:'sec',size:'sm',dis:App.ui.f.crSending,title:'Preparar una consulta sobre esta pregunta'}):''}
+    ${UI.btn('Proponer taller','crChatGenerate',{kind:'pri',size:'sm',dis:App.ui.f.crSending})}
+   </footer></aside></div>`;
 }
+App.act('crCloseChat',()=>{
+ const q=conversationQuestion(CR());
+ if(q)locateQuestion(q);
+ else{CR().step='proposal';App.refresh();document.querySelector('.wsbar [data-m="AI"]')?.focus()}
+});
+document.addEventListener('keydown',event=>{
+ if(event.key!=='Escape'||event.defaultPrevented||App.ui.modal||event.target.closest?.('details[open]')||!event.target.closest?.('.drawer-talk'))return;
+ event.preventDefault();document.querySelector('.drawer-talk [data-act="crCloseChat"]')?.click();
+});
+App.act('crChatReturn',()=>App.acts.crCloseChat());
+App.act('crChatGenerate',()=>App.acts.crOpenAiModal({dataset:{scope:'FULL'}}));
+App.act('crChatHint',()=>{
+ const active=conversationQuestion(CR()),input=document.getElementById('cr-in');
+ if(!input||!active||App.ui.f.crSending)return;
+ // Preparar una consulta editable. No sustituir una entrada pendiente ni llamar al proveedor.
+ if(input.value.trim())UI.toast('Conservé tu mensaje. Puedes consultarlo o guardarlo antes de preparar una pista.','info');
+ else{
+  input.value='Sugiere una pista para P'+active.number+' que oriente al estudiante sin revelar la respuesta.';
+  input.dispatchEvent(new Event('input',{bubbles:true}));
+ }
+ input.focus({preventScroll:true});
+ const drawer=input.closest('.drawer-talk');
+ if(drawer&&drawer.scrollHeight>drawer.clientHeight&&drawer.clientHeight>=520){
+  drawer.scrollTop=0;
+  drawer.scrollIntoView({block:'nearest'});
+ }
+ if(input.getBoundingClientRect().bottom>innerHeight-64||input.getBoundingClientRect().top<0)input.scrollIntoView({block:'center'});
+});
+App.act('crChatJump',el=>App.acts.crReadQuestion(el));
 App.act('crReadQuestion',el=>{
  const q=coverage.getModel().questions[Number(el.dataset.at)];
  if(q){App.ui.f.crActiveId=q.item.id;App.ui.f.crActiveIndex=q.number-1;App.ui.f.crActiveContext=creatorContextKey();App.refresh()}
@@ -1360,15 +1583,25 @@ App.act('crKeepAnswer',()=>{
 });
 App.act('crPlanSize',()=>{
  const c=CR(),model=coverage.getModel(),owner=captureCreatorContext();
+ const previous=App.ui.f.aiPreparation;
+ const active=previous?.key===aiPrepContextKey(c)&&previous.values?.scope==='FULL'?previous:null;
+ const lines=String(active?.values.instruction||'').split('\n');
+ const target=active?.sizeLine && lines.includes(active.sizeLine)?active.sizeCount:'';
  UI.modal({title:'Planificar preguntas',submit:'Preparar orientación',body:`<p>Hay ${model.questions.length} preguntas en ${(c.cfg.phases||[]).length} fases. Puedes añadir o quitar preguntas directamente en el editor.</p>
-  ${UI.field('Cantidad deseada para la propuesta de IA',UI.input('targetCount','',{type:'number',min:1,step:1}))}
+  ${UI.field('Cantidad deseada para la propuesta de IA',UI.input('targetCount',target,{type:'number',min:1,step:1}))}
   <p>Deja el campo vacío para pedir una recomendación según el programa. Podrás revisar la orientación antes de generar.</p>`,onSubmit:data=>{
    if(!creatorContextIsCurrent(owner))return false;
    const n=Number(data.targetCount);
    if(data.targetCount!==''&&(!Number.isSafeInteger(n)||n<1)){UI.toast('Usa una cantidad entera positiva.','warn');return false}
    const prep=ensureAiPreparation(c,'FULL');prep.tab='generate';
    const instruction=n?`Propón un total de ${n} preguntas para cubrir los aprendizajes seleccionados.`:'Recomienda una cantidad de preguntas adecuada al objetivo y los aprendizajes seleccionados. Distribúyelas por fases.';
-   prep.values.instruction=[prep.values.instruction,instruction].filter(Boolean).join('\n');
+   // El docente puede editar la orientación. Sustituir únicamente la línea que sigue intacta.
+   const original=String(prep.values.instruction||'').split('\n');
+   const index=prep.sizeLine?original.lastIndexOf(prep.sizeLine):-1;
+   if(index>=0)original[index]=instruction;
+   else original.push(instruction);
+   prep.sizeLine=instruction;prep.sizeCount=n||'';
+   prep.values.instruction=original.filter((line,i)=>line||i>0).join('\n');
    App.refresh();return true;
   }});
 });
@@ -1393,9 +1626,14 @@ App.reg('docente','create',{label:'nav.createWorkshop',icon:'spark',nav:1,order:
  };
  mountContext().catch(()=>{loadAuthoringDrafts();loadWorkshopSources()});
 },render(){
- if(!sectionSubject())return UI.page('Crear taller','',UI.empty('No hay una sección docente cargada. Vuelve a Mis secciones para seleccionar una asignatura.'));
+ if(!sectionSubject())return `<div class="d7"><section class="d7-notice">
+  <small>Daniela · Programa y aprendizajes</small><h1>Crear taller</h1>
+  <p role="status">No hay una sección docente cargada. Vuelve a Mis secciones para seleccionar una asignatura.</p>
+  <div class="d7-row"><a class="btn btn-pri" href="#/docente/sections">Mis secciones</a></div>
+ </section></div>`;
  const s=S();init();const c=CR();
  if(c.done)return done(c);
+ if(pendingReceipt(c))return `<div class="d7">${publishStep(c)}</div>`;
  const aiPreparation=App.ui.f.aiPreparation;
  if(aiPreparation?.open&&aiPreparation.key===aiPrepContextKey(c))return renderAiPreparation(c,aiPreparation);
  const can={publish:ready()};
@@ -1420,7 +1658,11 @@ App.reg('docente','create',{label:'nav.createWorkshop',icon:'spark',nav:1,order:
  const other=start?draftsPanel:`<div class="d7-row d7-tools">${generationHistoryAction}<span class="sp"></span>${UI.btn('Empezar de nuevo','crReset',{kind:'sec',size:'sm',icon:'refresh'})}</div>${draftsPanel}`;
  const stage=review?'Revisar el taller':({chat:'Conversar con Daniela',proposal:'Construir el taller',test:'Probar el taller',publish:'Publicar el taller'})[c.step];
  const heading=start?'':`<h1 class="sr-only">${stage}${c.title?' · '+e(c.title):''}</h1>`;
- return `<div class="d7 ${start?'d7-start':''}">${heading}${modeBar}${start?'':nav}${notices}${body}${other}${creatorActionProgress()}</div>`;
+ return `<div class="d7 ${start?'d7-start':''}">${heading}${modeBar}${start?'':nav}${notices}
+  <nav class="d7-compact" aria-label="Herramientas de la primera pregunta">
+   <button type="button" class="btn btn-pri" data-act="crFocusFirst">Ir al enunciado ↓</button>
+   <button type="button" class="btn btn-sec" data-act="crMoreTools" aria-expanded="false">Más opciones</button>
+  </nav>${body}${other}${creatorActionProgress()}</div>`;
 }});
 App.act('crOpenDraft',el=>App.openAuthoringDraft(el.dataset.draft).catch(()=>{}));
 App.act('crDismissApplyReceipt',()=>{delete App.ui.f.crApplyReceipt;App.refresh()});
@@ -1454,32 +1696,28 @@ function chatStep(c){
  }
  const comps=App.authoringCurriculumCatalog()?.competencies||[];
  const sources=authorizedSources(c);
- const presets=(App.promptPresets||[]).filter(p=>p.subjectId===sectionSubject());
- const presetBar=presets.length?`<div class="card" style="background:var(--brand-50);border-color:var(--brand);padding:10px 12px;margin-bottom:12px"><div class="row" style="margin-bottom:6px"><b>✨ Ejemplos de Demostración (Showroom Comercial · Carga en 1 clic)</b><span class="sp"></span><small class="mut">Ejemplos pre-parametrizados para demostrar la plataforma; en operación real cada docente parametriza sus propios talleres abajo</small></div><div class="chips">${presets.map(p=>`<button class="chip" data-act="crPreset" data-id="${p.id}">🚀 ${e(p.title)}</button>`).join('')}</div></div>`:'';
- const pdfDrop=`<div id="cr-pdf-drop" class="card" style="border:2px dashed var(--brand);background:#f8fafc;padding:12px 14px;margin-bottom:12px">
+ const presetBar=courseExamples();
+ const pdfDrop=`<div id="cr-pdf-drop" class="d7-drop">
   <div class="row" style="gap:10px;flex-wrap:wrap">
-   <span class="avatar" style="background:var(--brand-50);color:var(--brand)">${UI.i('file',18)}</span>
-   <div class="grow">
-    <b>Importar el taller desde una guía</b><br>
-    <small class="mut">Arrastra aquí tu guía docente, syllabus o taller en <b>PDF / DOCX / TXT / MD</b> para autocompletar fases, objetivos, pistas y rúbrica.</small>
-   </div>
+   <div class="grow"><b>Importar desde una guía</b><br><small class="mut">Arrastra aquí un PDF, Word, TXT o Markdown.</small></div>
    ${UI.btn(pdfBusy?'Analizando documento…':'Subir PDF o Guía','crPickPdf',{size:'sm',kind:'pri',icon:'upload',dis:pdfBusy})}
   </div>
  </div>`;
- return `${presetBar}<div>${UI.card('Conversar con Daniela',`<div class="row" style="margin-bottom:8px;gap:10px">${UI.daniela('authoring',{size:'sm',style:'width:38px;height:38px'})}<small class="mut">${doneQ?'Conversación completa':`Guía del taller · Paso ${c.qi+1} de ${QS.length}`}</small><span class="sp"></span>${UI.bar(Math.min(c.qi,QS.length)/QS.length*100,'','Avance de la guía del taller')}</div>
+ return `${presetBar}<div>${UI.card('',`<div class="row" style="margin-bottom:8px;gap:10px"><small class="mut">${doneQ?'Conversación completa':`Guía del taller · Paso ${c.qi+1} de ${QS.length}`}</small><span class="sp"></span>${UI.bar(Math.min(c.qi,QS.length)/QS.length*100,'','Avance de la guía del taller')}</div>
   <div class="chat" id="cr-chat" tabindex="0" role="region" aria-label="Mensajes con Daniela" data-keep="0">${c.log.map((m,mi)=>`<div class="msg ${m.r}">${m.r==='ai'?UI.danielaIdentity('authoring','Daniela'):'<span class="who">Tú</span>'}${m.safeText?e(m.t):(m.r==='ai'?m.t:e(m.t))}${m.r==='ai'&&m.contextual&&m.questionId===q?.id&&m.suggestedValue&&!['comp','competencies','sources','rubric'].includes(q.kind)?`<div style="margin-top:8px"><button class="chip" data-act="crUseSuggestion" data-i="${mi}" ${App.ui.f.crSending?'disabled':''}>Usar propuesta como borrador editable</button></div>`:''}${m.r==='ai'&&m.contextual&&m.source==='template'?'<small class="mut" style="display:block;margin-top:6px">Ejemplo orientativo; revísalo y registra los criterios en el editor estructurado.</small>':''}${m.r==='ai'&&m.contextual&&m.source==='catalog_fallback'?'<small class="mut" style="display:block;margin-top:6px">Guía básica del catálogo; la respuesta no usa el modelo.</small>':''}</div>`).join('')}${tp?`<div class="msg ai typing">${UI.danielaIdentity('thinking','Daniela está preparando la respuesta…')}<i></i><i></i><i></i></div>`:''}</div>
   ${!doneQ&&q.kind==='comp'?`<div><small class="mut">Selecciona competencias existentes; una propuesta escrita no se convierte en un registro curricular.</small><div class="chips" style="margin-top:10px">${comps.map(x=>{const selected=selectedCatalogIds('comp',c).includes(x.id);return `<button class="chip ${selected?'on':''}" data-act="crComp" data-id="${x.id}" ${App.ui.f.crSending?'disabled':''}>${selected?'✓ ':''}${e(x.name)}</button>`}).join('')}</div></div>`:''}
   ${!doneQ&&q.kind==='sources'?`<div><small class="mut">Selecciona explícitamente las fuentes que este taller podrá consultar. La selección queda vinculada a este borrador y no cambia la selección del tutor ni la de otros talleres.</small><div class="chips" style="margin-top:10px">${sources.map(x=>{const selected=selectedCatalogIds('sources',c).includes(x.id),archived=x.sourceStatus==='ARCHIVED';return `<button class="chip ${selected?'on':''}" data-act="crSource" data-id="${e(x.id)}" ${App.ui.f.crSending||archived?'disabled':''} title="${archived?'Fuente archivada; restáurala en el repositorio del curso para volver a seleccionarla.':'Seleccionar para este taller'}">${selected?'✓ ':''}${e(x.title||x.name||x.reference||'Fuente')} <small>· ${archived?'Archivada':e(sourceOwnerLabel(x))}</small></button>`}).join('')||'<span class="mut">No hay fuentes verificadas para esta asignatura. Puedes crear el taller sin documentos o añadir una fuente desde el repositorio del curso.</span>'}</div>${App.ui.f.workshopSourcesError?UI.callout(e(App.ui.f.workshopSourcesError),'warn','alert'):''}</div>`:''}
   ${!doneQ&&q.kind==='rubric'?`<div class="callout info">El editor estructurado guarda criterios, descriptores y pesos. ${UI.btn('Abrir editor de rúbrica','crOpenRubric',{kind:'sec',size:'sm',dis:App.ui.f.crSending})}</div>`:''}
   ${!doneQ&&q.kind==='visual'&&App.visualEngine?`<div class="chips" style="margin-top:10px">${[{k:'FUNCTION_GRAPH',l:'Gráfica de función',d:'Parábola, exponencial, logaritmo o seno'},...App.visualEngine.TYPES].map(vt=>`<button class="chip" data-act="crVisChip" data-k="${vt.k}" data-l="${e(vt.l)}">${e(vt.l)} · <small>${e(vt.d)}</small></button>`).join('')}</div>`:''}
   ${doneQ?`<div class="row" style="margin-top:12px">${UI.btn('Ver propuesta','crStep',{data:{k:'proposal'},icon:'chev'})} ${UI.btn('Probar en Sandbox','crStep',{kind:'sec',data:{k:'test'},icon:'play'})}</div>`
-  :`<div class="chatin"><textarea id="cr-in" aria-label="Mensaje para Daniela" data-enter="crSend" rows="2" ${App.ui.f.crSending?'disabled':''} placeholder="${q.kind==='comp'?'Selecciona competencias del catálogo…':q.kind==='sources'?'Selecciona fuentes del catálogo…':q.kind==='rubric'?'Edita la rúbrica estructurada…':'Escribe tu respuesta…'}">${e(App.ui.f.crInput||'')}</textarea>${UI.btn('','crSend',{icon:'send',title:'Enviar',dis:App.ui.f.crSending})}</div>
+  :`<label class="d7-chat-label" for="cr-in">Tu respuesta o consulta</label><div class="chatin"><textarea id="cr-in" aria-label="Mensaje para Daniela" aria-describedby="d7-explain-send" data-enter="crSend" rows="2" ${App.ui.f.crSending?'disabled':''} placeholder="${q.kind==='comp'?'Selecciona competencias del catálogo…':q.kind==='sources'?'Selecciona fuentes del catálogo…':q.kind==='rubric'?'Edita la rúbrica estructurada…':'Escribe tu respuesta…'}">${e(App.ui.f.crInput||'')}</textarea>${UI.btn('','crSend',{icon:'send',title:'Enviar a la guía del taller',dis:App.ui.f.crSending})}</div>
   ${App.ui.f.crSaveError?UI.callout(e(App.ui.f.crSaveError),'warn','alert'):''}${App.ui.f.crConflictDraftId?`<div class="row">${UI.btn('Recargar borrador vigente','crReloadConflict',{kind:'sec',size:'sm',dis:App.ui.f.crSending})}</div>`:''}
-  <div class="d7-row"><button class="btn btn-sm btn-sec" data-act="crAsk" ${App.ui.f.crSending?'disabled':''}>Consultar</button>
-   <button class="btn btn-sm btn-sec" data-act="crKeepAnswer" ${App.ui.f.crSending?'disabled':''}>Guardar mi respuesta</button>
+  <div class="d7-row d7-chat-actions"><button class="btn btn-sm btn-sec" data-act="crAsk" ${App.ui.f.crSending?'disabled':''}>Consultar</button>
+   <button class="btn btn-sm btn-pri" data-act="crKeepAnswer" ${App.ui.f.crSending?'disabled':''}>Guardar mi respuesta</button>
    <button class="btn btn-sm btn-sec" data-act="crPlanSize">Proponer estructura</button></div>
-  <div class="chips" style="margin-top:8px"><button class="chip" data-act="crExplain" ${App.ui.f.crSending?'disabled':''}>¿Qué debo responder?</button><button class="chip" data-act="crExample" ${App.ui.f.crSending?'disabled':''}>💡 Generar ejemplo adaptado</button><button class="chip" data-act="crSkip" ${App.ui.f.crSending?'disabled':''}>Saltar</button></div>`}`)}
-  <div class="row" style="margin-top:10px">${UI.btn('Guardar borrador','crSaveDraft',{kind:'sec',size:'sm',icon:'save',dis:App.ui.f.crSending})}<small class="mut">Guarda las respuestas enviadas y los cambios del editor; el texto aún no enviado no se incluye.</small></div>
+   <small class="d7-explain-send" id="d7-explain-send">Consultar mantiene el paso actual. Guardar mi respuesta añade tu decisión al borrador.</small>
+  <div class="chips" style="margin-top:8px"><button class="chip" data-act="crExplain" ${App.ui.f.crSending?'disabled':''}>¿Qué debo responder?</button><button class="chip" data-act="crExample" ${App.ui.f.crSending?'disabled':''}>Generar ejemplo adaptado</button><button class="chip" data-act="crSkip" ${App.ui.f.crSending?'disabled':''}>Saltar</button></div>`}`)}
+  <div class="row d7-chat-save" style="margin-top:10px">${UI.btn('Guardar borrador','crSaveDraft',{kind:'sec',size:'sm',icon:'save',dis:App.ui.f.crSending})}<small class="mut">Guarda las respuestas enviadas y los cambios del editor. El texto pendiente queda en esta pestaña.</small></div>
  </div>${pdfDrop}`;
 }
 
@@ -1559,6 +1797,22 @@ document.addEventListener('keydown',ev=>{
 });
 window.addEventListener('resize',()=>document.querySelectorAll('.authoring-workspace .cr-action-menu[open]').forEach(positionAuthoringActionMenu));
 document.addEventListener('scroll',()=>document.querySelectorAll('.authoring-workspace .cr-action-menu[open]').forEach(positionAuthoringActionMenu),true);
+function questionDecisions(phase,it,pi,ii,first=false){
+ const ref=it.expectedSolution||it.sampleAnswer?'Definida':(it.expectedAnswerRegexes||it.expect||[]).some(p=>p&&p!=='.*')?'Patrón configurado':'Pendiente';
+ const checked=it.assessmentSpec&&!it.assessmentSpecNeedsReview;
+ const support=editorSupportPlan(phase,it);
+ const graph=first?'<small>Tabla, gráfica o guía</small>':graphAction(it,pi,ii);
+ const tile=(action,icon,name,detail,status,next,complete)=>`<button type="button" class="btn btn-sm btn-ghost ${next?'is-next':''}" data-act="${first?'crFirstDecision':action}" ${first?`data-decision="${action}"`:''} data-pi="${pi}" data-ii="${ii}">
+  <span class="d7-icon">${UI.i(icon,17)}</span><strong>${name}</strong>
+  <small class="qbadge ${complete?'ready':''}">${status}</small>${detail?`<small class="d7-detail">${detail}</small>`:''}</button>`;
+ const needsRef=ref==='Pendiente';
+ const needsGraph=App.graphCount(it)>0&&support?.type!=='FUNCTION_GRAPH';
+ return `<div class="cr-question-components" aria-label="Componentes de la pregunta ${ii+1}">
+  ${tile('crItemReference','lock','Referencia privada','Solución y Math',ref,needsRef,!needsRef)}
+  <div class="d7-support">${tile('crItemSupport','chart','Apoyo visual','',needsGraph?'Revisar':support?'Configurado':'Opcional',!needsRef&&needsGraph,!!support&&!needsGraph)}${graph}</div>
+  ${tile('crItemAssessment','check','Revisar evaluación','Evidencias y requisitos',checked?'Configurada':'Por revisar',!needsRef&&!needsGraph&&!checked,checked)}
+ </div>`;
+}
 function renderAuthoringPhase(phase,pi,cfg,model){
  const phases=cfg.phases||[],items=Array.isArray(phase.items)?phase.items:[],phaseKey=authoringPhaseUiKey(phase,pi);
  const expanded=App.authoringPanels.phaseExpanded(phaseKey),contentId=`cr-phase-content-${pi}`;
@@ -1566,7 +1820,7 @@ function renderAuthoringPhase(phase,pi,cfg,model){
   <div class="cr-phase-header">
    <button type="button" class="cr-phase-toggle" id="cr-phase-toggle-${pi}" data-act="crPhaseToggle" data-phase-key="${e(phaseKey)}" aria-controls="${contentId}" aria-expanded="${expanded}" aria-label="${expanded?'Contraer':'Expandir'} fase ${pi+1}: ${e(phase.name)}"><span aria-hidden="true">${expanded?'▾':'▸'}</span><span class="cr-phase-heading"><b>Fase ${pi+1}: ${e(phase.name)}</b><span class="tag mut">${items.length} ${items.length===1?'pregunta':'preguntas'}</span></span></button>
    <div class="cr-phase-actions">
-    <button type="button" class="btn btn-sm btn-sec" data-act="crEditPhase" data-pi="${pi}" title="Editar nombre de la fase">✏ Editar fase</button>
+    <button type="button" class="btn btn-sm btn-sec" data-act="crEditPhase" data-pi="${pi}" title="Editar nombre de la fase">Editar fase</button>
     <details class="cr-action-menu" data-menu="phase-ai">
      <summary class="btn btn-sm btn-sec" data-testid="btn-phase-ai-menu-${pi}" aria-label="IA para fase ${pi+1}" aria-expanded="false" aria-controls="cr-phase-ai-menu-${pi}">✨ IA <span aria-hidden="true">▾</span></summary>
      <div id="cr-phase-ai-menu-${pi}" class="cr-action-menu-popover" role="group" aria-label="Acciones de IA para fase ${pi+1}">
@@ -1585,17 +1839,19 @@ function renderAuthoringPhase(phase,pi,cfg,model){
   </div>
   <div class="cr-phase-content" id="${contentId}" ${expanded?'':'hidden'}>
    <div class="cr-question-list">
-    ${items.map((it,ii)=>`<article tabindex="-1" class="cr-question-card" data-testid="question-card-${pi}-${ii}" data-work-anchor="question:${e(it.id||pi+':'+ii)}">
+    ${items.map((it,ii)=>`<article tabindex="-1" class="cr-question-card${activeQuestion(it)?' d7-active':''}" data-testid="question-card-${pi}-${ii}" data-work-anchor="question:${e(it.id||pi+':'+ii)}">
      <div class="cr-question-header">
       ${it.importDependencyReview?'<p class="callout warn">Revisa los prerrequisitos. Una actividad propuesta no se incorporó.</p>':''}
-      <div class="cr-question-badges"><b>Pregunta ${ii+1}</b><small>${(model.questions.find(q=>q.item===it)?.number)||ii+1} de ${model.questions.length} en el taller</small>
+      <div class="cr-question-badges"><b>Pregunta ${model.questions.find(q=>q.item===it)?.number||ii+1} de ${model.questions.length}</b>
        ${it.provenance==='EXTRACTED'?'<span class="tag info" data-testid="badge-provenance-extracted">📄 Extraído de fuente</span>':it.provenance==='INFERRED'?'<span class="tag warn" data-testid="badge-provenance-inferred">✨ Inferido / sugerido</span>':''}
        ${it.expectedSolution?'<span class="tag info">🔒 Solución privada</span>':''}
        ${it.mathVerification?`<span class="tag info" data-testid="math-verification-type">${authoringMathKindLabels[String(it.mathVerification.kind||'').toUpperCase()]?`Matemática · ${e(authoringMathKindLabels[String(it.mathVerification.kind||'').toUpperCase()])}`:'Verificación matemática · tipo no reconocido'}</span>`:''}
        ${it.semanticVerificationRequired?'<span class="tag info">Requiere verificación semántica</span>':''}
       </div>
       <div class="cr-question-actions">
-       <button type="button" class="btn btn-sm btn-sec" data-act="crEditItem" data-pi="${pi}" data-ii="${ii}">✏ Editar</button>
+       ${activeQuestion(it)&&App.ui.f.crSingle?`<button type="button" class="btn btn-sec btn-sm" data-act="crOrder" data-dir="-1" ${ii===0?'disabled':''}>Subir</button>
+       <button type="button" class="btn btn-sec btn-sm" data-act="crOrder" data-dir="1" ${ii===items.length-1?'disabled':''}>Bajar</button>`:''}
+       <button type="button" class="btn btn-sm btn-sec" data-act="crEditItem" data-pi="${pi}" data-ii="${ii}">Editar</button>
        <details class="cr-action-menu" data-menu="question-ai">
         <summary class="btn btn-sm btn-sec" data-testid="btn-question-ai-menu-${pi}-${ii}" aria-label="IA de pregunta ${ii+1}, fase ${pi+1}" aria-expanded="false" aria-controls="cr-question-ai-menu-${pi}-${ii}">✨ IA <span aria-hidden="true">▾</span></summary>
         <div id="cr-question-ai-menu-${pi}-${ii}" class="cr-action-menu-popover" role="group" aria-label="Acciones de IA para pregunta ${ii+1}">
@@ -1619,17 +1875,15 @@ function renderAuthoringPhase(phase,pi,cfg,model){
       ?`<label class="d7-stem"><b>Enunciado</b><textarea id="question" rows="3" data-stem-id="${e(it.id)}" data-pi="${pi}" data-ii="${ii}" ${App.ui.f.crSending?'readonly':''}>${e(it.question||it.q||it.prompt||'')}</textarea></label>
          <small role="status" class="d7-stem-status"></small>`
       :`<p class="cr-question-statement"><b>Enunciado</b><br>${e(it.question||it.q||it.prompt||'(Sin enunciado)')}</p>`}
-     ${it.scenario?`<details class="d7-case"><summary>Leer el caso</summary><p>${e(it.scenario)}</p></details>`:""}
+     ${questionDecisions(phase,it,pi,ii)}
+     ${it.scenario?`<details class="d7-case" ${activeQuestion(it)?'open':''}><summary>Leer el caso</summary><p>${e(it.scenario)}</p></details>`:""}
      ${UI.graph.inline(it,editorSupportPlan(phase,it),cfg.language||cfg.lang)}
+     ${activeQuestion(it)?`<div class="d7-row d7-preview"><button class="btn btn-sec btn-sm" data-act="crStaticRead" data-only="${e(it.id)}">Ver como estudiante</button>
+       <button class="btn btn-ghost btn-sm" data-act="crAddGeneratedItem" data-pi="${pi}">Sugerir una pregunta</button></div>`:''}
      <div class="cr-question-meta" aria-label="Estado de componentes de la pregunta ${ii+1}">
       <div data-testid="question-hints-count"><b>Pistas:</b> ${(it.hints||[]).length} ${(it.hints||[]).length===1?'configurada':'configuradas'}</div>
       <div data-testid="question-support-state"><b>Apoyo:</b> ${e(authoringSupportLabel(phase,it))}</div>
       ${authoringEvaluationReference(it)}
-     </div>
-     <div class="cr-question-components" aria-label="Componentes de la pregunta ${ii+1}">
-      <button type="button" class="btn btn-sm btn-ghost" data-act="crItemReference" data-pi="${pi}" data-ii="${ii}"><span>Referencia / Math</span><small class="qbadge">${it.expectedSolution||it.sampleAnswer?'Definida':(it.expectedAnswerRegexes||it.expect||[]).some(p=>p&&p!=='.*')?'Patrón configurado':'Por definir'}</small></button>
-      <button type="button" class="btn btn-sm btn-ghost" data-act="crItemSupport" data-pi="${pi}" data-ii="${ii}"><span>Apoyo visual</span><small class="qbadge">${editorSupportPlan(phase,it)?"Configurado":"Opcional"}</small></button>${graphAction(it,pi,ii)}
-      <button type="button" class="btn btn-sm btn-ghost ${!it.assessmentSpec||it.assessmentSpecNeedsReview?'is-next':''}" data-act="crItemAssessment" data-pi="${pi}" data-ii="${ii}"><span>${it.assessmentSpec?'Revisar evaluación':'Definir evaluación'}</span><small class="qbadge">${it.assessmentSpec&&!it.assessmentSpecNeedsReview?'Configurada':'Por revisar'}</small></button>
       ${cfg.responsePolicy?.version===2?`<button type="button" class="btn btn-sm btn-ghost" data-act="crItemAttempts" data-pi="${pi}" data-ii="${ii}" title="Heredar el máximo del taller o personalizarlo para esta pregunta">Intentos: ${e(responseAttemptLabel(cfg,it))}</button>`:''}
      </div>
      ${coverage.summary(model,pi,ii)}
@@ -1646,6 +1900,93 @@ function renderAuthoringPhase(phase,pi,cfg,model){
  </section>`;
 }
 
+function rubricLinks(item,id){
+ const spec=item.assessmentSpec||item.assessmentSpecNeedsReview?.spec;
+ return !!id&&(item.curriculum?.criterionIds?.includes(id)||item.activityPlan?.criterionIds?.includes(id)
+  ||item.activityPlan?.plannedComponents?.some(part=>part.criterionId===id)
+  ||spec?.requirements?.some(part=>part.criterionId===id)||spec?.componentScoring?.components?.some(part=>part.criterionId===id));
+}
+function rubricEditor(rub,questions,total){
+ return `<section class="d7-rubric">
+  <div class="d7-row"><h3>¿Qué vas a evaluar?</h3>
+    <b class="tag ${total===100?'ok':'err'}" data-total-weight role="status">${total===100?'Suma 100 % ✔':'Suma '+total+' %'}</b>
+  </div>
+  <p>${CR().cfg.scoringPolicy==='QUESTION_HELP_V1'?'Los puntos determinan la nota. La rúbrica comprueba las evidencias.':'Define el peso y el descriptor de cada criterio de la rúbrica.'} La suma debe ser 100 %.</p>
+  <div class="d7-row d7-rub-tools">
+   <button class="btn btn-sm btn-sec" data-act="crAddCriterion">+ Añadir criterio</button>
+   <button class="btn btn-sm btn-sec" data-act="crOpenAiModal" data-scope="RUBRIC" title="Generar rúbrica con IA">${UI.i('spark',14)} Proponer rúbrica con Daniela</button>
+   <button class="btn btn-sm btn-sec" data-act="crNormalizeRubric" ${!rub.length||total===100?'disabled':''}>Ajustar a 100 %</button>
+   <button class="btn btn-sm btn-sec" data-act="crInsertRubricTemplate" ${rub.length?'disabled':''}>Insertar rúbrica de ejemplo</button>
+  </div>
+  ${!rub.length?'<p data-testid="authoring-empty-rubric">La rúbrica está vacía. Añade criterios propios o inserta una propuesta para revisarla.</p>':''}
+  ${rub.map((r,ri)=>{
+   const links=questions.filter(q=>rubricLinks(q.item,r.id));
+   return `<fieldset class="d7-criterion" data-ri="${ri}"><legend>Criterio ${ri+1}</legend>
+    <div class="d7-row d7-rub-actions">
+     <button class="btn btn-sm btn-sec" data-act="crEditCriterion" data-ri="${ri}">Editar criterio</button>
+     <button class="btn btn-sm btn-sec" data-act="crDeleteCriterion" data-ri="${ri}" ${rub.length<=1?'disabled':''}>Retirar criterio</button>
+    </div>
+    <div class="d7-rub-fields">
+     <label>Nombre<input data-rubric="name" value="${e(r.name||'')}" required></label>
+     <label>Peso (%)<input data-rubric="weight" type="number" min="1" max="100" required value="${e(String(r.weight??''))}"></label>
+    </div>
+    <label>Cómo reconocer el logro<textarea data-rubric="desc" rows="2">${e(r.desc||r.description||'')}</textarea></label>
+    ${questions.length?`<b>Preguntas donde se observa</b>
+     <div class="d7-links">${questions.map(q=>`<button type="button" class="btn btn-sec btn-sm" aria-pressed="${links.includes(q)}" data-act="grCurriculum" data-pi="${q.pi}" data-ii="${q.ii}" data-ref="${ri}" aria-label="Revisar vínculo de P${q.number} con el criterio ${ri+1}" title="${e(q.item.question||'Revisar vínculo')}">${links.includes(q)?'✓ ':''}P${q.number}</button>`).join('')}</div>
+     <small>Selecciona una pregunta para revisar sus vínculos y la evaluación asociada.</small>`:'<small>Las preguntas aparecerán aquí cuando las añadas.</small>'}
+   </fieldset>`;
+  }).join('')}
+ </section>`;
+}
+function invalidateRubric(c){
+ c.previewSession=null;c.sandbox=null;
+}
+document.addEventListener('input',event=>{
+ const field=event.target,key=field.dataset?.rubric;
+ if(!['name','desc','weight'].includes(key)||!field.isConnected||!field.closest('.d7-rubric'))return;
+ const c=CR(),rub=c.cfg.rubricCriteria,criterion=rub?.[Number(field.closest('fieldset').dataset.ri)];
+ if(!criterion)return;
+ App.mutate(()=>{
+  criterion[key]=key==='weight'?Number(field.value):field.value;
+  if(key==='desc')criterion.description=field.value;
+  invalidateRubric(c);
+ },true);
+ const total=rub.reduce((sum,row)=>sum+(Number(row.weight)||0),0);
+ const panel=field.closest('.d7-rubric'),label=panel.querySelector('[data-total-weight]');
+ label.textContent=total===100?'Suma 100 % ✔':'Suma '+total+' %';
+ label.className='tag '+(total===100?'ok':'err');
+ panel.querySelector('[data-act="crNormalizeRubric"]').disabled=total===100;
+ panel.closest('.d7').querySelectorAll('.creator-savebar [data-act=crStep]:is([data-k=test],[data-k=publish])')
+  .forEach(button=>button.disabled=!!App.ui.f.crSending||total!==100||!c.title);
+ syncUnsavedLabel(panel);
+});
+function syncUnsavedLabel(panel){
+ if(!App.ui.f.crDirty||App.ui.f.crSending)return;
+ const studio=panel.closest('.d7');
+ const status=studio?.querySelector('.wsbar [role=status]');
+ const footer=studio?.querySelector('.creator-save-state');
+ if(status)status.textContent='Sin guardar';
+ if(footer&&!App.ui.f.crSaveError)footer.textContent='Hay cambios sin guardar en este navegador.';
+}
+function agentInstructions(cfg,tutor){
+ const derived=tutor?App.buildPrompt(cfg):App.buildEvaluatorPrompt(cfg);
+ const override=tutor?cfg.promptOverride:cfg.evalPromptOverride,custom=typeof override==='string';
+ const name=tutor?'Tutor':'Evaluador',id=tutor?'cr-prompt':'cr-eval-prompt';
+ return `<section class="d7-agent">
+  <div class="d7-row"><h3>${name} · ${tutor?'TutorPromptSpec':'EvaluatorPromptSpec'}</h3>
+   <span class="tag info" data-prompt-origin>${custom?'Edición manual':'Derivado del taller'}</span>
+  </div>
+  <p>${tutor?'Define cómo orienta al estudiante y cuándo ofrece una pista.':'Revisa la evidencia que se valora y la rúbrica utilizada para evaluarla.'}</p>
+  <label for="${id}">Instrucciones del ${tutor?'TutorAgent':'EvaluatorAgent'} · vista previa</label>
+  <textarea spellcheck="false" id="${id}" rows="12" data-in="${tutor?'crPrompt':'crEvalPrompt'}">${e(custom?override:derived)}</textarea>
+  <div class="d7-row">
+   <button type="button" class="btn btn-sm btn-sec" data-act="crRegen" data-agent="${tutor?'tutor':'eval'}" ${custom?'':'disabled'}>Restablecer solo estas instrucciones</button>
+   <button type="button" class="btn btn-sm btn-sec" data-act="crOtherAgent" data-tab="${tutor?'eval':'tutor'}">Ver el otro agente</button>
+  </div>
+  <details><summary>Comparar con la configuración actual</summary><pre>${e(derived)}</pre></details>
+  <small>El servidor compila las instrucciones al publicar. Esta vista local no confirma que se aplique el texto personalizado.</small>
+ </section>`;
+}
 function proposalStep(c){
  const cfg=c.cfg;
  const model=coverage.getModel();
@@ -1655,13 +1996,13 @@ function proposalStep(c){
  const rubSum=rub.reduce((sum,r)=>sum+(Number(r.weight)||0),0);
  const rubOk=rubSum===100;
  const fullCfg=Object.assign({},cfg,{phases:cfg.phases,rubricCriteria:rub});
- const tutorPrompt=cfg.promptOverride||App.buildPrompt(fullCfg);
- const evalPrompt=cfg.evalPromptOverride||App.buildEvaluatorPrompt(fullCfg);
+
  const pTab=UI.tabOf('crpt','phases');
  const vTypes=visualTypes();
 
- const phasesPanel=`<div style="margin:10px 0">
-  <div class="row"><button class="btn sec sm" data-act="crResponsePolicy">Respuestas, correcciones y documentos</button><span class="mut">${cfg.responsePolicy?.version===2?'Evaluación por pregunta · correcciones sin pista obligatoria':'Política anterior: configura la evaluación por pregunta'}</span></div>
+ const hiddenIndex=App.ui.f.crHiddenIndex===creatorContextKey();
+ const single=App.ui.f.crSingle&&model.questions.some(q=>activeQuestion(q.item));
+ const phasesPanel=`<div class="d7-sequence">
   ${cfg.provenance?`<div class="card" style="margin-bottom:10px;padding:10px 12px;background:#f0fdf4;border:1px solid #bbf7d0;font-size:12px" data-testid="document-provenance-banner">
    <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
     <span class="tag ok">📄 Fuente Verificada: <b>${e(cfg.provenance.fileName||'Documento')}</b></span>
@@ -1670,77 +2011,79 @@ function proposalStep(c){
     ${cfg.coverage?`<span class="tag gr" data-testid="document-coverage-badge">Texto indexado: <b>${cfg.coverage.indexedCharacters??0} caracteres · ${cfg.coverage.chunksCount??0} fragmentos</b>. Revisa la interpretación de cada sección con el original.</span>`:''}
    </div>
   </div>`:''}
-  <div class="row" style="margin-bottom:10px;align-items:center;flex-wrap:wrap;gap:8px">
-   <div class="grow"><b>Fases y preguntas</b><div class="mut">${model.questions.length} ${model.questions.length===1?'pregunta':'preguntas'} en ${(cfg.phases||[]).length} ${cfg.phases?.length===1?'fase':'fases'}</div></div>
+  <div class="d7-row d7-phase-tools">
+   ${model.questions.length?`<button class="btn btn-sec btn-sm" data-act="crIndexToggle" aria-expanded="${!hiddenIndex}">${hiddenIndex?'Mostrar':'Ocultar'} índice</button>
+    <button class="btn btn-sec btn-sm" data-act="crViewQuestions">${single?'Ver todas':'Una pregunta'}</button>`:''}
+   <button class="btn btn-sec btn-sm" data-act="crAddPhase">+ Fase</button>
+   <button class="btn btn-sec btn-sm" data-act="crAssessmentDefaults">Reglas generales</button>
+   <button class="btn btn-sec btn-sm" data-act="crResponsePolicy" title="Respuestas, correcciones y documentos">Respuestas y entregas</button>
    <span class="sp"></span>
-   <button class="btn btn-sm btn-sec" data-act="crAssessmentDefaults">⚙ Reglas generales del taller</button>
-   <button class="btn btn-sm btn-sec" data-act="crOpenAiModal" data-scope="HINTS" title="Regenerar pistas pedagógicas con IA">💡 Regenerar pistas (IA)</button>
-   <button class="btn btn-sm btn-sec" data-act="crOpenAiModal" data-scope="PHASES" title="Generar o reestructurar fases con IA">✨ Generar Fases (IA)</button>
-   <button class="btn btn-sm btn-pri" data-act="crAddPhase">+ Añadir Fase</button>
-   <button class="btn btn-sm btn-sec" data-act="crInsertPhaseTemplate" ${(cfg.phases||[]).some(p=>p.items?.length)?'disabled':''}>Insertar plantilla de ejemplo (incompleta)</button>
+   <button class="btn btn-sm btn-sec" data-act="crOpenAiModal" data-scope="HINTS" title="Regenerar pistas pedagógicas con IA">${UI.i('spark',14)} Pistas</button>
+   <button class="btn btn-sm btn-sec" data-act="crOpenAiModal" data-scope="PHASES" title="Generar o reestructurar fases con IA">${UI.i('spark',14)} Generar fases</button>
   </div>
-  ${incompletePanel}
-  ${!cfg.phases?.length?'<div class="d7-first" data-testid="authoring-empty-phases"><b>Empieza por una pregunta</b><p>Al guardarla se creará la primera fase. Puedes cambiar su nombre después.</p><button type="button" class="btn btn-pri" data-act="crFirstQuestion">Escribir la primera pregunta</button></div>':''}
-  <div class="${model.questions.length?'d7-work':''}">${questionIndex(model)}<div>${(cfg.phases||[]).map((ph,pi)=>renderAuthoringPhase(ph,pi,cfg,model)).join('')}</div></div>
+  ${!cfg.phases?.length?`<div class="d7-work d7-blank" data-testid="authoring-empty-phases">
+   <nav class="d7-index" aria-label="Inicio del taller"><strong>1. Primera fase</strong><button data-act="crFocusFirst" aria-current="true"><b>P1</b><span>Por escribir</span></button></nav>
+   <div><h3>Primera fase</h3><label class="d7-stem"><b>Enunciado</b>
+    <textarea id="d7-first-text" placeholder="Escribe aquí lo que debe hacer el estudiante." rows="3" ${App.ui.f.crSending?'readonly':''}></textarea></label>
+    ${questionDecisions({items:[]},{question:''},0,0,true)}
+    <div class="d7-row"><button class="btn btn-pri" data-act="crCommitFirst">Continuar con la pregunta</button>
+    <button class="btn btn-sec" data-act="crFirstQuestion">Abrir ficha completa</button></div>
+    <small role="status">Puedes completar la referencia, los apoyos y la evaluación después.</small></div></div>`:''}
+  <div class="${model.questions.length?'d7-work':''}${single?' d7-single':''}">${questionIndex(model,hiddenIndex)}<div>${(cfg.phases||[]).map((ph,pi)=>renderAuthoringPhase(ph,pi,cfg,model)).join('')}</div></div>
+  ${cfg.phases?.length||c.draftId||c.generationDiagnostic?incompletePanel:''}
+  <button class="btn btn-sm btn-sec" data-act="crInsertPhaseTemplate" ${model.questions.length?'disabled':''}>Insertar plantilla de ejemplo (incompleta)</button>
  </div>`;
 
- const rubricPanel=`<div class="card" style="background:var(--bg);margin:10px 0;padding:12px">
-  <div class="row" style="margin-bottom:8px;align-items:center">
-   <div><b>Rúbrica Analítica de Evaluación (RubricEngine)</b><br><small class="mut">Define criterios, ponderaciones (%) y descriptores. La suma de pesos debe ser exactamente 100 %.</small></div>
-   <span class="sp"></span>
-   ${rubOk?'<span class="tag ok">Suma 100 % ✔</span>':`<span class="tag err">Suma ${rubSum} % (debe ser 100 %) ⚠</span> <button class="btn btn-sm btn-sec" data-act="crNormalizeRubric">Ajustar a 100 %</button>`}
-   <button class="btn btn-sm btn-sec" data-act="crOpenAiModal" data-scope="RUBRIC" title="Diseñar o ponderar rúbrica analítica al 100% con IA">⚖ Generar Rúbrica (IA)</button>
-   <button class="btn btn-sm btn-sec" data-act="crAddCriterion">+ Añadir Criterio</button>
-   <button class="btn btn-sm btn-sec" data-act="crInsertRubricTemplate" ${rub.length?'disabled':''}>Insertar rúbrica de ejemplo</button>
-  </div>
-  ${!rub.length?'<p data-testid="authoring-empty-rubric">La rúbrica está vacía. Añade criterios propios o inserta una propuesta para revisarla.</p>':''}
-  <div class="tbl"><table><thead><tr><th>Criterio</th><th>Peso</th><th>Descriptor</th><th>Acciones</th></tr></thead><tbody>
-   ${rub.map((r,ri)=>`<tr>
-    <td><b>${e(r.name)}</b></td>
-    <td><b>${r.weight} %</b></td>
-    <td><small>${e(r.desc||r.description||'')}</small></td>
-    <td style="white-space:nowrap">
-     <button class="btn btn-sm btn-ghost" data-act="crEditCriterion" data-ri="${ri}">✏</button>
-     <button class="btn btn-sm btn-ghost" data-act="crDeleteCriterion" data-ri="${ri}" ${rub.length<=1?'disabled':''}>🗑</button>
-    </td>
-   </tr>`).join('')}
-  </tbody></table></div>
- </div>`;
+
 
  const visualsPanel=`<div class="card" style="background:#f8fafc;border:1px solid #cbd5e1;margin:10px 0;padding:12px">
   <div><b>Apoyos visuales por fase o pregunta</b><p class="mut">Crea una gráfica de función manualmente o con IA, una tabla, secuencia, organizador o ejemplo análogo. Un apoyo de fase solo se comparte con las preguntas que selecciones; cada pregunta puede heredarlo, sustituirlo o desactivarlo.</p></div>
   ${(cfg.phases||[]).map((ph,pi)=>{const hasPlan=Boolean(ph.supportPlan?.plan),selectedCount=Array.isArray(ph.supportPlan?.questionIds)?ph.supportPlan.questionIds.length:0;return `<div class="card" style="margin:8px 0;padding:10px 12px"><div class="row"><b class="grow">Fase ${pi+1}: ${e(ph.name)}</b><span class="tag ${hasPlan?'info':'mut'}">${hasPlan?`${selectedCount} pregunta(s) seleccionada(s)`:'Sin apoyo compartido'}</span><button class="btn sm" data-act="crPhaseSupport" data-pi="${pi}">${hasPlan?'Editar apoyo de fase':'Crear apoyo para esta fase'}</button></div>${ph.legacySupportDescription?`<details class="d7-origin"><summary>Descripción de apoyo del documento · ${hasPlan?'revisar recurso':'pendiente de configurar'}</summary><p>${e(ph.legacySupportDescription)}</p></details>`:''}${(ph.items||[]).map((it,ii)=>{const plan=editorSupportPlan(ph,it);return `<div class="row" style="gap:8px;margin-top:8px"><span class="grow">${e(it.question||it.prompt||`Pregunta ${ii+1}`)}</span><span class="tag ${plan?'info':'mut'}">${e(plan?.type==='FUNCTION_GRAPH'||App.graphCount(it)?authoringSupportLabel(ph,it):plan?.type||'Sin apoyo efectivo')}</span><button class="btn sm sec" data-act="crItemSupport" data-pi="${pi}" data-ii="${ii}">${it.supportPlanMode==='NONE'?'Configurar excepción':'Crear/editar apoyo'}</button>${graphAction(it,pi,ii)}</div>`}).join('')}</div>`}).join('')}
  </div>`;
 
- const editor=UI.card('Construir el taller',`${UI.field('Título del taller',UI.input('title',c.title,{bind:'creator.title',live:1}))}
+ const title=`<label class="d7-title"><span class="${c.title&&!App.ui.f.crSettings?'sr-only':''}">Título del taller</span>${UI.input('title',c.title,{bind:'creator.title',live:1,ph:'Puedes escribir el título después'})}</label>`;
+ const language=cfg.lang||cfg.language||S()?.brand?.workshopLang||'es';
+ const editor=UI.card('',`<div class="d7-row d7-titlebar">${c.title&&!App.ui.f.crSettings?title:c.title?`<h2>${e(c.title)}</h2>`:'<h2>Taller sin título</h2>'}
+   ${App.authoringPanels.header('editor')}
+   <button class="btn btn-sm btn-pri" data-act="crCoverage">Revisar taller →</button></div>
   <div class="d7-row d7-controls">
-   <button class="btn btn-sm btn-sec" data-act="crSettings" aria-expanded="${!!App.ui.f.crSettings}" aria-controls="d7-settings">Configuración · ${e(cfg.evalMode||'Híbrida')} · ${e(cfg.language||cfg.lang||'es')}</button>
-   <button class="btn btn-sm btn-sec" data-act="crSources">Fuentes · ${({AI_ONLY:'Solo IA',STRICT_DOCS:'Propias',HYBRID:'Mixto'})[cfg.knowledgeMode]||'Mixto'} · ${(cfg.knowledgeSourceIds||[]).length}</button>
+   <button class="btn btn-sm btn-sec" data-act="crSettings" aria-expanded="${!!App.ui.f.crSettings}" aria-controls="d7-settings" title="Configuración del taller">Configuración · ${e(cfg.evalMode||'Híbrida')} · ${e(cfg.minConfidence||75)} % · ${({STANDARD:'Estándar',FORMATIVE:'Formativo',RIGOROUS:'Riguroso'})[cfg.rigorLevel]||'Estándar'} · ${e(({es:'Español',en:'English',pt:'Português',fr:'Français'})[language]||language)}</button>
+   <button class="btn btn-sm btn-sec" data-act="crSources">Fuentes · ${({AI_ONLY:'Solo IA',STRICT_DOCS:'Propias',HYBRID:'Mixto'})[workshopMode(cfg)]||'Mixto'} · ${(cfg.knowledgeSourceIds||[]).length} ${cfg.knowledgeSourceIds?.length===1?'documento':'documentos'}</button>
    <button class="btn btn-sm btn-sec" data-act="crPlanSize">Planificar · ${model.questions.length} ${model.questions.length===1?"pregunta":"preguntas"}</button>
-   <span class="sp"></span><button class="btn btn-sm btn-pri" data-act="crCoverage">Revisar cobertura →</button>
+   <button class="btn btn-sm btn-sec" data-act="crCoverage">${UI.i("chart",15)} Cobertura</button>
   </div>
+  <div class="creator-tabs">${UI.tabs('crpt',[{k:'phases',l:'Fases y Preguntas'},{k:'grading',l:'Puntajes y ayudas'},{k:'rubric',l:'Rúbrica Analítica'},{k:'visuals',l:'Apoyos Visuales'},{k:'tutor',l:'Tutor'},{k:'eval',l:'Evaluador'}],'phases')}</div>
   <div id="d7-settings" ${App.ui.f.crSettings?'':'hidden'}>
+   <div class="d7-row"><h2>Configuración del taller</h2>
+    <button class="btn btn-sec btn-sm" type="button" data-act="crCloseSettings">Volver al contenido</button></div>
+   <p>Los cambios afectan a este borrador. Puedes seguir escribiendo y ajustar las reglas después.</p>
+   ${App.ui.f.crSettings?title:''}
   <div class="grid g2">
-   ${UI.field('Modo de evaluación (§28.3)',UI.sel('evalMode',[['Híbrida','Híbrida (IA propone + Docente firma)'],['Automática','Automática (si supera confianza mín.)'],['Manual','Manual (100 % docente)']],cfg.evalMode||'Híbrida',{bind:'creator.cfg.evalMode'}))}
-   ${UI.field('Nivel de Exigencia y Tolerancia Pedagógica',UI.sel('rigorLevel',[['FORMATIVE','Formativo (Tolerancia Alta · Lenguaje cotidiano y crédito parcial)'],['STANDARD','Estándar Universitario (Tolerancia Media · Exige conceptos nucleares)'],['RIGOROUS','Riguroso / Certificación (Tolerancia Baja · Precisión técnica estricta)']],cfg.rigorLevel||'STANDARD',{bind:'creator.cfg.rigorLevel'}))}
+   ${UI.field('Modo de evaluación',UI.sel('evalMode',[['Híbrida','Híbrida (IA propone + Docente firma)'],['Automática','Automática (si supera confianza mín.)'],['Manual','Manual (100 % docente)']],cfg.evalMode||'Híbrida',{bind:'creator.cfg.evalMode'}))}
+   ${UI.field('Exigencia y tolerancia pedagógica',UI.sel('rigorLevel',[['FORMATIVE','Formativo (Tolerancia Alta · Lenguaje cotidiano y crédito parcial)'],['STANDARD','Estándar (Tolerancia Media · Exige conceptos nucleares)'],['RIGOROUS','Riguroso / Certificación (Tolerancia Baja · Precisión técnica estricta)']],cfg.rigorLevel||'STANDARD',{bind:'creator.cfg.rigorLevel'}))}
   </div>
   <div class="grid g2">
    ${UI.field('Confianza mínima IA (%)',UI.input('minConfidence',cfg.minConfidence||75,{type:'number',min:50,max:99,bind:'creator.cfg.minConfidence'}))}
-   ${UI.field('Idioma del taller',UI.sel('lang',[['es','Español'],['en','English'],['fr','Français'],['pt','Português']].filter(([code])=>(S()?.brand?.workshopLanguages||['es','en','fr','pt']).includes(code)),cfg.lang||cfg.language||S()?.brand?.workshopLang||'es',{bind:'creator.cfg.lang'}))}
+   ${UI.field('Idioma del taller',UI.sel('lang',[['es','Español'],['en','English'],['fr','Français'],['pt','Português']].filter(([code])=>(S()?.brand?.workshopLanguages||['es','en','fr','pt']).includes(code)),cfg.lang||cfg.language||S()?.brand?.workshopLang||'es',{chg:'crWorkshopLanguage'}))}
   </div>
-  <div class="grid g2">
-   ${UI.field('Gobernanza Cognitiva (MEJ-02 · Uso de Fuentes)',UI.sel('knowledgeMode',App.knowledge?App.knowledge.MODES:[['STRICT_DOCS','Exclusivo'],['HYBRID','Mixto'],['AI_ONLY','Solo IA']],cfg.knowledgeMode||(App.knowledge?App.knowledge.resolveMode(cfg):'HYBRID'),{bind:'creator.cfg.knowledgeMode'}))}
+  <div class="d7-threshold">${cfg.evalMode==='Manual'?'Revisarás las respuestas personalmente.':`Umbral elegido · ${e(cfg.minConfidence||75)} %. La política institucional también puede exigir revisión.`}</div>
+  <div class="d7-policy">
+   ${UI.field('Fuentes del taller',UI.sel('knowledgeMode',App.knowledge.MODES,workshopMode(cfg),{chg:'crPolicyMode'}))}
+   <div>${(cfg.knowledgeSourceIds||[]).length} documentos seleccionados</div>
+   <button type="button" class="btn btn-sec" data-act="crSettingsSources">Elegir o subir fuentes</button>
+  </div>
+  <div class="d7-rules-line"><b>Respuestas, correcciones e intentos</b>
+    <button type="button" class="btn btn-sec" data-act="crSettingsResponse">Ajustar respuestas y ayudas</button>
   </div>
   </div>
-  <div class="creator-tabs">${UI.tabs('crpt',[{k:'phases',l:'📋 1. Fases y Preguntas'},{k:'grading',l:'Puntajes y ayudas'},{k:'rubric',l:'⚖ 2. Rúbrica Analítica'},{k:'visuals',l:'📊 3. Apoyos Visuales'},{k:'tutor',l:'4. TutorPromptSpec'},{k:'eval',l:'5. EvaluatorPromptSpec'}],'phases')}</div>
-  ${pTab==='grading'?App.renderWorkshopGrading(cfg):pTab==='phases'?phasesPanel:pTab==='rubric'?rubricPanel:pTab==='visuals'?visualsPanel:pTab==='tutor'?`<div class="field"><label>System prompt de <code>TutorAgent</code> ${cfg.promptOverride?UI.tag('editado a mano','warn'):UI.tag('Prefijo cacheable por sección','info')}</label><textarea id="cr-prompt" rows="12" data-in="crPrompt" style="font-family:monospace;font-size:12px">${e(tutorPrompt)}</textarea></div>`
-   :`<div class="field"><label>System prompt de <code>EvaluatorAgent</code> ${cfg.evalPromptOverride?UI.tag('editado a mano','warn'):UI.tag('Separado del tutor · §7.1','info')}</label><textarea id="cr-eval-prompt" rows="12" data-in="crEvalPrompt" style="font-family:monospace;font-size:12px">${e(evalPrompt)}</textarea></div>`}
-  ${!rubOk?UI.callout(`La rúbrica suma ${rubSum} %. Debe sumar exactamente 100 % para publicar.`,'warn','alert'):''}
-  `,{actions:App.authoringPanels.header('editor')});
+  ${c.title||App.ui.f.crSettings?'':title}
+  ${pTab==='grading'?App.renderWorkshopGrading(cfg):pTab==='phases'?phasesPanel:pTab==='rubric'?rubricEditor(rub,model.questions,rubSum):pTab==='visuals'?visualsPanel:agentInstructions(fullCfg,pTab==='tutor')}
+  ${!rubOk&&pTab!=='rubric'&&rub.length?UI.callout(`La rúbrica suma ${rubSum} %. Debe sumar exactamente 100 % para publicar.`,'warn','alert'):''}
+  `,{cls:'d7-paper'});
  const actions=`<div class="creator-save-status"><b title="${e(c.title)}">${e(c.title||'Taller sin título')}</b>
    <span class="creator-save-state" role="status">${App.ui.f.crSaveError?e(App.ui.f.crSaveError):App.ui.f.crSending?'Guardando cambios…':App.ui.f.crDirty?'Hay cambios sin guardar en este navegador.':c.draftId?`Borrador guardado · revisión ${e(c.revision||'—')}`:'Aún no hay borrador guardado en el servidor.'}</span></div>
   <div class="creator-save-actions">
-   ${(cfg.promptOverride||cfg.evalPromptOverride)?UI.btn('Regenerar prompts','crRegen',{kind:'sec',size:'sm',icon:'refresh'}):''}
+
    ${UI.btn(App.ui.f.crSending?'Guardando…':'Guardar borrador','crSaveDraft',{kind:'sec',size:'sm',disabled:App.ui.f.crSending})}
    ${c.cfg.creationMode==='AI'?UI.btn('Volver al chat','crStep',{kind:'sec',data:{k:'chat'}}):''}
    ${UI.btn('Probar','crStep',{data:{k:'test'},size:'sm',disabled:App.ui.f.crSending||!rubOk||!c.title,title:'Probar en Sandbox'})}
@@ -1813,9 +2156,33 @@ function testStep(c){
   <div>${UI.card('Verificaciones automáticas del Sandbox',`<div class="list">${checks}</div>`)}<div class="row" style="margin-top:16px">${UI.btn('Ajustar propuesta','crStep',{kind:'sec',data:{k:'proposal'}})}<span class="sp"></span>${UI.btn('Continuar a publicación','crStep',{data:{k:'publish'},icon:'chev'})}</div></div></div>`;
 }
 
+// Keep seconds and milliseconds on unchanged deadlines, including earlier UTC dates.
+function workshopDeadline(value){
+ const local=new Date((value??Date.now()+12096e5)-5*3600000).toISOString();
+ return {due:local.slice(0,10),dueTime:value==null?'23:59':local.slice(11,16)};
+}
+function workshopInstant(p,original){
+ if(!p.due)return NaN;
+ if(p.dueTime==null)return Date.parse(p.due);
+ if(!p.dueTime)return NaN;
+ const previous=original!=null&&workshopDeadline(original);
+ if(previous&&previous.due===p.due&&previous.dueTime===p.dueTime)return original;
+ return Date.parse(`${p.due}T${p.dueTime}:00-05:00`);
+}
+function pendingReceipt(c){
+ return c.draftId&&c.receiptPending===creatorContextKey(c);
+}
 function publishStep(c){
+ if(pendingReceipt(c))return `<section class="d7-notice" data-testid="publication-unconfirmed"><small>Daniela · Confirmación pendiente</small>
+  <h1>Falta confirmar la publicación</h1><p>${e(c.title)} · Revisión ${Number(c.revision)}</p>
+  <p role="status">El servidor aún no confirmó el resultado. Consulta el recibo antes de volver a publicar. Esta consulta no repite la publicación ni los avisos.</p>
+  <div class="d7-row">
+  ${UI.btn(App.ui.f.crSending?'Consultando…':'Consultar recibo','crCheckPublication',{kind:'pri',dis:App.ui.f.crSending})}
+  ${UI.btn('Mis talleres','goWsList',{kind:'sec'})}</div>
+ </section>`;
+
  const s=S(),cfg=c.cfg,my=Q.mySections(App.me('docente').id).filter(x=>x.subjectId===sectionSubject()&&String(x.offeringId||'')===String(academicSectionContext(c.sectionId).offeringId||''));
- if(!c.pub)c.pub={sectionId:c.sectionId||(my[0]&&my[0].id),weight:cfg.weight==null?20:cfg.weight,type:(cfg.weight===0?'Formativo':'Calificable'),evalMode:cfg.evalMode||'Híbrida',minConfidence:cfg.minConfidence||75,due:new Date(Date.now()+12096e5).toISOString().slice(0,10),notify:true};
+ if(!c.pub)c.pub={sectionId:c.sectionId||(my[0]&&my[0].id),weight:cfg.weight==null?20:cfg.weight,type:(cfg.weight===0?'Formativo':'Calificable'),evalMode:cfg.evalMode||'Híbrida',minConfidence:cfg.minConfidence||75,...workshopDeadline(c.publication?.dueDate),notify:c.publication?.notify===true};
  const p=c.pub,sec=Q.section(p.sectionId),cur=sec?Q.weightSum(sec.id):0,add=p.type==='Calificable'?+p.weight||0:0,tot=cur+add;
  const miss=[];if(!c.title)miss.push('título');
  if(cfg.creationMode==='MANUAL'){
@@ -1835,43 +2202,89 @@ function publishStep(c){
   :reviewState==='CURRENT'?UI.callout('La revisión pedagógica está vigente. Prepara la versión para comprobar los requisitos antes de aprobarla.','info')
   :reviewState==='PARTIAL'?UI.callout('Revisión parcial: se revisaron el fragmento y sus dependencias. Corrige las preguntas pendientes y ejecuta la revisión global; la publicación sigue bloqueada.','warn')
   :reviewState==='STALE'?UI.callout('Hay cambios desde la última revisión. Guarda y revisa de nuevo antes de publicar.','warn')
-  :UI.callout('Guarda el borrador y revisa el contenido con IA o mediante revisión docente. Ninguna de las dos vías publica automáticamente.','info');
+  :UI.callout('Elige revisión personal o con IA. Publicar requiere tu aprobación por separado.','info');
  const preparedFor=c.publicationPreparedFor;
  const preparedMatches=!App.ui.f.crDirty&&c.draftStatus==='IN_REVIEW'&&reviewState==='CURRENT'&&!!c.contentHash
   &&Number(preparedFor?.revision)===Number(c.revision)&&preparedFor?.contentHash===c.contentHash;
  const approvalMatches=!App.ui.f.crDirty&&c.draftStatus==='APPROVED'&&c.approval?.contentHash===c.contentHash
   &&Number(c.approval?.draftRevision)===Number(c.revision);
  const actionStage=App.ui.f.crActionProgress?.stage;
- const approvalReceipt=approvalMatches?UI.callout(`Versión aprobada · todavía no publicada. Revisión ${e(c.approval.draftRevision)} · hash ${e(String(c.approval.contentHash).slice(0,12))}… · ${e(c.approval.approvedAt?new Date(c.approval.approvedAt).toLocaleString():'fecha registrada')}.`,'ok'):'';
+ const approvalReceipt=approvalMatches?`<br>Versión aprobada · Revisión ${e(c.approval.draftRevision)} · hash ${e(String(c.approval.contentHash).slice(0,12))}… · ${e(c.approval.approvedAt?new Date(c.approval.approvedAt).toLocaleString():'fecha registrada')}.`:'';
  const approvalActions=App.ui.f.crDirty
-  ?UI.callout('Hay cambios sin guardar. Guarda y vuelve a revisar; una aprobación previa no autoriza estos cambios.','warn')
+  ?UI.callout('Guarda los cambios antes de aprobar la versión.','warn')
   :c.draftId&&c.draftStatus==='IN_REVIEW'&&reviewState==='CURRENT'&&c.contentHash
    ?preparedMatches?UI.btn(actionStage==='APPROVE'?'Aprobando…':'Aprobar esta versión','crPub',{kind:'ok',data:{m:'approve'},icon:'check',dis:App.ui.f.crSending})
     :UI.btn(actionStage==='PREPARE'?'Preparando…':'Preparar versión para aprobación','crPub',{kind:'sec',data:{m:'prepare'},icon:'check',dis:App.ui.f.crSending})
    :approvalMatches?UI.btn(actionStage==='PUBLISH'?'Publicando…':'Publicar versión aprobada','crPub',{kind:'ok',data:{m:'publish'},icon:'check',dis:App.ui.f.crSending})
    :'';
- const approvalProgress=approvalMatches?'La aprobación quedó guardada en el servidor. Puedes salir o recargar; publicar requiere una decisión posterior.':preparedMatches
+ const approvalProgress=approvalMatches?'La aprobación quedó guardada. La revisión pedagógica corresponde a la versión aprobada. Falta publicar.':preparedMatches
   ?`Versión preparada para decisión docente · revisión ${e(c.revision)} · hash ${e(String(c.contentHash).slice(0,12))}…`
   :c.draftStatus==='IN_REVIEW'&&reviewState==='CURRENT'?'La revisión está lista. El siguiente paso es preparar y mostrar la versión exacta antes de aprobarla.'
   :'Flujo: revisar coherencia → preparar versión → aprobar explícitamente → publicar con otro clic.';
- return `<div class="split"><div>${UI.card('Asignación transaccional a la sección (§26.8)',`${UI.field('Sección',UI.sel('sec',my.map(x=>[x.id,Q.secName(x)]),p.sectionId,{bind:'creator.pub.sectionId'}))}
+ const stage=approvalMatches?3:preparedMatches?2:reviewState==='CURRENT'&&c.draftStatus==='IN_REVIEW'?1:0;
+ const version=(Number(c.basePublishedVersion)||0)+1;
+ const editing=stage&&App.ui.f.crDeliveryEdit===creatorContextKey(c);
+ const compact=stage&&!editing;
+ const scopeName=({AI_ONLY:'Solo IA',STRICT_DOCS:'Mis fuentes',HYBRID:'Mixto'})[workshopMode(cfg)];
+ const langName=({es:'Español',en:'English',pt:'Português',fr:'Français'})[cfg.lang||cfg.language||'es'];
+ const recipient=c.publication?.recipientStudentIds?.length;
+ const deliveryText=`${e(sec?Q.secName(sec):'Sin grupo')} · ${e(p.due||'Falta la fecha')} · ${e(p.dueTime??'19:00')} Bogotá`;
+ const gradingText=`${e(p.evalMode||'Híbrida')} · ${p.type==='Calificable'?e(p.weight)+' %':'Práctica sin nota'} · ${p.notify?'Con aviso':'Sin aviso a estudiantes'}${recipient?` · Solo ${recipient} destinatarios`:''}`;
+ const decision=compact?`<section class="d7-decision" data-testid="delivery-summary">
+   <h3>${['','Revisión vigente','Preparada','Aprobada'][stage]} · v${version}</h3>
+   <p>${deliveryText}</p><p>${gradingText}</p>
+   <small>${(cfg.phases||[]).reduce((n,p)=>n+(p.items||[]).length,0)} preguntas · ${e(langName)} · ${e(scopeName)} · ${cfg.knowledgeSourceIds?.length||0} documentos · Revisión ${Number(c.revision)}</small>
+   ${welcome?.text?`<details><summary>Mensaje de bienvenida</summary><p>${e(welcome.text)}</p></details>`:''}
+  </section>`:'';
+ return `<div class="d7-release"><div class="d7-release-head"><h2>Entrega de la versión ${version}</h2>
+  <p>${e(c.title||'Taller sin título')} · ${e(sec?Q.secName(sec):'Elige un grupo')}${Q.period(sec?.periodId)?.name?' · '+e(Q.period(sec.periodId).name):''}</p>
+  <ol aria-label="Estado de publicación">${['Revisar','Preparar','Aprobar','Publicar'].map((label,i)=>`<li ${i===stage?'aria-current="step"':''} class="${i<stage?'done':''}">${i<stage?'✓':i+1} · ${label}</li>`).join('')}</ol></div>${compact?decision:`<div class="d7-delivery">
+  <div class="grid g2">${UI.field('Destino',UI.sel('sec',my.map(x=>[x.id,Q.secName(x)]),p.sectionId,{bind:'creator.pub.sectionId'}))}
+  ${UI.field('Modo de evaluación',UI.sel('evalMode',[['Híbrida','Híbrida'],['Automática','Automática'],['Manual','Manual']],p.evalMode||'Híbrida',{bind:'creator.pub.evalMode'}))}</div>
   <div class="grid g2">${UI.field('Tipo',UI.sel('type',[['Calificable','Calificable'],['Formativo','Formativo (peso 0 %)']],p.type,{bind:'creator.pub.type'}))}${UI.field('Peso %',UI.input('weight',p.type==='Formativo'?0:p.weight,{type:'number',min:0,max:100,bind:'creator.pub.weight',dis:p.type==='Formativo'}))}</div>
-  <div class="grid g2">${UI.field('Modo de evaluación',UI.sel('evalMode',[['Híbrida','Híbrida'],['Automática','Automática'],['Manual','Manual']],p.evalMode||'Híbrida',{bind:'creator.pub.evalMode'}))}${UI.field('Fecha límite',UI.input('due',p.due,{type:'date',bind:'creator.pub.due'}),'La fecha se registra a las 00:00 UTC del día seleccionado.')}</div>
-  <label class="check"><input type="checkbox" ${p.notify?'checked':''} data-bind="creator.pub.notify"> Notificar a los estudiantes al publicar</label>
-  <hr><p>Después de publicar, asigna el corte y revisa los pesos en «Pesos de talleres». Cada corte con talleres debe sumar 100 % en su componente de talleres.</p>`)}</div>
-  <div>${UI.card('Bienvenida pedagógica de Daniela',`${welcome?.text?`<p class="mut">Preparada con proveedor ${e(welcome.provider||'—')} · ${e(welcome.model||'—')} · ${welcome.editedByTeacher?'editada por el docente':'editable antes de revisar'}.</p><label class="field"><span>Mensaje que verá el estudiante</span><textarea class="in" rows="6" data-in="crWelcomeEdit" aria-label="Bienvenida pedagógica">${e(welcome.text)}</textarea></label>`:`<p class="mut">Genera una bienvenida breve con el objetivo y las reglas verificadas. Se almacenará en la versión del taller y se reutilizará al iniciar cada sesión, sin llamadas adicionales al LLM.</p>`}${App.ui.f.crDirty?UI.callout('Hay cambios sin guardar. Al guardar, una bienvenida que ya no corresponda al objetivo o a las reglas se invalidará y habrá que generarla de nuevo.','warn'):''}${UI.btn(welcome?'Actualizar bienvenida con IA':'Generar bienvenida con IA','crGenerateWelcome',{kind:'sec',icon:'spark',dis:App.ui.f.crSending})}${UI.btn('Escribir bienvenida sin IA','crManualWelcome',{kind:'sec',dis:App.ui.f.crSending})}`)}
-   ${UI.card('Artefactos inmutables a crear al publicar',`<div class="cfgrow"><div class="k">WorkshopVersion</div><div class="v"><b>${e(c.title||'Sin título')} · v1</b></div></div><div class="cfgrow"><div class="k">Prompts compilados</div><div class="v"><span class="tag info">TutorPromptVersion v1</span> <span class="tag info">EvaluatorPromptVersion v1</span></div></div><div class="cfgrow"><div class="k">Evaluación y Rúbrica</div><div class="v">${e(p.evalMode||'Híbrida')} · ${cfg.rubricCriteria?.length||0} criterios · conf. mín. ${cfg.minConfidence||75} %</div></div><div class="cfgrow"><div class="k">Competencias</div><div class="v">${App.workshopCompetencySelection(cfg).ids.map(id=>UI.tag(e(competencyName(id)),'gr')).join(' ')||'—'}</div></div><div class="cfgrow"><div class="k">Pistas TutorAgent</div><div class="v">máx. ${cfg.maxHints==null?3:cfg.maxHints}</div></div>
-  ${miss.length?UI.callout('Falta completar: <b>'+miss.join(', ')+'</b>','err','alert'):''}${warn.map(x=>UI.callout(x.m,'err','alert')).join('')}${reviewStatus}
-  <p class="mut">La revisión de coherencia con IA puede tardar. Durante cada etapa verás qué está haciendo la plataforma y podrás recuperar el estado sin regenerar la propuesta.</p>
-  <div data-testid="authoring-approval-progress" role="status">${UI.callout(approvalProgress,approvalMatches?'ok':'info',approvalMatches?'check':'info')}${approvalReceipt}</div>
-  <div class="row" style="margin-top:12px">${UI.btn(actionStage==='SAVE'?'Guardando…':'Guardar borrador','crPub',{kind:'sec',data:{m:'draft'},dis:App.ui.f.crSending})}${UI.btn(actionStage==='REVIEW'?'Revisando…':'Revisar coherencia con IA','crPub',{kind:'sec',data:{m:'review'},dis:App.ui.f.crSending})}${UI.btn('Revisar personalmente sin IA','crPub',{kind:'sec',data:{m:'reviewManual'},dis:App.ui.f.crSending})}${approvalActions}</div>`)}
-  <div style="margin-top:16px">${UI.btn('Volver a la prueba','crStep',{kind:'sec',data:{k:'test'}})}</div></div></div>`;
+  <div class="grid g2">${UI.field('Fecha límite',UI.input('due',p.due,{type:'date',bind:'creator.pub.due'}))}
+   ${UI.field('Hora de Bogotá',UI.input('dueTime',p.dueTime??'19:00',{type:'time',bind:'creator.pub.dueTime'}),'UTC−05:00')}</div>
+  <label class="check"><input type="checkbox" ${p.notify?'checked':''} data-bind="creator.pub.notify"> Avisar a los estudiantes asignados al publicar</label>
+  <div class="d7-threshold" data-testid="delivery-summary">${deliveryText} · ${gradingText}</div>
+  <details class="d7-help-weight"><summary>Cómo se aplica el peso del taller</summary><p>Después de publicar, asigna el corte y revisa los pesos en «Pesos de talleres». Cada corte con talleres debe sumar 100 % en su componente de talleres.</p></details></div>
+  <div class="d7-welcome">${UI.card('Bienvenida pedagógica de Daniela',`${welcome?.text?`<p class="mut">Preparada con proveedor ${e(welcome.provider||'—')} · ${e(welcome.model||'—')} · ${welcome.editedByTeacher?'editada por el docente':'editable antes de revisar'}.</p><label class="field"><span>Mensaje que verá el estudiante</span><textarea class="in" rows="3" data-in="crWelcomeEdit" aria-label="Bienvenida pedagógica">${e(welcome.text)}</textarea></label>`:`<p class="mut">Escribe o genera el mensaje que verá cada estudiante al comenzar.</p>`}${App.ui.f.crDirty&&welcome?UI.callout('Al guardar, revisa si la bienvenida sigue vigente.','warn'):''}${UI.btn(welcome?'Actualizar bienvenida con IA':'Generar bienvenida con IA','crGenerateWelcome',{kind:'sec',icon:'spark',dis:App.ui.f.crSending})}${UI.btn('Escribir bienvenida sin IA','crManualWelcome',{kind:'sec',dis:App.ui.f.crSending})}`)}
+   </div>`}<div class="d7-confirm"><details><summary>Qué se conservará al publicar</summary><div class="cfgrow"><div class="k">WorkshopVersion</div><div class="v"><b>${e(c.title||'Sin título')} · v${version}</b></div></div><div class="cfgrow"><div class="k">Prompts compilados</div><div class="v"><span class="tag info">TutorPromptVersion</span> <span class="tag info">EvaluatorPromptVersion</span></div></div><div class="cfgrow"><div class="k">Evaluación y Rúbrica</div><div class="v">${e(p.evalMode||'Híbrida')} · ${cfg.rubricCriteria?.length||0} criterios · conf. mín. ${cfg.minConfidence||75} %</div></div><div class="cfgrow"><div class="k">Competencias</div><div class="v">${App.workshopCompetencySelection(cfg).ids.map(id=>UI.tag(e(competencyName(id)),'gr')).join(' ')||'—'}</div></div><div class="cfgrow"><div class="k">Pistas TutorAgent</div><div class="v">máx. ${cfg.maxHints==null?3:cfg.maxHints}</div></div><p>Si usas IA para revisar, verás el avance por etapas. Puedes recuperar el estado sin volver a generar la propuesta.</p></details>
+  ${miss.length?UI.callout('Falta completar: <b>'+miss.join(', ')+'</b>','err','alert'):''}${warn.map(x=>UI.callout(x.m,'err','alert')).join('')}${!stage?reviewStatus:''}
+  <div data-testid="authoring-approval-progress" role="status">${stage?UI.callout(approvalProgress+approvalReceipt,approvalMatches?'ok':'info',approvalMatches?'check':'info'):''}</div>
+  <div class="d7-row d7-actions">${stage?UI.btn(compact?'Modificar entrega':'Ver resumen','crEditDelivery',{kind:'sec',size:'sm',dis:App.ui.f.crSending}):''}${!compact?`${UI.btn(actionStage==='SAVE'?'Guardando…':'Guardar borrador','crPub',{kind:'sec',data:{m:'draft'},dis:App.ui.f.crSending})}${UI.btn(actionStage==='REVIEW'?'Revisando…':'Revisar coherencia con IA','crPub',{kind:'sec',data:{m:'review'},dis:App.ui.f.crSending})}${UI.btn('Revisar personalmente sin IA','crPub',{kind:'sec',data:{m:'reviewManual'},dis:App.ui.f.crSending})}`:''}${!stage||compact?approvalActions:''}
+    <button type="button" class="btn btn-sec btn-sm d7-back" data-act="crStep" data-k="test">← Volver a la prueba</button></div>
+  </div></div>`;
 }
+App.act('crEditDelivery',()=>{
+ const c=CR();
+ if(App.ui.f.crSending||!c||c.step!=='publish')return;
+ App.ui.f.crDeliveryEdit=App.ui.f.crDeliveryEdit===creatorContextKey(c)?null:creatorContextKey(c);
+ App.refresh();
+ document.querySelector('.d7-delivery [name=sec],.d7-actions [data-act=crEditDelivery]')?.focus();
+});
+
 
 function done(c){
- const w=Q.ws(c.done.wid);
- return UI.page('¡Tutoría creada!','',UI.card('',`<div class="empty" style="padding:10px">${UI.i('check',40)}<h2>${e(w.title)}</h2><p>Estado: ${UI.tag(w.status,{Publicado:'ok','En revisión':'info',Borrador:'warn'}[w.status])} · versión ${w.versions.length?'v'+Q.latest(w).v:'—'} · Prompts de TutorAgent y EvaluatorAgent versionados</p></div>
- <div class="row" style="justify-content:center">${UI.btn('Ver taller','goWs',{data:{id:w.id}})}${UI.btn('Pesos y publicación','goWeights',{kind:'sec'})}${w.status==='Publicado'&&c.done.asgStatus==='Publicado'?UI.btn('Verlo como estudiante','crAsStudent',{kind:'sec',data:{aid:c.done.aid}}):''}${UI.btn('Crear otra tutoría','crReset',{kind:'sec'})}</div>`));
+ const w=Q.ws(c.done.wid),published=w.status==='Publicado'&&c.done.asgStatus==='Publicado';
+ const version=c.done.version||w.publishedV||Q.latest(w)?.v;
+ return `<div class="d7 d7-complete"><section>
+  <h1>${published?'Taller publicado':'Taller guardado'}</h1><p>${published?'¡Tutoría creada! Consulta el seguimiento del grupo o prepara otra versión.':'Puedes volver a editarlo desde la biblioteca.'}</p>
+  <div class="d7-ticket"><b>${e(w.title)}</b>
+   <div>${e(Q.secName(Q.section(c.sectionId)))} · ${e(w.status)}${version?' · Versión '+Number(version):''}</div>
+   ${published?`<small>${c.publication?.notify?'Aviso a estudiantes solicitado':'Sin aviso a estudiantes'} · Las instrucciones del tutor y del evaluador se conservan por versión.</small>`:''}
+  </div>
+  <div class="d7-row">
+   ${UI.btn('Volver a mis talleres','goWsList',{kind:'sec'})}
+   ${published?UI.btn('Crear nueva versión','wsEdit',{kind:'sec',data:{id:w.id}}):''}
+   ${UI.btn(published?'Abrir seguimiento':'Ver taller','goWs',{kind:'pri',data:{id:w.id}})}
+  </div>
+  <div class="d7-row d7-more">
+   ${UI.btn('Pesos y publicación','goWeights',{kind:'sec',size:'sm'})}
+   ${published?UI.btn('Ver como estudiante','crStaticRead',{kind:'sec',size:'sm'}):''}
+   ${published&&c.done.aid&&!App.api?.post?UI.btn('Abrir sesión de estudiante','crAsStudent',{kind:'sec',size:'sm',data:{aid:c.done.aid}}):''}
+   ${UI.btn('Crear otro taller','crReset',{kind:'sec',size:'sm'})}
+  </div>
+ </section></div>`;
 }
 
 /* ---- Acciones ---- */
@@ -1917,11 +2330,14 @@ App.act('crGenerateWelcome',async()=>{
  }catch(error){App.ui.f.crSaveError=error?.message||'No se pudo generar la bienvenida. El borrador se conservó.';UI.toast(App.ui.f.crSaveError,'warn')}
  finally{App.ui.f.crSending=false;clearCreatorActionProgress();App.refresh()}
 });
-App.act('crSettings',el=>{
- const settings=document.getElementById('d7-settings');if(!settings)return;
- App.ui.f.crSettings=settings.hidden;settings.hidden=!settings.hidden;
- el.setAttribute('aria-expanded',String(!settings.hidden));
+App.act('crSettingsSources',()=>App.acts.crSources());
+App.act('crSettingsResponse',()=>App.acts.crResponsePolicy());
+App.act('crSettings',()=>{
+ App.ui.f.crSettings=!App.ui.f.crSettings;
+ App.refresh();
+ document.querySelector(App.ui.f.crSettings?'#d7-settings input[name="title"]':'[data-act="crSettings"]')?.focus({preventScroll:true});
 });
+App.act('crCloseSettings',()=>{if(App.ui.f.crSettings)App.acts.crSettings()});
 App.act('crStep',el=>{if(App.ui.f.crSending)return;App.ui.f.crReview=false;App.ui.f.crStarted=true;App.mutate(({creator:c})=>{
   c.step=el.dataset.k;
   if(c.step==='proposal')App.ui.f.crImport=false;
@@ -1929,11 +2345,24 @@ App.act('crStep',el=>{if(App.ui.f.crSending)return;App.ui.f.crReview=false;App.u
    App.ui.f.crImport=false;
    if(!c.draftId&&!c.title&&!c.cfg.phases?.length&&!c.qi)c.cfg.creationMode='AI';
   }
- })});
+ });
+ if(el.dataset.k==='chat'){
+  document.getElementById('view').scrollTop=0;
+  document.querySelector('.drawer-talk [data-act="crCloseChat"]')?.focus({preventScroll:true});
+ }
+});
 App.act('crComp',el=>{if(App.ui.f.crSending)return;const ids=selectedCatalogIds('comp',CR()),i=ids.indexOf(el.dataset.id);i>=0?ids.splice(i,1):ids.push(el.dataset.id);App.refresh()});
 App.act('crSource',el=>{if(App.ui.f.crSending)return;const ids=selectedCatalogIds('sources',CR()),i=ids.indexOf(el.dataset.id);i>=0?ids.splice(i,1):ids.push(el.dataset.id);App.refresh()});
-App.act('crOpenRubric',()=>{if(App.ui.f.crSending)return;App.mutate(s=>{s.creator.step='proposal'})});
-App.act('crReloadConflict',()=>{const id=App.ui.f.crConflictDraftId;if(!id)return;App.ui.f.crConflictDraftId=null;App.openAuthoringDraft(id).catch(()=>{})});
+App.act('crOpenRubric',()=>{if(App.ui.f.crSending)return;App.ui.tab.crpt='rubric';App.mutate(s=>{s.creator.step='proposal'})});
+App.act('crReloadConflict',()=>{
+ const id=App.ui.f.crConflictDraftId,owner=captureCreatorContext();
+ if(!id||App.ui.modal?.submitting)return;
+ UI.confirm('Se reemplazarán los cambios de esta pestaña por la revisión guardada. Si quieres conservar ambos, cancela y guarda una copia.',()=>{
+  if(!creatorContextIsCurrent(owner)||id!==App.ui.f.crConflictDraftId)return;
+  if(App.ui.modal)delete App.ui.modal.returnModal;
+  return App.openAuthoringDraft(id);
+ },{title:'¿Recuperar la revisión guardada?',ok:'Recuperar'});
+});
 App.act('crRetryQuestions',()=>loadAuthoringQuestions(true));
 App.act('crExplain',()=>{
  const q=QS[CR().qi];if(!q)return;
@@ -1957,16 +2386,21 @@ App.act('crSend',async()=>{
 });
 App.act('crSkip',()=>{if(App.ui.f.crSending)return;App.mutate(s=>{const c=s.creator;c.log.push({r:'me',t:'(saltar)'});c.log.push({r:'ai',t:`Sin problema, dejo «${QS[c.qi].label}» como pendiente.`});next()})});
 App.act('crPreset',el=>{
- const p=(App.promptPresets||[]).find(x=>x.id===el.dataset.id);if(!p)return;
+ const p=(App.promptPresets||[]).find(x=>x.id===el.dataset.id&&x.subjectId===sectionSubject());
+ if(!p?.cfg||App.ui.f.crSending)return UI.toast('El ejemplo no está disponible en esta asignatura.','warn');
+ const owner=captureCreatorContext();
+ const apply=()=>{
+ if(!creatorContextIsCurrent(owner))return;
+ App.ui.f.crStarted=true;App.ui.f.crReview=false;App.ui.tab.crpt='phases';
  App.mutate(s=>{
-  const sec=s.sections.find(x=>x.subjectId===p.subjectId&&x.teacherId===App.me('docente').id)||Q.sectionOfTeacher();
+  const sec=Q.section(s.creator.sectionId)||Q.sectionOfTeacher();
   if(sec)s.ctx.sectionId=sec.id;
   s.creator={
    step:'proposal',
    qi:QS.length,
    log:[
     {r:'ai',t:`Plantilla institucional cargada: <b>${e(p.title)}</b>.`},
-    {r:'ai',t:`He extraído las <b>${(p.cfg.phases||[]).length} fases pedagógicas</b>, los límites fuera de alcance, las reglas socráticas, la rúbrica analítica de 3 criterios (100 %) y los dos prompts compilados (<code>TutorPromptSpec</code> cacheable + <code>EvaluatorPromptSpec</code>).`}
+    {r:'ai',t:`La plantilla tiene ${(p.cfg.phases||[]).length} fases. Revisa las preguntas y la rúbrica antes de publicar.`}
    ],
    cfg:U.clone(p.cfg),
    title:p.title.replace(/^\d+\.\s*/,''),
@@ -1977,7 +2411,11 @@ App.act('crPreset',el=>{
    done:null
   };
  });
- UI.toast('Plantilla cargada: '+p.title);
+ UI.toast('Plantilla cargada · '+p.title);
+ };
+ if(!r7Fresh(CR())||App.ui.f.crDirty||coverage.keysOf(coverage.focus(CR().cfg)).length){
+  UI.confirm('Se abrirá un taller desde el ejemplo. Los cambios sin guardar del taller actual se perderán. Puedes cancelar para guardarlos primero.',apply,{title:'Abrir un ejemplo',ok:'Abrir ejemplo'});
+ }else apply();
 });
 async function saveEditedCandidate(candidate,base){
  App.ui.f.crSending=true;App.ui.f.crSaveError='';App.ui.typing='creator';App.refresh();
@@ -2029,6 +2467,11 @@ App.act('crSetMode', el => {
   if(!c.draftId&&!c.title&&!c.cfg.phases?.length&&!c.qi)c.cfg.creationMode=m;
   c.step=m==='AI'?'chat':'proposal';
   App.ui.f.crImport=m==='DOCUMENT';
+ });
+ if(m==='DOCUMENT')openImportDialog();
+ if(m==='MANUAL'&&innerWidth<900)requestAnimationFrame(()=>{
+  const field=document.getElementById('d7-first-text');
+  if(field&&!App.ui.modal)revealAuthoringField(field);
  });
 });
 
@@ -2119,8 +2562,10 @@ function showCandidateReviewModal(op) {
   const changed=JSON.stringify(before)!==JSON.stringify(after);
   const label=fieldLabels[key]||key;
   const plain=key==='title'||key==='objective';
+  const editable=plain&&typeof after==='string'&&current.draftId&&!op.lockedFields?.includes(key);
   const content=plain?`<div class="d7-diff"><div><span>Actual</span>${e(before||'Vacío')}</div>
-    <div data-testid="candidate-${key}"><span>Propuesta</span>${e(after||'Vacío')}</div></div>`:
+    <div data-testid="candidate-${key}">${editable?`<label>Propuesta editable · ${e(label)}<textarea data-edit-field="${key}" maxlength="${key==='title'?500:8000}" rows="3">${e(after)}</textarea></label>
+     <button type="button" class="btn btn-sm btn-sec" data-act="crRestoreSuggestion" hidden>Restaurar propuesta</button>`:`<span>Propuesta</span>${e(after||'Vacío')}`}</div></div>`:
    `<details><summary>Comparar valor actual y propuesta</summary><b>Actual</b><pre>${e(JSON.stringify(before??null,null,2))}</pre><b>Propuesto</b><pre>${e(JSON.stringify(after??null,null,2))}</pre></details>`;
   return `<div class="d7-change" data-testid="candidate-field-row">
     <label><input type="checkbox" data-candidate-field="${e(key)}" ${!hasCurrent?'checked':''}> ${e(key==='phases'&&hasCurrent?'Reemplazar todas las fases y preguntas':label)}</label>
@@ -2136,7 +2581,9 @@ function showCandidateReviewModal(op) {
  const includesLinks=['FULL','PHASES','ITEM'].includes(op.scope)&&proposedItems.some(it=>suggested(it).length);
  const body = `
   <div style="display:flex;flex-direction:column;gap:12px" data-testid="ai-candidate-modal">
-   ${full?'<div class="d7-proposal-lead"><b>Comparar antes de aplicar</b><p>Marca lo que quieras incorporar. Tus campos con contenido quedan sin marcar.</p></div>':''}
+   ${full?`<div class="d7-row d7-session"><span>${e(Q.subject(sectionSubject())?.name||'Clase actual')}</span>
+    <span>${e(({es:'Español',en:'English',pt:'Português',fr:'Français'})[current.cfg.lang||current.cfg.language||'es'])} · Programa ${coverage.keysOf(coverage.focus(current.cfg)).length||'por definir'}</span></div>
+   <div class="d7-proposal-lead"><b>Comparar antes de aplicar</b><p>Marca lo que quieras incorporar. Tus campos con contenido quedan sin marcar.</p></div>`:''}
    <div class="row" style="gap:8px;align-items:center;background:#eff6ff;padding:8px 12px;border-radius:6px;border:1px solid #bfdbfe;flex-wrap:wrap">
     <span class="tag info" data-testid="candidate-scope">Ámbito: <b>${e(op.scope)}</b></span>
     <span class="tag ok" data-testid="candidate-status">Estado: <b>${e(op.status)}</b></span>
@@ -2168,6 +2615,13 @@ function showCandidateReviewModal(op) {
         ${(ph.items || []).map((it, ii) => `
          <div style="margin-top:6px;padding-left:8px;border-left:2px solid var(--brand);font-size:12px">
           <div>${op.scope==='FULL'&&it.id?`<label><input type="checkbox" aria-label="Incorporar pregunta ${ii+1} de la fase ${pi+1}" data-candidate-question="${e(it.id)}" ${!(current.cfg?.phases||[]).length?'checked':''}> Incorporar esta pregunta</label> · `:''}<b>Pregunta ${ii + 1}:</b> <span class="candidate-question-text">${e(it.question || it.q || '')}</span></div>
+          ${full&&it.id&&current.draftId&&!op.lockedFields?.includes('phases')?
+           it.supportPlan?.type==='FUNCTION_GRAPH'||ph.supportPlan?.plan?.type==='FUNCTION_GRAPH'
+            ?'<small>Revisa el enunciado y la gráfica juntos en el editor al incorporar la pregunta.</small>'
+            :`<div class="d7-edit-stem"><label>Ajustar enunciado · F${pi+1} P${ii+1}
+             <textarea data-edit-question="${e(it.id)}" maxlength="8000" rows="3">${e(it.question||it.q||it.prompt||'')}</textarea></label>
+             <button type="button" data-act="crRestoreSuggestion" class="btn btn-sm btn-sec" hidden>Restaurar propuesta</button>
+             <small>Si cambias el enunciado, revisa su referencia, evaluación y vínculos.</small></div>`:''}
           ${includesLinks?`<p data-testid="candidate-links">Aprendizajes propuestos · ${e(suggested(it).join(' · ')||'Por definir')}</p>`:''}
           <div style="color:#475569;margin-top:3px"><b>Propósito / operación:</b> ${e(it.activityPlan?.purpose || it.learningPurpose || 'Pendiente de propósito')} · ${e(it.activityPlan?.cognitiveOperation || it.cognitiveOperation || 'Operación no declarada')}</div>
           <div style="color:#64748b;margin-top:2px"><b>Evidencia / criterios locales:</b> ${e((it.activityPlan?.evidenceUnits || []).map(unit=>unit.description).join('; ') || it.expectedEvidence || 'Pendiente de evidencia')} · ${e((it.activityPlan?.criterionIds || it.curriculum?.criterionIds || []).join(', ') || 'sin criterios locales')}</div>
@@ -2221,7 +2675,17 @@ function showCandidateReviewModal(op) {
   cancel: false,
   body
  });
+ const drawer=document.querySelector('.d7-proposal');
+ drawer?.addEventListener('input',event=>{
+  const field=event.target;
+  if(!field.matches('textarea[data-edit-field],textarea[data-edit-question]'))return;
+  field.closest('div').querySelector('[data-act=crRestoreSuggestion]').hidden=field.value===field.defaultValue;
+ });
 }
+App.act('crRestoreSuggestion',el=>{
+ const field=el.parentElement.querySelector('textarea');
+ field.value=field.defaultValue;el.hidden=true;field.focus();
+});
 
 App.act('crReopenCandidate',()=>{const op=CR().pendingOperation;if(op?.candidate)showCandidateReviewModal(op);else UI.toast('No hay una propuesta pendiente para revisar.','info')});
 App.act('crDeferCandidate',()=>{if(App.ui.f.aiPreparation)App.ui.f.aiPreparation.open=false;UI.close();App.refresh();UI.toast('La propuesta queda pendiente. Puedes reabrirla desde este taller.','info')});
@@ -2264,6 +2728,8 @@ async function executeAiGeneration({ scope, instruction, lockedFields = [], targ
  try {
   if (App.api && typeof App.api.post === 'function') {
    c.sectionId=sec.id;
+   const editorSnapshot=()=>stableJson([CR().title,CR().cfg,CR().publication]);
+   const beforeSave=editorSnapshot();
    const saved=await persistAuthoringDraft(c);
    if(!creatorContextIsCurrent(owner)){
     rememberSavedCreatorDraft(c,saved);
@@ -2271,7 +2737,7 @@ async function executeAiGeneration({ scope, instruction, lockedFields = [], targ
    }
    const live=CR();
    const liveSectionId=live.sectionId||Q.sectionOfTeacher()?.id;
-   if ((live.draftId||null)!==(c.draftId||null) || Number(live.revision||0)!==Number(c.revision||0)
+   if (editorSnapshot()!==beforeSave || (live.draftId||null)!==(c.draftId||null) || Number(live.revision||0)!==Number(c.revision||0)
        || liveSectionId!==sec.id || sectionSubject()!==sec.subjectId
        || selectedTarget&&JSON.stringify(stableValue(live.cfg))!==JSON.stringify(stableValue(c.cfg))) {
     throw new Error('El contexto del editor cambió mientras se guardaba. El borrador quedó guardado en su contexto original; vuelve a seleccionarlo antes de generar.');
@@ -2294,6 +2760,8 @@ async function executeAiGeneration({ scope, instruction, lockedFields = [], targ
     s.creator.cfg=editorConfigFromApi(saved.config);s.creator.title=saved.title||s.creator.title;
     s.creator.publication=U.clone(saved.publication||{});
    },true);
+   // Hydrating the response can normalize fields. Only subsequent edits are dirty.
+   App.ui.f.crDirty=false;
    owner=captureCreatorContext();
 
    setProgress('QUEUED','Guardando la solicitud de forma segura…');
@@ -2377,20 +2845,66 @@ function aiPrepInitialSelection(c){
 function ensureAiPreparation(c,scope='FULL',target=null){
  const key=aiPrepContextKey(c);let prep=App.ui.f.aiPreparation;
  const fixedTarget=target?U.clone(target):null;
- if(!prep||prep.key!==key){prep={key,open:true,tab:'purpose',values:{scope:fixedTarget?.scope||scope,target:fixedTarget,instruction:fixedTarget?.instruction||'',knowledgeSourceIds:[...(c.cfg.knowledgeSourceIds||[])],knowledgeMode:c.cfg.knowledgeMode||'HYBRID',curriculumFocus:aiPrepInitialSelection(c),lockedFields:[]}};App.ui.f.aiPreparation=prep}
+ if(!prep||prep.key!==key){prep={key,open:true,tab:'purpose',values:{scope:fixedTarget?.scope||scope,target:fixedTarget,instruction:fixedTarget?.instruction||'',knowledgeSourceIds:[...(c.cfg.knowledgeSourceIds||[])],knowledgeMode:workshopMode(c.cfg),curriculumFocus:aiPrepInitialSelection(c),lockedFields:[]}};App.ui.f.aiPreparation=prep}
  else {prep.open=true;prep.values.target=fixedTarget;prep.values.scope=fixedTarget?.scope||scope||prep.values.scope||'FULL';prep.values.lockedFields=fixedTarget?[]:(prep.values.lockedFields||[]);if(fixedTarget)prep.values.instruction=fixedTarget.instruction||''}
- return prep;
+ prep.sourcesOnly=false;return prep;
 }
 function captureAiPreparation(form){
  const prep=App.ui.f.aiPreparation;if(!form||!prep)return;
  const d=UI.formData(form),focusKeys=['competencyIds','conceptIds','learningObjectiveIds','curriculumCriterionIds'];
  const target=prep.values.target||null;
  prep.values={...prep.values,scope:target?.scope||d.scope||'FULL',target,instruction:String(d.instruction||''),knowledgeMode:target?prep.values.knowledgeMode||'HYBRID':d.knowledgeMode||'HYBRID',
-  knowledgeSourceIds:target?[...(prep.values.knowledgeSourceIds||[])]:Object.keys(d).filter(key=>key.startsWith('source_')&&d[key]===true).map(key=>key.slice(7)),
+  knowledgeSourceIds:target?[...(prep.values.knowledgeSourceIds||[])]:readSelectedSources(form,d.knowledgeMode),
   curriculumFocus:target?prep.values.curriculumFocus||aiPrepInitialSelection(CR()):Object.fromEntries(focusKeys.map(key=>[key,Object.keys(d).filter(field=>field.startsWith(`focus_${key}_`)&&d[field]===true).map(field=>field.slice(`focus_${key}_`.length))])),
   lockedFields:target?[]:[['lock_title','title'],['lock_rubric','rubricCriteria'],['lock_phases','phases'],['lock_hints','hintsPolicy']].filter(([name])=>d[name]===true).map(([,field])=>field),
   filters:Object.fromEntries([...form.querySelectorAll('[data-filter-group]')].map(input=>[input.dataset.filterGroup,input.value]))};
 }
+function readSelectedSources(form,mode){
+ if(mode==='AI_ONLY')return [];
+ return Array.from(form.querySelectorAll('input[name^="source_"]:checked:enabled'),el=>el.name.slice(7));
+}
+function validSources(values,rows){
+ if(values.knowledgeMode==='AI_ONLY')return true;
+ if(values.knowledgeMode==='STRICT_DOCS'&&!values.knowledgeSourceIds?.length){
+  UI.toast('Selecciona al menos una fuente para usar solo documentos.','warn');
+  return false;
+ }
+ const allowed=new Set(rows.filter(r=>r.sourceStatus!=='ARCHIVED').map(r=>r.id));
+ if(values.knowledgeSourceIds?.some(id=>!allowed.has(id))){
+  UI.toast('Una fuente dejó de estar disponible. Actualiza la lista y revisa la selección.','warn');
+  return false;
+ }
+ return true;
+}
+const sourceModes=[
+ ['STRICT_DOCS','book','Mis fuentes','Usar solo las lecturas y los casos seleccionados.'],
+ ['AI_ONLY','spark','Solo IA','Trabajar con conocimiento general, sin consultar documentos.'],
+ ['HYBRID','layers','Mixto','Combinar las fuentes con ejemplos y explicaciones generales.']
+];
+function sourceChoices(mode,selected,available){
+ const active=sourceModes.find(([id])=>id===mode)||sourceModes[2];
+ const scope=mode==='AI_ONLY'?'Sin recuperación documental. Los textos que ya escribiste o importaste permanecen en el taller.':
+  mode==='STRICT_DOCS'?'Elige al menos un documento. El tutor se ceñirá a las fuentes que autorices.':
+  'El tutor podrá complementar el material seleccionado con conocimiento general.';
+ return `<div class="d7-source-picker"><div class="d7-row"><h2>¿En qué debe apoyarse?</h2>
+   <details><summary>¿Qué me recomienda Daniela?</summary><p>${available?'Si necesitas evaluar una lectura concreta, elige Mis fuentes. Para ampliar con ejemplos externos, elige Mixto.':'Si todavía no tienes documentos, puedes empezar con Solo IA o añadir una lectura al curso.'}</p></details></div>
+  <div class="d7-source-options" role="group" aria-label="Uso de fuentes">${sourceModes.map(([id,icon,label,desc])=>`<button type="button" data-act="crSourceMode" data-mode="${id}" aria-pressed="${mode===id}">
+    ${UI.i(icon,20)}<b>${label}${mode===id?' ✓':''}</b><span>${desc}</span></button>`).join('')}</div>
+  <p>El borrador conserva el contenido ya escrito. Las fuentes del curso se comparten desde el repositorio.</p>
+  <div class="d7-source-scope" role="status"><b>Para este taller · ${active[2]} · <span data-count>${mode==='AI_ONLY'?0:selected}</span> documentos</b>
+   <div>${scope}</div>${mode==='AI_ONLY'?'<small>Para consultar archivos, cambia a Mis fuentes o Mixto.</small>':''}</div>
+ </div>`;
+}
+App.act('crSourceMode',el=>{
+ const form=el.closest('form'),prep=App.ui.f.aiPreparation;
+ if(!form||!prep?.open||prep.generating||prep.key!==aiPrepContextKey(CR())||prep.values.target)return;
+ const mode=el.dataset.mode;
+ if(!sourceModes.some(([key])=>key===mode))return;
+ const select=form.elements.knowledgeMode;
+ select.value=mode;
+ select.dispatchEvent(new Event('change',{bubbles:true}));
+ authoringPrepForm()?.querySelector(`[data-mode="${mode}"]`)?.focus({preventScroll:true});
+});
 function renderAiPreparation(c,prep){
  const sec=Q.section(c.sectionId)||Q.sectionOfTeacher(),subj=sec?Q.subject(sec.subjectId):null,state=S(),values=prep.values||{},focus=values.curriculumFocus||aiPrepInitialSelection(c),target=values.target||null;
  const sections=[['purpose','Propósito y currículo'],['sources','Fuentes'],['design','Diseño y evaluación'],['generate','Revisar y generar']],activeIndex=Math.max(0,sections.findIndex(([key])=>key===prep.tab));
@@ -2399,7 +2913,7 @@ function renderAiPreparation(c,prep){
   ['learningObjectiveIds','Objetivos de aprendizaje',scope.objectives||[],row=>row.text],['curriculumCriterionIds','Criterios de logro curriculares',scope.criteria||[],row=>row.text]];
  const catalogFor=(rows)=>rows.filter(row=>row.subjectId===subj?.id);
  const focusList=([key,label,rows,nameOf])=>{const items=catalogFor(rows);return `<fieldset class="ai-prep-options"><legend>${e(label)} <span class="tag gr">${(focus[key]||[]).length}</span></legend><input class="in ai-prep-search" type="search" data-filter-group="curriculum-${key}" data-in="crAiPrepFilter" aria-label="Buscar ${e(label.toLowerCase())}" placeholder="Buscar en ${e(label.toLowerCase())}" value="${e(values.filters?.[`curriculum-${key}`]||'')}"><div class="ai-prep-option-list" data-filter-list="curriculum-${key}">${items.map(row=>{const name=nameOf(row)||'Elemento curricular';return `<label class="check ai-prep-option" data-search-item="${e(String(name).toLocaleLowerCase())}"><input type="checkbox" name="focus_${key}_${e(row.id)}" data-in="crAiPrepCapture" ${focus[key]?.includes(row.id)?'checked':''} ${target?'disabled':''}><span>${e(name)}</span></label>`}).join('')||'<small class="mut">No hay elementos disponibles para esta asignatura.</small>'}</div></fieldset>`};
- const sourceRows=authorizedSources(c),selectedSources=new Set(values.knowledgeSourceIds||[]),sourceError=App.ui.f.workshopSourcesError;
+ const sourceRows=authorizedSources(c),selectedSources=new Set(values.knowledgeMode==='AI_ONLY'?[]:values.knowledgeSourceIds||[]),sourceError=App.ui.f.workshopSourcesError;
  const sourceList=sourceRows.map(row=>{const archived=row.sourceStatus==='ARCHIVED',name=row.title||row.name||row.reference||'Fuente sin título';return `<label class="ai-prep-source ai-prep-option" data-search-item="${e(String(name).toLocaleLowerCase())}"><input type="checkbox" name="source_${e(row.id)}" data-in="crAiPrepCapture" ${selectedSources.has(row.id)?'checked':''} ${archived||target?'disabled':''}><span class="grow"><b>${e(name)}</b><small>${e(sourceOwnerLabel(row))} · ${Number(row.chunkCount)||0} fragmentos${archived?' · Archivada':''}</small></span></label>`}).join('');
  const modeOptions=App.knowledge?.MODES||[['STRICT_DOCS','Exclusivo: usar fuentes seleccionadas'],['HYBRID','Mixto: fuentes y conocimiento general'],['AI_ONLY','Solo IA: sin consultar documentos']];
  const modeLabel=modeOptions.find(([key])=>key===(values.knowledgeMode||'HYBRID'))?.[1]||'Mixto';
@@ -2413,13 +2927,16 @@ function renderAiPreparation(c,prep){
    <p class="mut">Los criterios curriculares orientan el diseño. La rúbrica y sus ponderaciones se revisan en el paso de diseño.</p>
   </section>
   <section id="ai-prep-panel-sources" class="ai-prep-panel" role="tabpanel" aria-labelledby="ai-prep-tab-sources" ${prep.tab==='sources'?'':'hidden'}>
-   <div class="ai-prep-intro"><h2>Fuentes para este taller</h2><p>Elige documentos ya guardados en el repositorio de <b>${e(subj?.name||'la asignatura')}</b>. Se asocian al borrador; no se duplican ni cambian las fuentes de otros talleres o tutores.</p></div>
-   ${target?'':`<div class="d7-row"><p>${sourceRows.length?'Para ceñirte al programa usa Mis fuentes. Para añadir contexto externo elige Mixto.':'Sin documentos puedes empezar con Solo IA o guardar una fuente en el curso.'}</p><button type="button" class="btn btn-sec" data-act="crSourceUpload">Añadir material al curso</button></div>`}
-   <div class="ai-prep-source-controls"><label class="field"><span>Cómo debe usar Daniela las fuentes</span><select class="in" name="knowledgeMode" data-chg="crAiPrepCapture" data-testid="ai-prep-knowledge-mode" ${target?'disabled':''}>${modeOptions.map(([key,label])=>`<option value="${e(key)}" ${key===(values.knowledgeMode||'HYBRID')?'selected':''}>${e(label)}</option>`).join('')}</select></label><button type="button" class="btn btn-sec" data-go="docente/knowledge" data-testid="ai-prep-open-repository">Abrir repositorio del curso</button>${UI.btn('Actualizar fuentes','crAiPrepReloadSources',{kind:'sec',size:'sm',dis:!!App.store.server.get(workshopSourcesCacheKey(c.draftId||null))?.status==='loading'})}</div>
+   ${prep.sourcesOnly?'':`<div class="ai-prep-intro"><h2>Fuentes para este taller</h2><p>Selecciona los documentos de ${e(subj?.name||'la asignatura')} que quieres consultar.</p></div>`}
+   ${target?'':sourceChoices(values.knowledgeMode||'HYBRID',selectedSources.size,sourceRows.some(r=>r.sourceStatus!=='ARCHIVED'))}
+   <div data-doc-options ${!target&&values.knowledgeMode==='AI_ONLY'?'hidden':''}>
+   ${target?'':'<div class="d7-row"><p>Al añadir material se guarda en el curso. Selecciónalo para usarlo en este taller.</p><button type="button" class="btn btn-sec" data-act="crSourceUpload">Añadir material al curso</button></div>'}
+   <div class="ai-prep-source-controls"><label class="field" ${!target?'hidden':''}><span>Cómo debe usar Daniela las fuentes</span><select class="in" name="knowledgeMode" data-chg="crAiPrepCapture" data-testid="ai-prep-knowledge-mode" ${target?'disabled':''}>${modeOptions.map(([key,label])=>`<option value="${e(key)}" ${key===(values.knowledgeMode||'HYBRID')?'selected':''}>${e(label)}</option>`).join('')}</select></label><button type="button" class="btn btn-sec" data-go="docente/knowledge" data-testid="ai-prep-open-repository">Abrir repositorio del curso</button>${UI.btn('Actualizar fuentes','crAiPrepReloadSources',{kind:'sec',size:'sm',dis:App.store.server.get(workshopSourcesCacheKey(c.draftId||null))?.status==='loading'})}</div>
    <input class="in ai-prep-search" type="search" data-filter-group="sources" data-in="crAiPrepFilter" aria-label="Buscar fuentes" placeholder="Buscar una fuente por título" value="${e(values.filters?.sources||'')}">
    <div class="ai-prep-source-list" data-filter-list="sources">${sourceList||'<div class="ai-prep-empty">Aún no hay fuentes para esta asignatura. Puedes continuar sin documentos o abrir el repositorio para añadir una.</div>'}</div>
    ${sourceError?UI.callout(`${e(sourceError)} ${UI.btn('Reintentar','crAiPrepReloadSources',{kind:'sec',size:'sm'})}`,'warn','alert'):''}
-   <p class="mut">Modo actual: ${e(modeLabel)}. ${target?'Fuentes y currículo son de solo lectura en una regeneración selectiva y no se guardan como cambios colaterales.':'La política existente se conserva; la selección de archivos se guarda en la configuración del borrador al generar.'}</p>
+   </div>
+   ${target?'<p class="mut">Fuentes y currículo son de solo lectura en una regeneración selectiva.</p>':''}
   </section>
   <section id="ai-prep-panel-design" class="ai-prep-panel" role="tabpanel" aria-labelledby="ai-prep-tab-design" ${prep.tab==='design'?'':'hidden'}>
    <div class="ai-prep-intro"><h2>Revisa el punto de partida</h2><p>Esta vista resume el borrador y mantiene sus reglas actuales. Puedes volver al editor completo para modificar cualquier parámetro antes de generar.</p></div>
@@ -2437,8 +2954,10 @@ function renderAiPreparation(c,prep){
    <div class="row ai-prep-context"><span><b>Curso:</b> ${e(subj?.name||'Materia')}</span><span><b>Nivel:</b> ${e(subj?.gradeLevel||'Sin configurar en el catálogo académico')}</span><span><b>Protección de consumo:</b> se verifica antes de generar</span></div>
   </section>`;
  const progress=prep.progress||null,progressBusy=!!prep.generating,progressTone=!progressBusy&&progress?.stage==='FAILED'?'warn':'info';
- const page=`<form id="cr-ai-preparation" data-ai-preparation="true" data-testid="ai-generate-modal" novalidate>${tabNav}<div class="callout ${progressTone} ai-prep-progress" data-testid="authoring-generation-progress" role="status" aria-live="polite" aria-busy="${progressBusy}" ${progress?`data-stage="${e(progress.stage)}"`:''} ${progress?'':'hidden'}>${progressBusy?'<span class="authoring-generation-spinner" aria-hidden="true"></span>':''}<span data-role="message">${e(progress?.message||'Daniela está lista para procesar la solicitud.')}</span></div><div class="ai-prep-content">${panels}</div><footer class="ai-prep-savebar"><button type="button" class="btn btn-sec" data-act="crAiPrepPrev" ${activeIndex===0?'disabled':''}>Anterior</button><span class="ai-prep-step-label">Paso ${activeIndex+1} de ${sections.length} · ${e(sections[activeIndex][1])}</span><span class="sp"></span>${!target&&prep.tab==='sources'?'<button class="btn btn-sec" type="button" data-act="crSourcesApply">Aplicar fuentes al borrador</button>':''}${activeIndex<sections.length-1?`<button type="button" class="btn btn-pri" data-act="crAiPrepNext">Siguiente</button>`:`<button type="button" class="btn btn-pri" data-act="crAiPrepGenerate" data-testid="ai-prep-generate" ${prep.generating?'disabled':''}>⚡ Generar propuesta para revisar</button>`}</footer></form>`;
- return UI.page('Asistente de autoría IA','Prepara el taller en cuatro pasos. Los valores se conservan al cambiar de sección y generar no aplica ni publica cambios.',generationDiagnosticPanel(c)+page+creatorActionProgress(),UI.btn('Volver al editor','crAiPrepClose',{kind:'sec'}),{className:'authoring-ai-prep-page'});
+ const page=`<form id="cr-ai-preparation" data-ai-preparation="true" data-testid="ai-generate-modal" novalidate>${prep.sourcesOnly?`<div hidden>${tabNav}</div>`:tabNav}<div class="callout ${progressTone} ai-prep-progress" data-testid="authoring-generation-progress" role="status" aria-live="polite" aria-busy="${progressBusy}" ${progress?`data-stage="${e(progress.stage)}"`:''} ${progress?'':'hidden'}>${progressBusy?'<span class="authoring-generation-spinner" aria-hidden="true"></span>':''}<span data-role="message">${e(progress?.message||'Daniela está lista para procesar la solicitud.')}</span></div><div class="ai-prep-content">${panels}</div><footer class="ai-prep-savebar">${prep.sourcesOnly?`<button type="button" class="btn btn-sec" data-act="crAiPrepClose">Cancelar</button>
+   <span class="sp"></span><button type="button" class="btn btn-pri" data-act="crSourcesApply">Aplicar al borrador</button>`:`<button type="button" class="btn btn-sec" data-act="crAiPrepPrev" ${activeIndex===0?'disabled':''}>Anterior</button><span class="ai-prep-step-label">Paso ${activeIndex+1} de ${sections.length} · ${e(sections[activeIndex][1])}</span><span class="sp"></span>${!target&&prep.tab==='sources'?'<button class="btn btn-sec" type="button" data-act="crSourcesApply">Aplicar fuentes al borrador</button>':''}${activeIndex<sections.length-1?`<button type="button" class="btn btn-pri" data-act="crAiPrepNext">Siguiente</button>`:`<button type="button" class="btn btn-pri" data-act="crAiPrepGenerate" data-testid="ai-prep-generate" ${prep.generating?'disabled':''}>⚡ Generar propuesta para revisar</button>`}`}</footer></form>`;
+ if(prep.sourcesOnly)return UI.page('Fuentes del taller','Puedes escribir a mano en los tres modos. Esta elección orienta la asistencia y las consultas del tutor.',page,'',{className:'authoring-ai-prep-page d7-library',banner:false});
+ return UI.page('Asistente de autoría IA','Prepara el taller en cuatro pasos. Los valores se conservan al cambiar de sección y generar no aplica ni publica cambios.',generationDiagnosticPanel(c)+page+creatorActionProgress(),UI.btn('Volver al editor','crAiPrepClose',{kind:'sec'}),{className:'authoring-ai-prep-page',banner:false});
 }
 function authoringPrepForm(){return document.querySelector('#cr-ai-preparation')}
 function filterAiPreparation(form){
@@ -2481,20 +3000,46 @@ function openTargetedGeneration(target){
 App.act('crRegenerateItem',el=>{init();const pi=Number(el.dataset.pi),ii=Number(el.dataset.ii),item=CR().cfg.phases?.[pi]?.items?.[ii];if(!item?.id){UI.toast('Esta pregunta no tiene una identidad estable para regenerarla. Guarda o recarga el borrador antes de continuar.','warn');return}openTargetedGeneration({scope:'ITEM',targetPhaseIndex:pi,itemAction:'REPLACE',targetItemId:item.id})});
 App.act('crAddGeneratedItem',el=>{init();openTargetedGeneration({scope:'ITEM',targetPhaseIndex:Number(el.dataset.pi),itemAction:'ADD'})});
 App.act('crRegeneratePhase',el=>{init();openTargetedGeneration({scope:'PHASES',targetPhaseIndex:Number(el.dataset.pi)})});
-App.act('crAiPrepCapture',el=>captureAiPreparation(el.closest('form')));
+App.act('crAiPrepCapture',el=>{
+ const form=el.closest('form');captureAiPreparation(form);
+ const prep=App.ui.f.aiPreparation;
+ if(!prep?.open||!form||prep.values.target)return;
+ if(el.name==='knowledgeMode'){
+  if(prep.sourcesOnly)App.refresh();
+  else{
+   const mode=prep.values.knowledgeMode;
+   const picker=form.querySelector('.d7-source-picker');
+   if(mode==='AI_ONLY')form.querySelectorAll('input[name^="source_"]').forEach(field=>field.checked=false);
+    const docs=form.querySelector('[data-doc-options]');if(docs)docs.hidden=mode==='AI_ONLY';
+   if(picker)picker.outerHTML=sourceChoices(mode,prep.values.knowledgeSourceIds.length,authorizedSources(CR()).some(r=>r.sourceStatus!=='ARCHIVED'));
+  }
+ }else if(el.name?.startsWith('source_')){
+  const count=form.querySelector('[data-count]');
+  if(count)count.textContent=String(prep.values.knowledgeSourceIds.length);
+ }
+});
 App.act('crAiPrepFilter',el=>{captureAiPreparation(el.closest('form'));filterAiPreparation(el.closest('form'))});
 App.act('crAiPrepTab',el=>{const form=el.closest('form');captureAiPreparation(form);const prep=App.ui.f.aiPreparation;prep.tab=el.dataset.tab;App.refresh();if(prep.tab==='generate')restoreAiPreparationResponse(CR());requestAnimationFrame(()=>document.querySelector(`#ai-prep-tab-${CSS.escape(prep.tab)}`)?.focus())});
 App.act('crAiPrepNext',el=>{const form=el.closest('form');captureAiPreparation(form);const prep=App.ui.f.aiPreparation,index=['purpose','sources','design','generate'].indexOf(prep.tab);prep.tab=['purpose','sources','design','generate'][Math.min(3,index+1)];App.refresh();if(prep.tab==='generate')restoreAiPreparationResponse(CR());requestAnimationFrame(()=>document.querySelector(`#ai-prep-tab-${CSS.escape(prep.tab)}`)?.focus())});
 App.act('crAiPrepPrev',el=>{const form=el.closest('form');captureAiPreparation(form);const prep=App.ui.f.aiPreparation,index=['purpose','sources','design','generate'].indexOf(prep.tab);prep.tab=['purpose','sources','design','generate'][Math.max(0,index-1)];App.refresh();requestAnimationFrame(()=>document.querySelector(`#ai-prep-tab-${CSS.escape(prep.tab)}`)?.focus())});
-App.act('crAiPrepClose',el=>{captureAiPreparation(el.closest('form')||authoringPrepForm());if(App.ui.f.aiPreparation)App.ui.f.aiPreparation.open=false;App.refresh()});
+App.act('crAiPrepClose',el=>{
+ const form=el.closest('form')||authoringPrepForm(),prep=App.ui.f.aiPreparation;
+ captureAiPreparation(form);
+ if(prep){
+  if(prep.sourcesOnly)App.ui.f.aiPreparation=prep.previous;
+  prep.open=false;
+ }
+ App.refresh();
+});
 App.act('crAiPrepEditWorkshop',el=>{captureAiPreparation(el.closest('form'));if(App.ui.f.aiPreparation)App.ui.f.aiPreparation.open=false;CR().step='proposal';App.refresh()});
 App.act('crAiPrepReloadSources',async el=>{captureAiPreparation(el?.closest('form')||authoringPrepForm());await loadWorkshopSources(true,CR().draftId||null);App.refresh()});
 App.act('crAiPrepGenerate',async el=>{
  const form=el.closest('form'),c=CR(),prep=App.ui.f.aiPreparation;if(!form||!prep||prep.generating)return;captureAiPreparation(form);
  const values=prep.values,selection=values.curriculumFocus||{},instruction=(values.instruction||'').trim()||'Genera una propuesta curricular estructurada y desafiante';
+ if(!values.target&&!validSources(values,authorizedSources(c)))return;
  const lockedFields=values.lockedFields||[];prep.generating=true;prep.progress={stage:'QUEUED',message:'Guardando el borrador y preparando la solicitud…'};el.disabled=true;const progress=document.querySelector('[data-testid="authoring-generation-progress"]');if(progress){progress.hidden=false;progress.querySelector('[data-role="message"]').textContent=prep.progress.message;progress.dataset.stage='QUEUED'}
  if(!values.target)App.mutate(state=>{state.creator.cfg.curriculumFocus=selection;state.creator.cfg.compIds=[...(selection.competencyIds||[])];state.creator.cfg.competencyIds=[...(selection.competencyIds||[])];
-  state.creator.cfg.knowledgeSourceIds=[...(values.knowledgeSourceIds||[])];state.creator.cfg.knowledgeMode=values.knowledgeMode||state.creator.cfg.knowledgeMode||'HYBRID';},true);
+  setSourcePolicy(state.creator.cfg,values.knowledgeMode||workshopMode(state.creator.cfg),values.knowledgeSourceIds);},true);
  try{await executeAiGeneration({scope:values.scope||'FULL',instruction,lockedFields,target:values.target||null})}
  finally{
   prep.generating=false;
@@ -2525,7 +3070,7 @@ function instructionComposeRequest(form,subjectId,creator=CR()){
  const selection={competencyIds:readFocus('competencyIds'),conceptIds:readFocus('conceptIds'),learningObjectiveIds:readFocus('learningObjectiveIds'),curriculumCriterionIds:readFocus('curriculumCriterionIds')};
  const target=App.ui.f.aiPreparation?.values?.target||null,scope=target?.scope||d.scope||App.ui.f.aiPreparation?.values?.scope||'FULL',lockedFields=[];
  if(!target){if(d.lock_title)lockedFields.push('title');if(d.lock_rubric)lockedFields.push('rubricCriteria');if(d.lock_phases)lockedFields.push('phases');if(d.lock_hints)lockedFields.push('hintsPolicy')}
- const knowledgeSourceIds=Object.keys(d).filter(key=>key.startsWith('source_')&&d[key]===true).map(key=>key.slice(7));
+ const knowledgeSourceIds=target?creator.cfg.knowledgeSourceIds||[]:readSelectedSources(form,d.knowledgeMode);
  const config=apiConfigFromEditor({...U.clone(creator.cfg),knowledgeSourceIds,knowledgeMode:d.knowledgeMode||creator.cfg.knowledgeMode||'HYBRID',curriculumFocus:selection});
  const configFields=['objective','prerequisites','outOfScope','interactionPolicy','explainWhen','hintsPolicy','feedbackPolicy','adaptationPolicy','evidencesToCollect','recheckExercise','achievementCriterion','evalMode','rubricCriteria','knowledgeSourceIds','knowledgeMode'];
  const currentConfig=Object.fromEntries(configFields.filter(key=>config[key]!==undefined).map(key=>[key,config[key]]));
@@ -2593,7 +3138,17 @@ function selectedCandidateSelection(){
  if(op?.scope==='FULL'&&selected.length===fields.length&&!questionIds){
   for(const key of ['pedagogicalDesignVersion','pedagogicalReview'])if(Object.hasOwn(op.candidate||{},key))selected.push(key);
  }
- return {fields:selected,questionIds};
+ const teacherEdits={};
+ for(const input of document.querySelectorAll('.d7-proposal textarea[data-edit-field],.d7-proposal textarea[data-edit-question]')){
+  const {editField,editQuestion}=input.dataset;
+  if(editField?!selected.includes(editField):!selectedQuestions.includes(editQuestion))continue;
+  const text=input.value.trim();
+  if(text===input.defaultValue.trim())continue;
+  if(!text){input.focus();UI.toast('Completa el texto o desmarca el campo para conservar el valor actual.','warn');return false}
+  if(editField)teacherEdits[editField]=text;
+  else (teacherEdits.questions??=[]).push({id:editQuestion,text});
+ }
+ return {fields:selected,questionIds,...(Object.keys(teacherEdits).length?{teacherEdits}:{})};
 }
 async function applyCandidateToDraft(editTarget=null,acceptDependencyImpact=false,candidateModalOwner=null,selection=null){
  const op = CR().pendingOperation;
@@ -2697,6 +3252,7 @@ async function applyCandidateToDraft(editTarget=null,acceptDependencyImpact=fals
    const applyRes = await App.api.post(`/api/v1/authoring/operations/${encodeURIComponent(op.id)}/apply`, {
     draftId,
     expectedRevision: op.baseRevision,
+    ...(selection?.teacherEdits?{teacherEdits:selection.teacherEdits}:{}),
     ...(selectedHints?{selectedHints}:{}),
     ...(Array.isArray(selectedFields)?{selectedFields}:{}),
     ...(Array.isArray(selectedQuestionIds)?{selectedQuestionIds}:{}),
@@ -2729,6 +3285,15 @@ async function applyCandidateToDraft(editTarget=null,acceptDependencyImpact=fals
    try{
     const operationResult=await App.api.get(`/api/v1/authoring/operations/${encodeURIComponent(operationId)}`),receipt=operationResult?.operation?.applicationReceipt;
     if(receipt?.operationId===operationId&&receipt.draftId===draftId&&Number.isInteger(Number(receipt.appliedRevision))){
+     if(op.scope==='FULL'&&(receipt.teacherEditsHash||selection?.teacherEdits)){
+      const bytes=new TextEncoder().encode(stableJson(selection?.teacherEdits||{}));
+      const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
+      const previous=operationResult.operation.progress?.candidateApplySelection?.selection;
+      const requested=selectedQuestionIds?{fields:[...selectedFields].sort(),questionIds:[...selectedQuestionIds].sort()}:[...(selectedFields||[])].sort();
+      if(receipt.teacherEditsHash!==digest||stableJson(previous)!==stableJson(requested)){
+       UI.toast('La selección guardada es distinta. Abre el borrador para comparar las dos versiones.','warn');return false;
+      }
+     }
      if(op.scope==='HINTS'){
       const keys=rows=>(rows||[]).map(row=>JSON.stringify([row.questionId,row.index])).sort();
       if(stableJson(keys(receipt.selectedHints))!==stableJson(keys(selectedHints))){
@@ -2825,6 +3390,7 @@ App.act('crAddPhase', () => {
   body: UI.field('Nombre de la fase', UI.input('name', `Fase ${(CR().cfg.phases || []).length + 1}`, { ph: 'Ej: Deducción, Práctica guiada...' })),
   onSubmit: d => {
    if (!d.name.trim()) return UI.toast('Indica un nombre para la fase', 'err') || false;
+   App.ui.f.crSingle=false;
    App.mutate(s => {
     s.creator.cfg.phases = s.creator.cfg.phases || [];
     s.creator.cfg.phases.push({
@@ -2882,7 +3448,58 @@ function returnToQuestion(pi,ii){
   }
  });
 }
-App.act('crFirstQuestion',()=>addQuestion(0,true));
+// Write through the same draft as the full form. A typed stem survives save, tab and mode changes.
+App.act('crFocusFirst',()=>document.getElementById('d7-first-text')?.focus());
+App.act('crMoreTools',el=>{
+ const opening=el.getAttribute('aria-expanded')!=='true';
+ el.setAttribute('aria-expanded',String(opening));
+ el.textContent=opening?'Menos opciones':'Más opciones';
+});
+function commitFirst(){
+ const field=document.getElementById('d7-first-text');
+ const c=CR();
+ if(!field||App.ui.f.crSending)return false;
+ if(c.cfg.phases?.length)return c.cfg.phases[0].items?.[0]?.id===field.dataset.created;
+ const text=field.value.trim();
+ if(!text)return false;
+ const item={id:freshItemId(),question:text,expectedAnswerRegexes:['.*'],hints:[],explanation:''};
+ App.mutate(()=>{
+  c.cfg.phases=[{name:'Primera fase',items:[item]}];c.previewSession=null;c.sandbox=null;
+ },true);
+ field.dataset.created=item.id;
+ focusItem(item);
+ field.closest('.d7-blank').querySelector('[role=status]').textContent='Pregunta añadida al borrador local. Continúa para revisar sus detalles.';
+ return true;
+}
+document.addEventListener('change',event=>{
+ const field=event.target;
+ if(field.id!=='d7-first-text'||!field.isConnected)return;
+ if(!field.dataset.created){commitFirst();return}
+ const item=CR().cfg.phases?.[0]?.items?.[0];
+ if(item?.id!==field.dataset.created||App.ui.f.crSending)return;
+ if(field.value.trim())App.mutate(()=>{item.question=field.value.trim()},true);
+ else field.value=item.question;
+},true);
+App.act('crCommitFirst',()=>{
+ if(!commitFirst()){document.getElementById('d7-first-text')?.focus();UI.toast('Escribe el enunciado para continuar.','warn');return}
+ locateQuestion({pi:0,ii:0});
+});
+App.act('crFirstDecision',el=>{
+ const action=el.dataset.decision;
+ if(!['crItemReference','crItemSupport','crItemAssessment'].includes(action))return;
+ if(!commitFirst()){
+  document.getElementById('d7-first-text')?.focus();
+  UI.toast('Escribe el enunciado antes de configurar esta pregunta.','warn');return;
+ }
+ locateQuestion({pi:0,ii:0});
+ const trigger=document.querySelector(`[data-testid="question-card-0-0"] [data-act="${action}"]`);
+ if(trigger){trigger.focus({preventScroll:true});trigger.click()}
+});
+App.act('crFirstQuestion',()=>{
+ if(!commitFirst())return addQuestion(0,true);
+ locateQuestion({pi:0,ii:0});
+ document.querySelector('.d7-active [data-act="crEditItem"]')?.click();
+});
 App.act('crAddItem',el=>addQuestion(Number(el.dataset.pi)));
 function addQuestion(pi,first=false){
  const c=CR(),cfg=c.cfg,ph=cfg.phases?.[pi],owner=captureCreatorContext();
@@ -2912,6 +3529,7 @@ function addQuestion(pi,first=false){
      hints: hints.length ? hints : ['Pista inicial'],
      explanation: d.explanation.trim()
     });
+    if(App.ui.f.crSingle)focusItem(p.items.at(-1));
    });
    returnToQuestion(pi,cfg.phases[pi].items.length-1);
    UI.toast('Pregunta añadida');
@@ -2966,7 +3584,7 @@ document.addEventListener('change',event=>{
  if(top)top.textContent='Cambios sin guardar';
  const badge=card.querySelector('[data-act="crItemAssessment"]');
  if(badge){
-  badge.classList.add('is-next');badge.querySelector('.qbadge').textContent='Por revisar';
+  if(!card.querySelector('.is-next'))badge.classList.add('is-next');badge.querySelector('.qbadge').classList.remove('ready');badge.querySelector('.qbadge').textContent='Por revisar';
  }
 });
 App.act('crEditItem', el => {
@@ -3144,26 +3762,31 @@ App.act('crEditCriterion', el => {
 App.act('crDeleteCriterion', el => {
  const ri = Number(el.dataset.ri);
  if ((CR().cfg.rubricCriteria || []).length <= 1) return UI.toast('La rúbrica debe tener al menos un criterio', 'err');
- App.mutate(s => {
-  s.creator.cfg.rubricCriteria.splice(ri, 1);
- });
+ const criterion=CR().cfg.rubricCriteria[ri];
+ if(!criterion)return;
+ const linked=coverage.getModel().questions.filter(q=>rubricLinks(q.item,criterion.id));
+ if(linked.length)return UI.toast('Revisa los vínculos con '+linked.map(q=>'P'+q.number).join(', ')+' antes de retirar este criterio.','warn');
+ App.mutate(s=>{s.creator.cfg.rubricCriteria.splice(ri,1);invalidateRubric(s.creator)});
  UI.toast('Criterio eliminado');
 });
 App.act('crNormalizeRubric', () => {
- App.mutate(s => {
-  const crits = s.creator.cfg.rubricCriteria || App.defaultRubric(s.creator.cfg);
-  const total = crits.reduce((acc, c) => acc + (Number(c.weight) || 0), 0);
-  if (total <= 0) return;
-  let accum = 0;
-  crits.forEach((c, idx) => {
-   if (idx === crits.length - 1) {
-    c.weight = 100 - accum;
-   } else {
-    c.weight = Math.round((Number(c.weight) / total) * 100);
-    accum += c.weight;
-   }
+ const rows=CR().cfg.rubricCriteria||[];
+ if(!rows.length||rows.length>100||rows.some(row=>!(row.weight>0&&row.weight<=100)))return UI.toast('Cada peso debe estar entre 1 y 100.','warn');
+ // Largest remainder, with a minimum of one point per criterion.
+ const total=rows.reduce((sum,r)=>sum+Number(r.weight),0);
+ const weights=rows.map(r=>Number(r.weight)*100/total);
+ const points=weights.map(n=>Math.max(1,Math.floor(n)));
+ let delta=100-points.reduce((sum,n)=>sum+n,0);
+ while(delta){
+  const dir=Math.sign(delta);
+  let best=-1;
+  points.forEach((n,i)=>{
+   if(dir<0&&n===1)return;
+   if(best===-1||dir*(weights[i]-n)>dir*(weights[best]-points[best]))best=i;
   });
- });
+  points[best]+=dir;delta-=dir;
+ }
+ App.mutate(s=>{rows.forEach((r,i)=>{r.weight=points[i]});invalidateRubric(s.creator)});
  UI.toast('Pesos de rúbrica ajustados exactamente a 100 %');
 });
 App.act('crMathNumericKind',el=>{
@@ -3180,9 +3803,11 @@ App.act('crItemReference',el=>{
  const spec=item.mathVerification||{};
  const policy=item.mathVerificationPolicy||{};
  const mathMode=policy.verificationMode||(item.mathVerification?'DETERMINISTIC':'AUTO');
- UI.modal({title:'Referencia privada de evaluación y comprobación matemática',wide:true,submit:'Aplicar al borrador',body:`
-  <p><b>Actividad:</b> ${e(item.question||item.q||item.prompt||'Actividad')}</p>
-  ${UI.field('Solución esperada o razonamiento de referencia (Privado Docente / Evaluador)',UI.area('expectedSolution',item.expectedSolution||'',{rows:3,ph:'Procedimiento o solución que el estudiante debe demostrar...'}))}
+ UI.modal({className:'d7-dialog d7-reference',title:'Referencia privada de evaluación y comprobación matemática',wide:true,submit:'Aplicar al borrador',body:`
+  <p class="d7-sub">Solo docente y evaluador · ${e(item.question||item.q||item.prompt||'Actividad')}</p>
+  ${UI.field('Respuesta o razonamiento esperado',UI.area('expectedSolution',item.expectedSolution||'',{rows:3,ph:'Procedimiento o solución que el estudiante debe demostrar...'}))}
+  ${UI.field('Explicación pedagógica',UI.area('explanation',item.explanation??item.explain??'',{rows:2,ph:'Explica el procedimiento o la idea que sustenta la respuesta.'}))}
+  <details open><summary>Comprobación matemática</summary>
   ${UI.field('Política de verificación matemática',UI.sel('mathVerificationMode',[['AUTO','Automática (compatibilidad con el taller actual)'],['NONE','No usar comprobación matemática'],['DETERMINISTIC','Motor determinístico']],mathMode).replace('<select ','<select data-testid="math-verification-mode" '))}
   ${UI.field('Lectura de notación matemática',UI.sel('mathNormalizationMode',[['RULES_ONLY','Reglas determinísticas'],['LLM_ASSISTED','LLM transcribe; el motor determinístico decide']],policy.normalizationMode||'RULES_ONLY').replace('<select ','<select data-testid="math-normalization-mode" '))}
   <div class="callout info" data-testid="math-capability-warning"><b>Alcance:</b> con <i>LLM transcribe</i>, el modelo únicamente propone una transcripción fiel; nunca resuelve ni califica. El motor determinístico compara la respuesta con la referencia. La publicación bloquea referencias inválidas o fuera de cobertura; revísalas antes de continuar. <i>No usar comprobación matemática</i> queda guardado como política explícita.</div>
@@ -3214,7 +3839,7 @@ App.act('crItemReference',el=>{
   ${UI.field('Expresión original (derivada o integrando)',UI.input('sourceExpression',spec.sourceExpression||'',{ph:'Ej. x^2 o 2*x'}))}
   <label class="check" style="margin-bottom:6px"><input type="checkbox" name="requireIntegrationConstant" ${(spec.requireIntegrationConstant??/[+-]\s*c\b/i.test(spec.expectedExpression||''))?'checked':''}> Exigir constante de integración C</label>
   <label class="check" style="margin-bottom:8px"><input type="checkbox" name="semanticVerificationRequired" ${item.semanticVerificationRequired?'checked':''}> <b>Exigir verificación semántica complementaria</b></label>
-  <p class="mut" style="font-size:12px;margin-top:4px">La referencia matemática correcta acredita el alcance formal de su expresión pero no omite la validación semántica de criterios conceptuales. El veto matemático conserva precedencia ante errores de cálculo.</p>`,
+  <p class="mut" style="font-size:12px;margin-top:4px">La referencia matemática correcta acredita el alcance formal de su expresión pero no omite la validación semántica de criterios conceptuales. El veto matemático conserva precedencia ante errores de cálculo.</p></details>`,
   onSubmit:d=>{
    if(d.mathVerificationMode==='DETERMINISTIC'&&!d.kind){UI.toast('Selecciona el tipo y la referencia matemática para activar el motor determinístico.','err');return false}
    if(d.kind&&!d.expectedExpression.trim()){UI.toast('Indica la expresión de referencia.','err');return false}
@@ -3246,6 +3871,9 @@ App.act('crItemReference',el=>{
      delete item.assessmentSpec;
     }
     if(d.expectedSolution.trim())item.expectedSolution=d.expectedSolution.trim();else delete item.expectedSolution;
+    if(d.explanation.trim()!==(item.explanation??item.explain??'').trim()){
+     item.explanation=d.explanation.trim();if('explain' in item)item.explain=item.explanation;
+    }
     item.semanticVerificationRequired=!!d.semanticVerificationRequired;
     if(d.mathVerificationMode==='AUTO')delete item.mathVerificationPolicy;
     else item.mathVerificationPolicy={version:1,verificationMode:d.mathVerificationMode,normalizationMode:d.mathNormalizationMode||'RULES_ONLY'};
@@ -3276,7 +3904,7 @@ function supportPlanFromForm(d){
 function supportPreview(plan){
  if(!plan||plan.type==='NONE')return '<div class="support-editor-preview mut">No hay apoyo visual activo. El recurso no consume pistas ni modifica la calificación.</div>';
  if(plan.type==='FUNCTION_GRAPH')return '<div class="support-editor-preview" aria-live="polite">Configura la curva y su descripción para ver la gráfica.</div>';
- if(plan.usage==='REQUIRED_INPUT')return `<div class="support-editor-preview">${UI.questionSupport({plan,language:CR()?.cfg?.language||CR()?.cfg?.lang})}</div>`;
+ if(plan.usage==='REQUIRED_INPUT'||plan.type==='TABLE')return `<div class="support-editor-preview">${UI.questionSupport({plan:{...plan,trigger:'INITIAL'},language:CR()?.cfg?.language||CR()?.cfg?.lang})}</div>`;
  const rows=(plan.rows||[]).map(row=>`<li>${e(row)}</li>`).join('');
  const columns=(plan.columns||[]).map(col=>`<span class="tag info">${e(col)}</span>`).join(' ');
  return `<div class="support-editor-preview"><b>${e(plan.title||'Vista previa del apoyo')}</b><p>${e(plan.content||'El estudiante verá este recurso según la condición seleccionada.')}</p>${columns?`<div class="chips">${columns}</div>`:''}${rows?`<ul>${rows}</ul>`:''}<small class="mut">${e(plan.altText||'La descripción accesible aparecerá para tecnologías de asistencia.')}</small></div>`;
@@ -3312,7 +3940,7 @@ function openVisualSupportEditor({phase,item,phaseIndex,itemIndex,onApply,graph=
   const form=document.querySelector('#overlay form'),slot=form?.querySelector('.support-editor-preview');if(!form||!slot)return;
   const d=UI.formData(form),plan=supportPlanFromForm(d);slot.outerHTML=supportPreview(plan.error?{type:'NONE'}:plan);
  };
- UI.modal({title:`Apoyo visual · ${context}`,wide:true,stack:!!current,trackDirty:true,submit:'Aplicar al borrador',body:
+ UI.modal({className:'d7-dialog d7-attached',title:`Apoyo visual · ${context}`,wide:true,stack:!!current,trackDirty:true,submit:'Aplicar al borrador',body:
   `<div class="callout">El recurso facilita la organización o consulta de información. No da la respuesta, no consume pistas y no cambia los intentos ni la nota.</div>`+
   `<p class="mut"><b>Enunciado:</b> ${e(item?.question||item?.q||item?.prompt||'Este apoyo puede compartirse con las preguntas seleccionadas de la fase.')}</p>`+
   (graph&&oldPlan&&oldPlan.type!=='FUNCTION_GRAPH'?'<p class="callout info">Al aplicar esta gráfica sustituirás el apoyo de esta pregunta. La fase y las demás preguntas se conservan.</p>':'')+
@@ -3631,7 +4259,7 @@ function openAssessmentEditor(item,proposal){
    <p class="mut">Si esta actividad evalúa dos o más logros independientes, define sus ponderaciones antes de generar reglas de evaluación. Formato: <code>ID | nombre | criterio de rúbrica | PRODUCT/JUSTIFICATION/SUPPORT/PROCEDURE | peso % | IDs de evidencia | RESULT/PROCESS/EXPLANATION (opcional)</code>. Los pesos deben sumar 100 %.</p>
    ${UI.field('Componentes de calificación planeados (uno por línea)',UI.area('planScoringComponents',plannedComponentsText(),{rows:3,ph:'id | logro | criterio rúbrica | tipo | peso | evidencias | función | competencias (;) | objetivos (;) | conceptos (;) | criterios curriculares (;)'}).replace('<textarea ','<textarea data-chg="crActivityPlanRefresh" '))}
    ${UI.field('Dificultad prevista',UI.sel('planDifficulty',[['FOUNDATION','Base'],['GUIDED','Guiada'],['TRANSFER','Transferencia']],activityPlan?.difficultyBand||'FOUNDATION'))}</div></details>`;
-  UI.modal({title:'Evaluación · '+String(item.question||item.q||item.prompt||'Pregunta').slice(0,72),pendingAssessment:!!proposal,wide:true,xwide:true,noFocus:true,trackDirty:true,dirty:!!oldModal?.dirty,submit:'Aplicar al borrador',body:
+  UI.modal({className:'d7-dialog d7-attached',title:'Evaluación · '+String(item.question||item.q||item.prompt||'Pregunta').slice(0,72),pendingAssessment:!!proposal,wide:true,xwide:true,noFocus:true,trackDirty:true,dirty:!!oldModal?.dirty,submit:'Aplicar al borrador',body:
    `<div class="callout"><div><b>${e(phaseContextLabel(item))}</b><br>${e(item.question||item.q||item.prompt||'')}</div></div>`+
    '<section class="eval-group"><h3>1. Propósito y aprendizajes</h3>'+
    `<div class="d7-align"><div>${coverage.same(item.curriculum,item.activityPlan?.curriculum||item.curriculum)?'Vínculos de la pregunta · '+coverage.keysOf(item.curriculum).length:'La ficha y la pregunta tienen vínculos diferentes.'}</div><button type="button" class="btn btn-sm btn-sec" data-act="crAssessmentLinks" data-pi="${allItems[currentPosition]?.phaseIndex}" data-ii="${allItems[currentPosition]?.itemIndex}">Revisar vínculos</button></div>`+
@@ -3747,7 +4375,7 @@ function openAssessmentEditor(item,proposal){
 function openAssessmentDefaults(){
  const c=CR().cfg,defaults=structuredClone(c.assessmentDefaults||{}),b=defaults.behavior||{};
  const makeId=prefix=>`${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,7)}`;
- UI.modal({title:'Valores generales de evaluación',wide:true,submit:'Aplicar al borrador',body:
+ UI.modal({className:'d7-dialog',title:'Valores generales de evaluación',wide:true,submit:'Aplicar al borrador',body:
   '<p>Estos valores se heredan en preguntas y requisitos, salvo que un editor los sobrescriba.</p>'+UI.field('Política de evidencia',UI.sel('evidencePolicy',[['NONE','No requiere evidencia adicional'],['PARAPHRASE_ALLOWED','Acepta paráfrasis'],['LITERAL_REQUIRED','Exige cita literal']],b.evidencePolicy||'PARAPHRASE_ALLOWED'))+UI.field('Inferencias',UI.sel('inference',[['EXPLICIT_ONLY','Sólo información explícita'],['SUPPORTED','Acepta inferencias sustentadas'],['SUPPORTED_AND_MARKED','Sustentadas y señaladas']],b.inference||'SUPPORTED'))+
   UI.field('Ubicación del sustento',UI.sel('placement',[['EMBEDDED_ALLOWED','Puede ir integrado en la respuesta'],['SEPARATE_REQUIRED','Debe presentarse por separado']],b.evidencePlacement||'EMBEDDED_ALLOWED'))+
   UI.field('Reutilización de evidencia',UI.sel('reuse',[['ALLOW_REUSE','Un dato puede respaldar varios requisitos'],['REQUIRE_DISTINCT','Requiere datos distintos']],b.evidenceReuse||'ALLOW_REUSE'))+
@@ -3767,7 +4395,7 @@ App.act('crItemAttempts',el=>{
  const cfg=CR().cfg,phase=cfg.phases?.[Number(el.dataset.pi)],item=phase?.items?.[Number(el.dataset.ii)],policy=cfg.responsePolicy;
  if(!item||policy?.version!==2){UI.toast('Configura primero la política de respuestas del taller.','info');return}
  const inherited=Number(policy.maxAttemptsPerItem||8),prior=item.responsePolicyOverride?.maxAttemptsPerItem;
- UI.modal({title:'Intentos de esta pregunta',submit:'Aplicar al borrador',body:
+ UI.modal({className:'d7-dialog',title:'Intentos de esta pregunta',submit:'Aplicar al borrador',body:
   '<p>El límite se fija en la versión que se publique. Cambiarlo no reinicia una prueba ni una sesión en curso.</p>'+UI.field('Aplicación',UI.sel('attemptMode',[['INHERIT',`Heredar del taller · ${inherited} respuestas`],['CUSTOM','Personalizar esta pregunta']],prior==null?'INHERIT':'CUSTOM'))+
   UI.field('Máximo de respuestas (2–20)',UI.input('attempts',prior??inherited,{type:'number',min:2,max:20}))+
   '<small class="mut">Las aclaraciones, pistas, replays idempotentes y fallos técnicos no cuentan como respuesta evaluable.</small>',
@@ -3800,7 +4428,7 @@ App.act('crResponsePolicy',async()=>{
  const cfg=CR().cfg,ids=cfg.knowledgeSourceIds||[];let institutionDefault=8;
  try{institutionDefault=Number((await App.api.get('/api/v1/academic/response-policy-defaults')).defaultMaxAttemptsPerItem)||8}catch(error){UI.toast(error.message||'No se pudo consultar el predeterminado institucional.','err');return}
  const p=cfg.responsePolicy||{};
- UI.modal({title:'Respuestas y apoyo',wide:true,submit:'Aplicar al borrador',body:
+ UI.modal({className:'d7-dialog',title:'Respuestas y apoyo',wide:true,submit:'Aplicar al borrador',body:
  '<p>Las respuestas parciales se pueden completar sin pedir pistas. Los errores técnicos no consumen intentos. Al alcanzar el límite de respuestas, el trabajo pendiente pasa a revisión docente.</p>'+
  `<p>Predeterminado institucional vigente: <b>${institutionDefault}</b>. Al aplicar, el valor queda fijado en este borrador y no cambia talleres publicados ni sesiones activas.</p>`+
  UI.field('Máximo de respuestas por pregunta (2–20)',UI.input('attempts',p.maxAttemptsPerItem||institutionDefault,{type:'number',min:2,max:20}))+
@@ -3821,9 +4449,21 @@ App.act('crVisChip',el=>{
  App.ui.f.crInput=l+' — Incluir apoyos visuales claros en cada fase.';
  App.refresh();
 });
-App.act('crPrompt',el=>App.mutate(s=>{s.creator.cfg.promptOverride=el.value},true));
-App.act('crEvalPrompt',el=>App.mutate(s=>{s.creator.cfg.evalPromptOverride=el.value},true));
-App.act('crRegen',()=>App.mutate(s=>{delete s.creator.cfg.promptOverride;delete s.creator.cfg.evalPromptOverride}));
+function editAgentText(el,key){
+ App.mutate(s=>{s.creator.cfg[key]=el.value},true);
+ const panel=el.closest('.d7-agent');
+ panel.querySelector('[data-prompt-origin]').textContent='Edición manual';
+ panel.querySelector('[data-act=crRegen]').disabled=false;
+ syncUnsavedLabel(panel);
+}
+App.act('crPrompt',el=>editAgentText(el,'promptOverride'));
+App.act('crEvalPrompt',el=>editAgentText(el,'evalPromptOverride'));
+App.act('crOtherAgent',el=>document.querySelector('.creator-tabs [data-tab="'+el.dataset.tab+'"]').click());
+App.act('crRegen',el=>{
+ const key=el.dataset.agent==='eval'?'evalPromptOverride':'promptOverride';
+ App.mutate(s=>{delete s.creator.cfg[key]});
+ document.querySelector('.d7-agent textarea')?.focus();
+});
 /* Sandbox server-only: error/absence of preview never falls back to local tutoring or evaluation. */
 function sandboxFromPreview(cfg,preview){
  const flat=App.tutor.flat(cfg),current=preview.currentItem;
@@ -3997,10 +4637,64 @@ App.act('crSbQuick',el=>{const cfg=runCfg(),v=el.dataset.v,sb=CR().sandbox;if(!s
  if(v==='idk'){sbPush('Necesito otra orientación para continuar.',{intent:'REQUEST_HELP'});return}
  const txt=v==='ok'?(expected[0]==='.{20,}'?'Primero convertí a una forma común y después sumé los resultados paso a paso.':expected[0]==='.{15,}'?'Aplico el mismo método y obtengo el resultado comprobando cada paso.':(cfg.exampleA||'respuesta')):v==='bad'?'xx':v==='idk'?'No sé':(String(cfg.outOfScope||'otro tema').split(/,|;/)[0].trim()||'otro tema');
  sbPush(txt)});
+// A lost HTTP response is not evidence of a failed publish. Reconcile by GET only.
+function publicIds(result,sectionId){
+ const wid=result?.workshop?.id||result?.workshopId;
+ const aid=result?.assignments?.find(row=>row.sectionId===sectionId)?.id||result?.assignments?.[0]?.id;
+ if(!wid||!aid)throw new Error('El recibo no incluye el taller y su asignación.');
+ return {wid,aid,receiptVersion:Number(result.publishedVersionNumber)||null};
+}
+async function readPublicationReceipt(c){
+ const owner=captureCreatorContext(c),revision=c.revision,sectionId=c.pub.sectionId;
+ const url='/api/v1/authoring/drafts/'+encodeURIComponent(c.draftId);
+ const state=(await App.api.get(url+'/publication-readiness',{noRetry:true}))?.readiness;
+ if(!creatorContextIsCurrent(owner)||CR()!==c||c.revision!==revision||c.pub.sectionId!==sectionId)return false;
+ if(state?.state==='PUBLISHED'&&state.publishedResult){
+  const {wid,aid,receiptVersion}=publicIds(state.publishedResult,sectionId);
+  if(App.ui.f.crDirty){
+   UI.toast('La revisión publicada se confirmó. Conserva tus cambios locales en una nueva versión.','warn');return false;
+  }
+  App.mutate(s=>{
+   const subjectId=Q.section(sectionId)?.subjectId,p=c.pub;
+   let w=s.workshops.find(x=>x.id===wid);
+   if(!w){w={id:wid,subjectId,versions:[]};s.workshops.push(w)}
+   Object.assign(w,{status:'Publicado',title:c.title,publishedV:receiptVersion||w.publishedV||1,config:U.clone(c.cfg)});
+   let a=s.assignments.find(x=>x.id===aid);
+   if(!a){a={id:aid,workshopId:wid,sectionId};s.assignments.push(a)}
+   Object.assign(a,{weight:p.type==='Formativo'?0:+p.weight||0,type:p.type,evalMode:c.cfg.evalMode,due:c.publication?.dueDate,status:'Publicado'});
+   c.draftStatus='PUBLISHED';c.done={wid,aid,version:receiptVersion,asgStatus:'Publicado'};c.sectionId=sectionId;
+   delete c.receiptPending;App.ui.f.crSaveError='';
+  },true);
+  App.store.server?.set('workshops',S().workshops);
+  UI.toast('El servidor confirmó la publicación. Recuperé el recibo sin repetirla.','ok');return true;
+ }
+ if(state?.status==='APPROVED'&&state.state==='READY'&&!App.ui.f.crDirty){
+  const latest=(await App.api.get(url))?.draft;
+  if(!creatorContextIsCurrent(owner)||CR()!==c||c.revision!==revision||App.ui.f.crDirty)return false;
+  if(latest?.status==='APPROVED'&&latest.approval?.contentHash===latest.contentHash){
+   c.revision=Number(latest.revision);c.draftStatus=latest.status;c.contentHash=latest.contentHash;c.approval=latest.approval;
+   c.pedagogicalReviewState=latest.pedagogicalReviewState;c.cfg=editorConfigFromApi(latest.config||c.cfg);c.publication=U.clone(latest.publication||c.publication);
+   delete c.receiptPending;App.ui.f.crSaveError='';c.publicationPreparedFor=null;App.store.save();
+   await loadAuthoringDrafts(false,true);
+   UI.toast('La versión está aprobada. La publicación queda pendiente de tu decisión.','ok');return true;
+  }
+ }
+ return false;
+}
+App.act('crCheckPublication',async()=>{
+ const c=CR();if(App.ui.f.crSending||!pendingReceipt(c))return;
+ App.ui.f.crSending=true;App.refresh();
+ try{
+  if(!await readPublicationReceipt(c))UI.toast('Aún no hay confirmación. Consulta la biblioteca del curso.','warn');
+ }catch{UI.toast('Sin conexión con el servidor. Puedes volver a consultar el recibo.','warn')}
+ finally{App.ui.f.crSending=false;App.refresh()}
+});
 /* publicar vía API (T074) */
 App.act('crPub',async el=>{
+ delete App.ui.f.crDeliveryEdit;
  if(App.ui.f.crSending)return;
  const c=CR(),p=c.pub,m=el.dataset.m,sec=Q.section(p.sectionId);let cfg=c.cfg;
+ if(pendingReceipt(c))return App.acts.crCheckPublication();
  const isManual = cfg.creationMode === 'MANUAL';
  const miss=[];
  if(!c.title)miss.push('título');
@@ -4022,10 +4716,11 @@ App.act('crPub',async el=>{
 
  cfg.rubricCriteria=rub;
  cfg.evalMode=p.evalMode||cfg.evalMode||'Híbrida';
- const effectiveDue=p.due?new Date(p.due).getTime():Date.now()+864e5*14;
- let wid,aid,astatus,draftId=c.draftId||null,draftRevision=Number(c.revision||0),publication;
+ const effectiveDue=workshopInstant(p,c.publication?.dueDate);
+ if(!Number.isSafeInteger(effectiveDue))return UI.toast('Completa la fecha y la hora de entrega en Bogotá.','warn');
+ let receiptVersion,wid,aid,astatus,draftId=c.draftId||null,draftRevision=Number(c.revision||0),publication;
  publication={...(c.publication||{}),targetSectionIds:[sec.id],dueDate:effectiveDue,
-  weight:p.type==='Formativo'?0:+p.weight||0,isGraded:p.type==='Calificable',evalMode:cfg.evalMode};
+  ...(p.notify||c.publication?.notify!==undefined?{notify:!!p.notify}:{}),weight:p.type==='Formativo'?0:+p.weight||0,isGraded:p.type==='Calificable',evalMode:cfg.evalMode};
 
  if(App.api&&typeof App.api.post==='function'){
   if(['prepare','approve','publish'].includes(m)&&(!draftId||App.ui.f.crDirty))
@@ -4035,7 +4730,8 @@ App.act('crPub',async el=>{
   setCreatorActionProgress(shouldSave?'SAVE':m==='prepare'?'PREPARE':m==='approve'?'APPROVE':m==='publish'?'PUBLISH':'REVIEW',
    shouldSave?'Guardando el contenido y la asignación del borrador.':m==='prepare'?'Comprobando requisitos sin consultar al proveedor LLM.':m==='approve'?'Registrando la decisión docente sobre la versión mostrada.':m==='publish'?'Publicando la versión que ya fue aprobada.':'Consultando el borrador guardado.',
    shouldSave?'Guardando borrador':m==='prepare'?'Preparando aprobación':m==='approve'?'Aprobando versión':m==='publish'?'Publicando versión':'Consultando borrador');
-  let recoveredPublished=false;
+  let sentPublication=false;
+  const owner=captureCreatorContext(c);
   try{
    if(App.store&&App.store.server)App.store.server.loading('workshops');
    let draftResponse;
@@ -4100,19 +4796,21 @@ App.act('crPub',async el=>{
     if(draftResponse.status!=='APPROVED'||draftResponse.approval?.contentHash!==draftResponse.contentHash
       ||Number(draftResponse.approval?.draftRevision)!==draftRevision||!draftResponse.contentHash)
      throw new Error('Solo puedes publicar una versión aprobada que siga vigente. Revisa y aprueba los cambios antes de continuar.');
+    sentPublication=true;
     const pubRes=await App.api.post('/api/v1/authoring/drafts/'+encodeURIComponent(draftId)+'/publish',{expectedRevision:draftRevision});
-    wid=(pubRes&&pubRes.workshop&&pubRes.workshop.id)||(pubRes&&pubRes.workshopId)||U.uid('w');
-    aid=(pubRes&&pubRes.assignments&&pubRes.assignments[0]&&pubRes.assignments[0].id)||U.uid('a');
+    if(!creatorContextIsCurrent(owner)||CR()!==c)return;
+    ({receiptVersion,wid,aid}=publicIds(pubRes,sec.id));
+    c.draftStatus='PUBLISHED';
     astatus='Publicado';
    }
 
    App.mutate(s=>{
     let w=s.workshops.find(x=>x.id===wid);
     if(!w){
-     w={id:wid,subjectId:sec.subjectId,title:c.title,status:astatus,publishedV:m==="publish"?1:null,config:U.clone(cfg),versions:[]};
+     w={id:wid,subjectId:sec.subjectId,title:c.title,status:astatus,publishedV:m==="publish"?(receiptVersion||1):null,config:U.clone(cfg),versions:[]};
      s.workshops.push(w);
     }else{
-     Object.assign(w,{status:astatus,publishedV:m==="publish"?(w.publishedV||1):w.publishedV,config:U.clone(cfg)});
+     Object.assign(w,{status:astatus,publishedV:m==="publish"?(receiptVersion||w.publishedV||1):w.publishedV,config:U.clone(cfg)});
     }
     if(w.config.promptOverride===undefined)delete w.config.promptOverride;
     w.config.weight=p.type==="Formativo"?0:+p.weight;
@@ -4128,7 +4826,7 @@ App.act('crPub',async el=>{
      // La API crea las asignaciones, los destinatarios y las notificaciones durables.
      App.log('Publicó taller en sección',`${w.title} → ${Q.secName(sec)}`);
     }
-    c.done={wid,aid,asgStatus:astatus};c.sectionId=sec.id;
+    c.done={wid,aid,version:receiptVersion,asgStatus:astatus};c.sectionId=sec.id;
    });
 
    if(App.store&&App.store.server)App.store.server.set('workshops',S().workshops);
@@ -4136,45 +4834,29 @@ App.act('crPub',async el=>{
    App.refresh();
    return;
   }catch(errApi){
-   if(['approve','publish'].includes(m)&&draftId&&typeof App.api.get==='function'){
-    try{
-     setCreatorActionProgress('RECOVER','Consultando el estado confirmado del borrador tras perder la respuesta.','Recuperando resultado');
-     const state=(await App.api.get('/api/v1/authoring/drafts/'+encodeURIComponent(draftId)+'/publication-readiness'))?.readiness;
-     if(state?.state==='PUBLISHED'&&state.publishedResult){
-      const result=state.publishedResult;wid=result.workshop?.id||result.workshopId;aid=result.assignments?.[0]?.id;astatus='Publicado';
-      c.draftStatus='PUBLISHED';c.done={wid,aid,asgStatus:astatus};recoveredPublished=true;
-     }else if(state?.status==='APPROVED'&&state?.state==='READY'){
-      const latest=(await App.api.get('/api/v1/authoring/drafts/'+encodeURIComponent(draftId)))?.draft;
-      if(latest?.status==='APPROVED'&&latest.approval?.contentHash===latest.contentHash){
-       c.revision=Number(latest.revision);c.draftStatus=latest.status;c.contentHash=latest.contentHash;c.approval=latest.approval;
-       c.pedagogicalReviewState=latest.pedagogicalReviewState;c.cfg=editorConfigFromApi(latest.config||c.cfg);c.publication=U.clone(latest.publication||c.publication);
-       c.publicationPreparedFor=null;App.store.save();await loadAuthoringDrafts(false,true);
-       UI.toast(m==='approve'?'Aprobación confirmada y recuperada. La versión sigue sin publicarse.':'La versión sigue aprobada; la publicación quedó pendiente y puedes reintentarla.','ok');App.refresh();return;
-      }
-     }
-    }catch(_recoveryError){/* Mantener el error original si el estado no se puede consultar. */}
+   if((m==='approve'||sentPublication)&&draftId&&typeof App.api.get==='function'){
+    if(!creatorContextIsCurrent(owner)||CR()!==c)return;
+    setCreatorActionProgress('RECOVER','Consultando el estado confirmado del borrador tras perder la respuesta.','Confirmación pendiente');
+    try{if(await readPublicationReceipt(c))return}
+    catch{ /* No inferir el resultado a partir de un fallo de transporte. */ }
+    if(sentPublication&&creatorContextIsCurrent(owner)&&CR()===c){
+     c.receiptPending=creatorContextKey(c);App.store.save();return;
+    }
    }
-   if(recoveredPublished){
-    // El commit de publicación ya ocurrió; continuar por el bloque común que actualiza la interfaz.
-   }else{
    if(App.store&&App.store.server)App.store.server.error('workshops',errApi);
    const message=errApi.message||'Error al comunicar con el servidor';App.ui.f.crSaveError=message;UI.toast(message,'err');
    return;
-   }
   }finally{
    App.ui.f.crSending=false;App.ui.typing=null;delete App.ui.f.crActionProgress;App.refresh();
-  }
-  if(recoveredPublished){
-   App.mutate(s=>{
-    let w=s.workshops.find(x=>x.id===wid);
-    if(!w){w={id:wid,subjectId:sec.subjectId,title:c.title,status:'Publicado',publishedV:1,config:U.clone(cfg),versions:[]};s.workshops.push(w)}
-    else Object.assign(w,{status:'Publicado',publishedV:w.publishedV||1,config:U.clone(cfg)});
-    const a=s.assignments.find(x=>x.id===aid||(x.workshopId===w.id&&x.sectionId===sec.id));
-    if(!a){s.assignments.push({id:aid,workshopId:w.id,sectionId:sec.id,weight:p.type==='Formativo'?0:+p.weight||0,type:p.type,evalMode:cfg.evalMode,due:effectiveDue,status:'Publicado'})}
-    else Object.assign(a,{status:'Publicado'});
-    c.done={wid,aid,asgStatus:'Publicado'};c.sectionId=sec.id;
-   });
-   App.store.save();UI.toast('El servidor confirmó la publicación. Recuperé el recibo sin repetirla.','ok');App.refresh();return;
+   if(CR()===c&&(pendingReceipt(c)||c.done)){
+    const view=document.getElementById('view');
+    if(view)view.scrollTop=0;
+    view?.querySelector('[data-act="crCheckPublication"]')?.focus({preventScroll:true});
+   }
+   if(['review','reviewManual','prepare','approve'].includes(m)&&creatorContextIsCurrent(owner)&&CR()===c&&c.step==='publish'){
+    const view=document.getElementById('view');
+    if(view?.querySelector('.d7-release')&&window.matchMedia('(min-width: 1200px)').matches)view.scrollTop=0;
+   }
   }
  }
 
@@ -4191,7 +4873,7 @@ App.act('crPub',async el=>{
  UI.toast(m==='publish'?'Taller publicado y estudiantes notificados':m==='review'?'Enviado a revisión':'Borrador guardado');
 });
 App.act('goWeights',()=>App.go('docente','weights'));
-App.act('crAsStudent',el=>{App.mutate(s=>{s.session.role='estudiante'},true);App.go('estudiante','workshop',el.dataset.aid)});
+App.act('crAsStudent',el=>{if(App.api?.post)return App.acts.crStaticRead(el);App.mutate(s=>{s.session.role='estudiante'},true);App.go('estudiante','workshop',el.dataset.aid)});
 App.act('crToggleSrc',el=>App.mutate(s=>{
  const cfg=s.creator.cfg;cfg.knowledgeSourceIds=cfg.knowledgeSourceIds||[];
  const id=el.dataset.id,i=cfg.knowledgeSourceIds.indexOf(id);
@@ -4330,7 +5012,7 @@ function applyParsedCurriculum(parsed,fileName,analysis={},accepted=null){
    }
    return `<div class="card" style="margin:8px 0;padding:10px" data-testid="document-review-field"><label><input type="checkbox" name="take_${index}" ${empty?'checked':''}> <b>${e(names[key]||key)}</b> · ${origin(key)}${empty?' · vacío en el borrador':' · conservar valor actual si no lo seleccionas'}</label><details><summary>Comparar valor actual y propuesta completos</summary><b>Actual</b><pre style="white-space:pre-wrap;max-height:25vh;overflow:auto">${e(preview(before))}</pre><b>Documento</b><pre style="white-space:pre-wrap;max-height:40vh;overflow:auto">${e(preview(after))}</pre></details></div>`;
   }).join('');
-  UI.modal({title:'Revisar propuesta del documento',wide:true,submit:'Aplicar campos seleccionados',
+  UI.modal({className:'d7-dialog',title:'Revisar propuesta del documento',wide:true,submit:'Aplicar campos seleccionados',
    body:`<div class="callout info" data-testid="document-review-summary">El archivo «${e(fileName)}» quedó guardado como evidencia de conversión. Elige qué campos incorporar y si el taller podrá usarlo como fuente; guarda el borrador para confirmar esa selección. Las respuestas privadas y la rúbrica requieren revisión antes de publicar.</div>${(analysis.warnings||[]).length?`<div role="status" class="callout warn">${analysis.warnings.map(w=>e(String(w))).join('<br>')}</div>`:''}${analysis.documentText?`<details class="d7-origin"><summary>Contrastar con el texto leído · ${e(String(analysis.documentText.length))} caracteres</summary>
     <p>Comprueba datos, anexos y condiciones que puedan entrar en conflicto. La extracción de texto puede omitir elementos visuales.</p>
     <pre tabindex="0" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:32vh;overflow:auto">${e(analysis.documentText)}</pre></details>`:''}
@@ -4465,8 +5147,43 @@ function applyParsedCurriculum(parsed,fileName,analysis={},accepted=null){
  App.ui.f.crDirty=true;App.store.save();
 }
 let pendingCurriculumUpload=null;
+function stageImport(file){
+ const modal=App.ui.modal;
+ if(!modal?.importOwner||!creatorWorkspaceContextIsCurrent(modal.importOwner))return;
+ const label=document.querySelector('.d7-import [data-file-state]');
+ const valid=/\.(pdf|docx|txt|md)$/i.test(file.name);
+ const max=/\.(pdf|docx)$/i.test(file.name)?10:2;
+ const message=!valid?'Selecciona un archivo PDF, DOCX, TXT o Markdown.':!file.size?'El archivo está vacío.':
+  file.size>max*1024*1024?`El límite de este formato es ${max} MiB.`:'';
+ modal.pendingFile=message?null:file;
+ if(label)label.textContent=message||`${file.name} · ${Math.ceil(file.size/1024)} KiB`;
+ const submit=document.querySelector('.d7-import [type=submit]');
+ if(submit)submit.disabled=!modal.pendingFile;
+}
+function openImportDialog(file){
+ if(App.ui.typing==='pdf'||App.ui.f.crSending||App.ui.modal)return;
+ const c=CR(),importOwner=captureCreatorWorkspaceContext();
+ const scope=({HYBRID:'Mixto',AI_ONLY:'Solo IA',STRICT_DOCS:'Mis fuentes'})[workshopMode(c.cfg)];
+ UI.modal({title:'Importar archivo con IA',className:'d7-dialog d7-import',importOwner,submit:'Leer archivo',cancelLabel:'Después',
+  body:`<p class="d7-sub">Guía de trabajo · ${scope} · ${coverage.keysOf(coverage.focus(c.cfg)).length} selecciones del programa</p>
+   <p>Compara los enunciados del archivo con las sugerencias de Daniela. Tú eliges qué añadir al borrador.</p>
+   <div class="d7-drop"><b>PDF o DOCX hasta 10 MiB · TXT o MD hasta 2 MiB</b>
+    <button class="btn btn-sec" type="button" data-act="crChooseFile">Elegir archivo</button>
+    <div role="status" data-file-state>Ningún archivo seleccionado</div>
+   </div>
+   <p class="d7-sub">Al leer se guarda el borrador y se procesa la guía como fuente. Evita incluir datos personales. La importación puede consumir cuota de IA.</p>`,
+  onSubmit:()=>{
+   const chosen=App.ui.modal?.pendingFile;
+   if(!chosen||!creatorWorkspaceContextIsCurrent(importOwner)){UI.toast('Vuelve a elegir el archivo para esta clase.','warn');return false}
+   UI.close(true);handleCurriculumFile(chosen);return false;
+  },onClosed:()=>{if(creatorWorkspaceContextIsCurrent(importOwner))document.querySelector('[data-m=DOCUMENT]')?.focus({preventScroll:true})}
+ });
+ const submit=document.querySelector('.d7-import [type=submit]');if(submit)submit.disabled=true;
+ if(file)stageImport(file);
+}
+App.act('crChooseFile',()=>ensureImportInput().click());
 async function handleCurriculumFile(file){
- if(!file)return;
+ if(!file||App.ui.typing==='pdf'||App.ui.f.crSending)return;
  const name=file.name||'guia.pdf';
  if(!/\.(pdf|docx|txt|md)$/i.test(name)){UI.toast('Formato no admitido o documento ilegible. Sube PDF, DOCX, TXT o MD.','err');return}
  let initial=CR();
@@ -4478,13 +5195,18 @@ async function handleCurriculumFile(file){
  const importContext={sectionId:initialSection?.id||null,subjectId:initialSection?.subjectId||null,draftId:initial.draftId||null,revision:Number(initial.revision||0),localContent:JSON.stringify({title:initial.title,cfg:initial.cfg})};
  if(!importContext.subjectId){UI.toast('Selecciona una sección docente válida antes de subir documentos.','err');return}
  if(!importContext.draftId){UI.toast('Guarda el borrador antes de asociar una guía al taller.','err');return}
+ const importOwner=captureCreatorWorkspaceContext();
  App.ui.typing='pdf';setCreatorActionProgress('DOCUMENT_UPLOAD','Subiendo el documento de origen…','Daniela está analizando el documento');
  const processDocument=async()=>{
   const subjectId=importContext.subjectId,sub=Q.subject(subjectId);
   const comps=activeCompetencies().map(x=>({id:x.id,name:x.name}));
   if(App.api&&typeof App.api.post==='function'){
    try{
-   const uploadKey=[importContext.draftId,importContext.revision,name,file.size,file.lastModified].join(':');
+   // Names, sizes and modification dates can collide. Resume only for the same
+   // bytes in the same authorized draft and revision. No persistent client cache.
+   const fileHash=crypto.subtle?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),v=>v.toString(16).padStart(2,'0')).join(''):crypto.randomUUID();
+   const uploadKey=JSON.stringify([creatorContextScope(initial),importContext.draftId,importContext.revision,name,fileHash]);
+   if(!creatorWorkspaceContextIsCurrent(importOwner)||CR().draftId!==importContext.draftId||Number(CR().revision)!==importContext.revision)throw new Error('La clase o el taller cambió.');
    let fileId=pendingCurriculumUpload?.key===uploadKey?pendingCurriculumUpload.fileId:null;
    if(!fileId){
     setCreatorActionProgress('DOCUMENT_UPLOAD','Subiendo el archivo y asociándolo al borrador…','Daniela está analizando el documento',{refresh:false});
@@ -4493,7 +5215,8 @@ async function handleCurriculumFile(file){
     fileId=uploaded?.file?.id;if(!fileId)throw new Error('El servidor no confirmó el archivo subido.');
     pendingCurriculumUpload={key:uploadKey,fileId};
    }
-   setCreatorActionProgress('DOCUMENT_ANALYSIS','Leyendo el documento por secciones y preparando campos para revisión…','Daniela está estructurando el taller',{refresh:false});
+   if(!creatorWorkspaceContextIsCurrent(importOwner)||CR().draftId!==initial.draftId||Number(CR().revision)!==importContext.revision)throw new Error('El borrador cambió antes de la lectura.');
+   setCreatorActionProgress('DOCUMENT_ANALYSIS','Extrayendo contenido y preparando campos para revisión por secciones…','Daniela está estructurando el taller',{refresh:false});
    const d=await App.api.post('/api/v1/authoring/parse-document',{
     purpose:'workshop',fileId,fileName:name,
     subjectId,
@@ -4536,9 +5259,9 @@ async function handleCurriculumFile(file){
  };
  processDocument();
 }
-App.act('crPickPdf',()=>ensureImportInput().click());
+App.act('crPickPdf',()=>openImportDialog());
 App.acts.crInputSync=null;
 document.addEventListener('dragover',ev=>{const d=ev.target&&ev.target.closest&&ev.target.closest('#cr-pdf-drop');if(d){ev.preventDefault();d.style.background='#eff6ff'}});
-document.addEventListener('drop',ev=>{const d=ev.target&&ev.target.closest&&ev.target.closest('#cr-pdf-drop');if(d){ev.preventDefault();d.style.background='#f8fafc';if(ev.dataTransfer&&ev.dataTransfer.files&&ev.dataTransfer.files[0])handleCurriculumFile(ev.dataTransfer.files[0])}});
+document.addEventListener('drop',ev=>{const d=ev.target&&ev.target.closest&&ev.target.closest('#cr-pdf-drop');if(d){ev.preventDefault();d.style.background='#f8fafc';if(ev.dataTransfer&&ev.dataTransfer.files&&ev.dataTransfer.files[0])openImportDialog(ev.dataTransfer.files[0])}});
 document.addEventListener('input',ev=>{if(ev.target.id==='cr-in')App.ui.f.crInput=ev.target.value});
 })();

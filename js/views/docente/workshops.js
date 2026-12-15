@@ -3,7 +3,7 @@
 const e=U.esc,S=()=>App.S(),Q=App.q;
 const FLOW=['Borrador','En revisión','Publicado','Archivado'];
 const CFGROWS=[['objective','Objetivo'],['compIds','Competencias'],['concepts','Conceptos'],['prereq','Requisitos previos'],['outOfScope','Fuera de alcance'],['interaction','Interacción del tutor'],['explainWhen','Cuándo explicar'],['hintsPolicy','Pistas'],['maxHints','Máx. pistas'],['visualStyle','Apoyos visuales (tablas/gráficos)'],['feedback','Retroalimentación'],['adapt','Adaptación'],['evidences','Evidencias'],['recheck','Nueva comprobación'],['achievement','Criterio de logro'],['sources','Fuentes'],['lang','Idioma']];
-const fmt=(k,v)=>k==='compIds'?(v||[]).map(id=>Q.comp(id)?Q.comp(id).name:id).join(', '):k==='lang'?(v==='en'?'English':'Español'):v;
+const fmt=(k,v)=>k==='compIds'?(v||[]).map(id=>Q.comp(id)?Q.comp(id).name:id).join(', '):k==='lang'?({es:'Español',en:'English',fr:'Français',pt:'Português'})[v]:v;
 
 /* ---- helpers de dominio compartidos ---- */
 const ws=App.ws={
@@ -124,11 +124,15 @@ App.reg('docente','workshops',{
  ];
  const list=rows.filter(w=>!f||(f==='Eliminados'?w.libraryKind==='DELETED':(w.statusLabel||w.status)===f));
  const filters=[['','Todos los estados'],['Borrador','Borrador'],['En revisión','En revisión'],['Aprobado','Aprobado'],['Publicado','Publicado'],['Archivado','Archivado'],['Eliminados','Eliminados']];
- return UI.page('Biblioteca de talleres',`Talleres de «${e(Q.subject(sec.subjectId)?.name||sec.subjectId)}» · ${e(sec.name||sec.group||'Grupo')} · ${e(Q.period(sec.periodId)?.name||'Período académico')}. Cada sesión conserva la versión exacta del taller utilizado.`,
- `<div class="card"><div class="row" style="margin-bottom:10px"><label class="sr-only" for="f-wsf">Filtrar talleres por estado</label>${UI.sel('f',filters,f,{chg:'wsFilter',id:'f-wsf'})}<span class="sp"></span>${UI.btn('Crear taller','goCreate',{icon:'spark'})}</div>
+ return UI.page('Biblioteca de talleres',`${e(Q.subject(sec.subjectId)?.name||sec.subjectId)} · ${e(sec.name||sec.group||'Grupo')} · ${e(Q.period(sec.periodId)?.name||'Período académico')}`,
+ `<div class="card d7-library"><div class="row" style="margin-bottom:10px"><label class="sr-only" for="f-wsf">Filtrar talleres por estado</label>${UI.sel('f',filters,f,{chg:'wsFilter',id:'f-wsf'})}<span class="sp"></span>${UI.btn('Crear taller','goCreate',{icon:'spark'})}</div>
  ${libraryError?UI.callout('No fue posible cargar la biblioteca. Puedes volver a intentarlo.','warn','alert')+UI.btn('Reintentar','reloadWorkshopLibrary',{size:'sm',kind:'sec'}):''}
  ${!library&&!libraryError?UI.callout('Cargando talleres y borradores de esta asignatura…','info','info'):''}
- ${library?`<div class="tbl"><table><thead><tr><th>Taller</th><th>Estado</th><th class="hide-sm">Versión publicada</th><th class="hide-sm">Secciones</th><th></th></tr></thead><tbody>${list.map(w=>{
+ ${library?`<div class="d7-shelf">${['DRAFT','WORKSHOP','DELETED'].map(kind=>{
+  const group=list.filter(row=>row.libraryKind===kind);
+  if(!group.length)return '';
+  const heading={DRAFT:'Continuar un taller',WORKSHOP:'Talleres y resultados',DELETED:'Borradores eliminados'}[kind];
+  return `<section><h2>${heading} <small>· ${group.length}</small></h2><div class="d7-collection" role="region" aria-label="${heading}">${group.map(w=>{
   const isDraft=w.libraryKind==='DRAFT',isDeleted=w.libraryKind==='DELETED',assignmentId=isDraft?(w.sourceWorkshopId||w.id):w.id;
   const n=s.assignments.filter(a=>a.workshopId===assignmentId&&a.status!=='Archivado').length;
   const subject=Q.subject(w.subjectId),subjectName=subject?.name||w.subjectId||'Asignatura';
@@ -136,13 +140,18 @@ App.reg('docente','workshops',{
   const detail=isDraft?`Borrador · revisión ${Number(w.revision)||1}`:isDeleted?`Eliminado · revisión ${Number(w.revision)||1}`:`${e(subjectName)} · ${e((w.config?.objective||'').slice(0,60))}${(w.config?.objective||'').length>60?'…':''}`;
   const action=isDeleted?UI.btn('Restaurar','restoreDraft',{size:'sm',kind:'sec',data:{id:w.id,revision:w.revision,title:w.title}}):isDraft?
    UI.btn('Abrir borrador','openLibraryDraft',{size:'sm',kind:'sec',data:{id:w.id}})+UI.btn('Eliminar','deleteDraft',{size:'sm',kind:'danger',data:{id:w.id,revision:w.revision,title:w.title,previews:w.previewCount}}):
-   UI.btn('Abrir','goWs',{size:'sm',data:{id:w.id}});
-  return `<tr data-testid="library-row" data-kind="${w.libraryKind}" data-id="${e(w.id)}"><td><b>${e(w.title||'Taller sin título')}</b><br><small>${detail}</small></td><td>${UI.tag(label,tag)}</td><td class="hide-sm">${w.publishedV?'v'+w.publishedV:'—'}</td><td class="hide-sm">${isDraft||isDeleted?'—':n}</td><td style="text-align:right;white-space:nowrap">${action}</td></tr>`;
- }).join('')||`<tr><td colspan="5">${UI.empty(f==='Eliminados'?'No hay borradores eliminados en esta asignatura':'No hay talleres ni borradores con ese estado en esta asignatura')}</td></tr>`}</tbody></table></div>`:''}</div>`);
+   UI.btn(w.publishedV?'Seguimiento y resultados':'Abrir','goWs',{size:'sm',kind:'sec',data:{id:w.id}})+
+   (w.publishedV?UI.btn('Versiones','goWs',{size:'sm',kind:'sec',data:{id:w.id,tab:'ver'}})+UI.btn('Crear nueva versión','wsEdit',{size:'sm',data:{id:w.id}}):'');
+  return `<article data-testid="library-row" data-kind="${w.libraryKind}" data-id="${e(w.id)}">
+   <div class="grow"><b>${e(w.title||'Taller sin título')}</b> ${UI.tag(e(label),tag)}
+    <div>${detail}${w.publishedV?' · v'+Number(w.publishedV):''}${isDraft||isDeleted?'':' · '+n+' secciones'}</div></div>
+   <div class="d7-row">${action}</div></article>`;
+ }).join('')}</div></section>`;
+ }).join('')}${!list.length?UI.empty(f==='Eliminados'?'No hay borradores eliminados en esta asignatura':'No hay talleres ni borradores para esta asignatura y filtro','layers'):''}</div>`:''}</div>`,'',{banner:false});
 }});
 App.act('wsFilter',el=>{App.ui.f.wsf=el.value;App.refresh()});
 App.act('reloadWorkshopLibrary',()=>{App.ui.f.workshopLibrary=null;App.ui.f.workshopLibraryLoaded=false;App.ui.f.workshopLibraryError='';App.loadWorkshopsData(true)});
-App.act('goWs',el=>App.go('docente','workshop',el.dataset.id));
+App.act('goWs',el=>{App.ui.tab.wt=el.dataset.tab||'';App.go('docente','workshop',el.dataset.id)});
 App.act('goCreate',()=>App.go('docente','create'));
 App.act('openLibraryDraft',el=>{const id=el.dataset.id;if(typeof App.openAuthoringDraft==='function')App.openAuthoringDraft(id).catch(error=>UI.toast(error.message||'No se pudo abrir el borrador.','err'));else App.go('docente','create')});
 App.act('deleteDraft',el=>{
@@ -181,11 +190,13 @@ App.act('restoreDraft',el=>{
 
 App.loadWorkshopDetail=async(id,force=false)=>{
  if(!id||!App.api||typeof App.api.get!=='function')return;
- const current=App.ui.f.workshopDetail;
- if(current?.id===id&&(current.status==='loading'||current.status==='success'||(current.status==='error'&&!force)))return;
- App.ui.f.workshopDetail={id,status:'loading',error:null};
+ const owner=workshopOwner(),current=App.ui.f.workshopDetail;
+ if(current?.owner===owner&&current?.id===id&&(current.status==='loading'||!force))return;
+ const loading=App.ui.f.workshopDetail={owner,id,status:'loading',error:null};
+ const active=()=>App.ui.f.workshopDetail===loading&&owner===workshopOwner();
  try{
   const result=await App.api.get('/api/v1/authoring/workshops/'+encodeURIComponent(id));
+  if(!active())return;
   const raw=result?.workshop;if(!raw?.id)throw new Error('El servidor no devolvió el detalle del taller.');
   const workshop={id:raw.id,subjectId:raw.subjectId,title:raw.title,status:({DRAFT:'Borrador',IN_REVIEW:'En revisión',APPROVED:'Aprobado',PUBLISHED:'Publicado',ARCHIVED:'Archivado'}[raw.status]||raw.status),
    publishedV:raw.publishedVersionNumber||null,config:raw.config||{},versions:(raw.versions||[]).map(row=>({...row,v:Number(row.version),at:Number(row.at)})),
@@ -201,19 +212,80 @@ App.loadWorkshopDetail=async(id,force=false)=>{
   },true);
   if(App.store?.server)App.store.server.set('workshops',S().workshops);
   if(App.ui.f.workshopLibrary)App.ui.f.workshopLibrary.workshops=[...App.ui.f.workshopLibrary.workshops.filter(row=>row.id!==workshop.id),Q.ws(workshop.id)];
-  App.ui.f.workshopDetail={id,status:'success',error:null};
- }catch(error){App.ui.f.workshopDetail={id,status:'error',error:error?.message||'No se pudo cargar el taller.',notFound:Number(error?.status)===404};}
+  const detail=App.ui.f.workshopDetail={owner,id,status:'success',error:null};
+  const published=activeAssignments(id);
+  if(published.length&&workshop.publishedV)loadProgress(detail,published[0]);
+  else if(['progress','results'].includes(App.ui.tab.wt))App.ui.tab.wt='cfg';
+ }catch(error){if(active())App.ui.f.workshopDetail={owner,id,status:'error',error:error?.message||'No se pudo cargar el taller.',notFound:Number(error?.status)===404};}
  finally{if(typeof App.refresh==='function')App.refresh()}
 };
 
-/* ---- detalle ---- */
-App.reg('docente','workshop',{label:'nav.workshops',icon:'layers',smoke:['w7'],mount(id){if(id)App.loadWorkshopDetail(id)},render(id){
+// The group endpoint enforces teacher access and membership. Retain only this
+// assignment on this detail instance, discarding stale page responses.
+const workshopOwner=()=>JSON.stringify([S().session?.tenantId,S().session?.userId,App.me('docente')?.id]);
+const activeAssignments=id=>S().assignments.filter(a=>a.workshopId===id&&a.status==='Publicado')
+ .sort((a,b)=>Number(b.sectionId===Q.sectionOfTeacher()?.id)-Number(a.sectionId===Q.sectionOfTeacher()?.id));
+async function loadProgress(detail,assignment,more=false){
+ if(!assignment||detail?.owner!==workshopOwner())return;
+ const prev=detail.progress;
+ const cursor=more?prev?.cursor:null;
+ if(more&&(!cursor||prev.loading||prev.id!==assignment.id))return;
+ const state=detail.progress={id:assignment.id,rows:more?prev.rows:[],cursor,loading:true};
+ const valid=()=>detail===App.ui.f.workshopDetail&&detail.owner===workshopOwner()&&state===detail.progress;
+ try{
+  const page=await App.readTeacherResultsPage(assignment.sectionId,cursor);
+  if(!valid())return;
+  const source=page.assignments.find(a=>a.id===assignment.id);
+  if(page.section?.id!==assignment.sectionId||source&&(source.workshopId!==detail.id||Number(source.publishedVersion)!==Number(assignment.publishedVersionNumber)))throw new Error();
+  const rows=new Map(state.rows.map(r=>[r.id,r]));
+  if(source)for(const student of page.students){
+   const row=student.assignments?.find(a=>a.assignmentId===source.id);
+   if(row)rows.set(student.id,{id:student.id,name:student.name,status:row.sessionStatus,grade:row.publishedGrade,
+    evaluation:row.evaluationId,attempts:row.totalAttempts,hints:row.totalHints,total:row.totalItems,resolved:row.resolvedItems});
+  }
+  state.rows=[...rows.values()];state.cursor=page.page.nextCursor;
+ }catch{if(valid())state.error=true}
+ finally{if(valid()){state.loading=false;App.refresh()}}
+}
+App.act('wsProgress',el=>{
  const detail=App.ui.f.workshopDetail;
- if(!detail||detail.id!==id||detail.status==='loading')return UI.page('Cargando taller','',UI.loading('Cargando taller, asignatura, versiones y asignaciones…'));
+ if(!detail||detail.owner!==workshopOwner())return;
+ const assignment=activeAssignments(detail.id).find(a=>a.id===(el.value||detail.progress?.id));
+ if(assignment){loadProgress(detail,assignment,el.dataset.more==='1');App.refresh()}
+});
+function showProgress(detail,assignments,results){
+ const progress=detail.progress,a=assignments.find(x=>x.id===progress?.id);
+ if(!a)return UI.empty('Sin asignaciones publicadas para consultar.');
+ const rows=progress.rows,section=Q.section(a.sectionId);
+ const done=rows.filter(r=>r.status==='COMPLETED').length,graded=rows.filter(r=>r.grade!=null).length;
+ const labels={ACTIVE:'En curso',COMPLETED:'Completada',PAUSED:'En pausa',NOT_STARTED:'Sin iniciar'};
+ return `<section class="d7-progress" data-testid="ws-progress">
+  <div class="row"><h2 class="grow">${results?'Resultados':'Actividad por estudiante'}</h2>
+   ${assignments.length===1?`<b>${e(section?.group||a.sectionId)} · v${Number(a.publishedVersionNumber)}</b>`:
+    `<label>Grupo y versión<select data-chg="wsProgress">${assignments.map(x=>`<option value="${e(x.id)}" ${a.id===x.id?'selected':''}>${e(Q.section(x.sectionId)?.group||x.sectionId)} · v${Number(x.publishedVersionNumber)}</option>`).join('')}</select></label>`}
+   ${UI.btn('Actualizar','wsProgress',{kind:'sec',size:'sm',dis:progress.loading})}</div>
+  ${progress.error?UI.callout('No se pudo confirmar esta página de resultados. Vuelve a intentarlo.','warn','alert'):''}
+  ${progress.loading?'<p role="status">Consultando resultados…</p>':''}
+  ${rows.length?`<div class="d7-kpis">
+   <div>Estudiantes${progress.cursor?' visibles':''}<b>${rows.length}</b></div>
+   <div>Completaron<b>${done}</b></div><div>Notas publicadas<b>${graded}</b></div></div>
+   ${progress.cursor?'<p>El resumen incluye únicamente los estudiantes cargados de esta asignación.</p>':''}
+   ${rows.map(r=>`<article><div class="row"><b class="grow">${e(r.name)}</b>${UI.tag(labels[r.status]||'Por confirmar',r.status==='COMPLETED'?'ok':'info')}
+    ${r.evaluation?UI.btn('Revisar entrega','openStudentReview',{kind:'sec',size:'sm',data:{id:r.evaluation,assignment:a.id}}):a.sectionId===Q.sectionOfTeacher()?.id?UI.btn('Ver avance','openStudent',{kind:'sec',size:'sm',data:{id:r.id}}):''}</div>
+    ${results?`<p>${r.grade==null?'Sin nota publicada':'Nota publicada · '+Number(r.grade).toFixed(2)} · ${Number(r.attempts||0)} intentos · ${Number(r.hints||0)} ayudas</p>`:
+     r.total?`<small>${Number(r.resolved)} de ${Number(r.total)} preguntas resueltas</small><progress value="${Number(r.resolved)}" max="${Number(r.total)}" aria-label="Preguntas resueltas por ${e(r.name)}"></progress>`:''}</article>`).join('')}`:progress.loading||progress.error?'':'<p>Sin actividad disponible para esta asignación en la página consultada.</p>'}
+  ${progress.cursor?UI.btn('Cargar más','wsProgress',{kind:'sec',data:{more:1},dis:progress.loading}):''}
+ </section>`;
+}
+/* ---- detalle ---- */
+App.reg('docente','workshop',{label:'nav.workshops',icon:'layers',smoke:['w7'],mountOnChange:true,mount(id){if(id)App.loadWorkshopDetail(id,true)},render(id){
+ const detail=App.ui.f.workshopDetail;
+ if(!detail||detail.owner!==workshopOwner()||detail.id!==id||detail.status==='loading')return UI.page('Cargando taller','',UI.loading('Cargando taller, asignatura, versiones y asignaciones…'));
  if(detail.status==='error')return UI.page(detail.notFound?'Taller no encontrado':'No se pudo cargar el taller',detail.error,
   UI.callout(detail.error,'err','alert')+UI.btn('Reintentar','reloadWorkshopDetail',{size:'sm',kind:'sec',data:{id}}));
  const w=Q.ws(id);if(!w)return UI.page('Taller no disponible','',UI.callout('No fue posible preparar los datos del taller. Vuelve a cargarlo.','warn','alert')+UI.btn('Reintentar','reloadWorkshopDetail',{size:'sm',kind:'sec',data:{id}}));
- const s=S(),tab=UI.tabOf('wt','cfg'),c=w.config||{},versions=w.versions||[],subject=Q.subject(w.subjectId);
+ const published=activeAssignments(id),initial=w.publishedV&&published.length?'progress':'cfg';
+ const s=S(),tab=UI.tabOf('wt',initial),c=App.authoringConfigForDisplay(w.config||{}),versions=w.versions||[],subject=Q.subject(w.subjectId);
  if(!subject)return UI.page('Contexto incompleto','',UI.callout('El servidor no devolvió la asignatura asociada al taller. Recarga el detalle.','warn','alert')+UI.btn('Reintentar','reloadWorkshopDetail',{size:'sm',kind:'sec',data:{id}}));
  const stepIdx=FLOW.indexOf(w.status);
  const flow=`<div class="stepper d7-lifecycle" role="group" tabindex="0" aria-label="Etapas del taller">${FLOW.map((x,i)=>`<span class="step ${i<stepIdx?'done':i===stepIdx?'on':''}"><i>${i<stepIdx?'✓':i+1}</i>${x}</span>`).join('')}</div>`;
@@ -224,17 +296,19 @@ App.reg('docente','workshop',{label:'nav.workshops',icon:'layers',smoke:['w7'],m
  const vis=UI.card('Apoyos visuales publicados',`<p>Abre el editor completo para configurar los apoyos de cada pregunta en un borrador.</p>${UI.btn('Editar apoyos en borrador','wsEdit',{data:{id,tab:'visuals'}})}${(c.phases||[]).map(ph=>`<h3>${e(ph.name)}</h3>${(ph.items||[]).map(it=>`<div class="card"><p>${e(it.question||it.q||it.prompt||'')}</p>${App.visualSupportForItem(ph,it)?.type==='FUNCTION_GRAPH'?UI.graph.inline(it,App.visualSupportForItem(ph,it),c.language||c.lang):App.visualSupportForItem(ph,it)?UI.questionSupport({plan:App.visualSupportForItem(ph,it),language:c.language}):it.visual?U.renderVisualSafe(it.visual):'<span class="mut">Sin visual guardado en esta pregunta.</span>'}</div>`).join('')}`).join('')}`);
  const vers=`<div class="card">${versions.length?`<div class="list">${versions.slice().reverse().map(v=>`<div class="li"><span class="avatar">v${v.v}</span><div class="grow"><div class="t">${e(v.note)} ${w.publishedV===v.v?UI.tag('Publicada','ok'):''}</div><div class="s">${U.dt(v.at)} · ${e(v.by)} · ${Number(v.sessionsCount||0)} sesiones usaron esta versión</div></div>${UI.btn('Prompt','wsPrompt',{size:'sm',kind:'sec',data:{id,v:v.v}})}${w.publishedV===v.v?UI.btn('Editar en borrador','wsEdit',{size:'sm',kind:'sec',data:{id}}):''}</div>`).join('')}</div>`:UI.empty('Aún no hay versiones. Se crean al enviar a revisión o publicar.','layers')}</div>`;
  const as=s.assignments.filter(a=>a.workshopId===id&&a.status!=='Archivado');
- const asg=`<div class="card"><div class="chead"><h3>Asignaciones a secciones</h3><span class="sp"></span>${UI.btn('Asignar a sección','wsAssign',{size:'sm',icon:'plus',data:{id}})}</div>${as.length?`<div class="list">${as.map(a=>{const sec=Q.section(a.sectionId);return `<div class="li"><div class="grow"><div class="t">${e(Q.secName(sec))}</div><div class="s">${a.type==='Formativo'?'Formativo · 0 %':'Calificable · '+a.weight+' %'} · vence ${U.d(a.due)}</div></div>${UI.tag(a.status,Q.asgStatusTag(a))}</div>`}).join('')}</div><p><a data-go="docente/weights">Ir a pesos y publicación →</a></p>`:UI.empty('Sin asignaciones')}</div>`;
+ const asg=`<div class="card"><div class="chead"><h3>Asignaciones a secciones</h3><span class="sp"></span>${UI.btn('Asignar a sección · solo local','wsAssign',{size:'sm',icon:'plus',data:{id}})}</div>${as.length?`<div class="list">${as.map(a=>{const sec=Q.section(a.sectionId);return `<div class="li"><div class="grow"><div class="t">${e(Q.secName(sec))}</div><div class="s">${a.type==='Formativo'?'Formativo · 0 %':'Calificable · '+a.weight+' %'} · vence ${U.d(a.due)}</div></div>${UI.tag(a.status,Q.asgStatusTag(a))}</div>`}).join('')}</div><p><a data-go="docente/weights">Ir a pesos y publicación →</a></p>`:UI.empty('Sin asignaciones')}</div>`;
  const sess=s.sessions.filter(x=>Q.asg(x.assignmentId)&&Q.asg(x.assignmentId).workshopId===id),sessionCount=Number(w.sessionCount??sess.length),completedSessionCount=Number(w.completedSessionCount??sess.filter(x=>x.status==='Completada').length);
  return UI.page(e(w.title),`${e(subject.name)} · ${UI.tag(w.status,{Publicado:'ok','En revisión':'info',Borrador:'warn',Archivado:'gr'}[w.status])} ${w.publishedV?'· v'+w.publishedV:''}`,
- `${flow}<div class="row" style="margin-bottom:14px">${UI.btn(App.ui.f.openingWorkshopEditor===id?'Abriendo editor…':'Editar todos los parámetros','wsEdit',{icon:'edit',data:{id},dis:App.ui.f.openingWorkshopEditor===id})}${actions||''}<span class="sp"></span><span class="mut">${sessionCount} sesiones · ${completedSessionCount} completadas</span></div>
- ${UI.tabs('wt',[{k:'cfg',l:'Configuración'},{k:'vis',l:'📊 Tablas y Gráficos',n:(c.phases||[]).length},{k:'ver',l:'Versiones',n:w.versions.length},{k:'asg',l:'Asignaciones',n:as.length}],'cfg')}${tab==='cfg'?cfg:tab==='vis'?vis:tab==='ver'?vers:asg}`,UI.btn('Volver','goWsList',{kind:'sec',size:'sm'}));
+ `<div class="d7-workshop-detail"><div class="row" style="margin-bottom:14px">${UI.btn(App.ui.f.openingWorkshopEditor===id?'Abriendo editor…':w.publishedV?'Editar en nueva versión':'Editar todos los parámetros','wsEdit',{icon:'edit',data:{id},dis:App.ui.f.openingWorkshopEditor===id})}<span class="sp"></span><span class="mut">${sessionCount} sesiones · ${completedSessionCount} completadas</span></div>
+ ${UI.tabs('wt',[...(initial==='progress'?[{k:'progress',l:'Seguimiento'},{k:'results',l:'Resultados'}]:[]),{k:'cfg',l:'Configuración'},{k:'vis',l:'📊 Tablas y Gráficos',n:(c.phases||[]).length},{k:'ver',l:'Versiones',n:w.versions.length},{k:'asg',l:'Asignaciones',n:as.length}],initial)}${tab==='progress'||tab==='results'?showProgress(detail,published,tab==='results'):tab==='cfg'?cfg:tab==='vis'?vis:tab==='ver'?vers:asg}
+ <details class="d7-managed"><summary>Gestión y estado del taller</summary>${flow}
+ <p>Los cambios de estado y la asignación directa desde este detalle son locales. Para publicar una nueva versión utiliza el editor.</p>${actions||''}</details></div>`,UI.btn('← Mis talleres','goWsList',{kind:'sec',size:'sm'}),{banner:false});
 }});
 App.act('reloadWorkshopDetail',el=>App.loadWorkshopDetail(el.dataset.id,true));
 App.act('goWsList',()=>App.go('docente','workshops'));
 App.act('wsGoVis',()=>{App.ui.tab.wt='vis';App.refresh()});
 App.act('wsTo',el=>{const to=el.dataset.to,id=el.dataset.id;const run=()=>{if(!ws.transition(id,to))throw new Error('No se pudo cambiar el estado del taller. Revisa su estado actual e inténtalo de nuevo.');UI.toast('Estado: '+to);return true};if(to==='Archivado')UI.confirm('Al archivar, las asignaciones en secciones también se archivan. Las sesiones existentes se conservan.',run,{ok:'Archivar',danger:true});else run()});
-App.act('wsPrompt',el=>{const v=Q.ws(el.dataset.id).versions.find(x=>x.v==el.dataset.v);const evP=v.evaluatorPrompt||App.buildEvaluatorPrompt(v.config||{});UI.modal({title:'Especificaciones de Prompt · v'+v.v,wide:true,cancel:false,body:`<div class="split"><div><h3>1. TutorPromptVersion (TutorAgent)</h3><pre class="prompt">${e(v.prompt)}</pre></div><div><h3>2. EvaluatorPromptVersion (EvaluatorAgent)</h3><pre class="prompt">${e(evP)}</pre></div></div>`})});
+App.act('wsPrompt',el=>{const v=Q.ws(el.dataset.id).versions.find(x=>x.v==el.dataset.v);const evP=v.evaluatorPrompt;UI.modal({title:'Especificaciones de Prompt · v'+v.v,wide:true,cancel:false,body:`<div class="split"><div><h3>1. TutorPromptVersion (TutorAgent)</h3><pre class="prompt">${e(v.prompt||'Sin especificación registrada en esta versión.')}</pre></div><div><h3>2. EvaluatorPromptVersion (EvaluatorAgent)</h3><pre class="prompt">${e(evP||'Sin especificación registrada en esta versión.')}</pre></div></div>`})});
 App.act('wsAssign',el=>{const w=Q.ws(el.dataset.id),my=Q.mySections(App.me('docente').id).filter(x=>x.subjectId===w.subjectId&&!S().assignments.some(a=>a.workshopId===w.id&&a.sectionId===x.id&&a.status!=='Archivado'));
  if(!my.length)return UI.toast('Ya está asignado a todas tus secciones','err');
  UI.modal({title:'Asignar a sección',submit:'Asignar como borrador',body:`${UI.field('Sección',UI.sel('sec',my.map(x=>[x.id,Q.secName(x)]),my[0].id))}${UI.field('Tipo',UI.sel('type',[['Calificable','Calificable'],['Formativo','Formativo (0 %)']],'Calificable'))}${UI.field('Peso %',UI.input('weight',10,{type:'number',min:0,max:100}))}${UI.field('Fecha límite',UI.input('due',new Date(Date.now()+12096e5).toISOString().slice(0,10),{type:'date'}))}`,

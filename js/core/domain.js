@@ -409,11 +409,11 @@ App.buildEvaluatorPrompt=cfg=>{
  const rub=App.defaultRubric(cfg);
  return [
  `=== [BLOQUE 1: PREFIJO ESTÁTICO CACHEABLE POR SECCIÓN · EvaluatorPromptSpec] ===`,
- `AGENTE: EvaluatorAgent (Evaluación de evidencias frente a rúbrica · No actúa como tutor ni modifica evidencias)`,
- `MODO DE EVALUACIÓN CONFIGURADO: ${cfg.evalMode||'Híbrida'} · Confianza mínima para no requerir revisión: ${cfg.minConfidence||70} % · Escala: 0.0 a 5.0`,
+ `AGENTE: EvaluatorAgent (Evaluación de evidencias frente a rúbrica · No actúa como tutor ni modifica evidencias)\nIdioma de la retroalimentación del taller: ${({es:'español',en:'inglés',fr:'francés',pt:'portugués'})[cfg.language||cfg.lang]||'español'}.`,
+ `MODO DE EVALUACIÓN CONFIGURADO: ${cfg.evalMode||'Híbrida'} · Confianza mínima para no requerir revisión: ${cfg.minConfidence||75} % · Escala: 0.0 a 5.0`,
  `COMPETENCIAS Y CRITERIO DE LOGRO\nCompetencias: ${comps.join('; ')||'(pendiente)'}\nCriterio de logro: ${cfg.achievement||'(pendiente)'}`,
  `EVIDENCIAS A EVALUAR\n${cfg.evidences||'Respuesta, razonamiento, intentos y ayudas'}\nNueva comprobación: ${cfg.recheck||'Ejercicio de transferencia sin ayudas'}`,
- `RÚBRICA ANALÍTICA POR CRITERIOS\n${rub.map((r,i)=>`${i+1}. [${r.weight}%] ${r.name}: ${r.desc}`).join('\n')}`,
+ `RÚBRICA ANALÍTICA POR CRITERIOS\n${rub.map((r,i)=>`${i+1}. [${r.weight}%] ${r.name}: ${r.desc||r.description||""}`).join('\n')}`,
  `REGLA DE SEPARACIÓN CUALITATIVA / ARITMÉTICA\n1. Distingue explícitamente logro INDEPENDIENTE (sin pistas) de logro ASISTIDO (con pistas o múltiples intentos).\n2. Devuelve JSON estructurado con criterion_results, citas de evidencia y confianza.\n3. El servicio determinista RubricEngine calculará la nota ponderada exacta (suggested_score).`
  ].join('\n\n');
 };

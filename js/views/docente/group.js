@@ -8,6 +8,12 @@ async function loadGroupResults(force=false){
  const section=Q.sectionOfTeacher();
  if(section)await loadSectionResults(section.id,force);
 }
+App.readTeacherResultsPage=async(sectionId,cursor=null)=>{
+  const query=new URLSearchParams({limit:'25'});if(cursor)query.set('cursor',cursor);
+  const result=await App.api.get('/api/v1/evaluator/sections/'+encodeURIComponent(sectionId)+'/results?'+query,{routeScoped:true});
+  if(!Array.isArray(result?.students)||!Array.isArray(result?.assignments)||!result.page)throw new Error('La página de resultados no quedó confirmada.');
+  return result;
+};
 async function loadSectionResults(sectionId,force=false,cursor=null){
  const key=resultKey(sectionId),cache=App.store.server.get(key);
  if(cursor){
@@ -18,9 +24,7 @@ async function loadSectionResults(sectionId,force=false,cursor=null){
   App.store.server.loading(key);
  }
  try{
-  const query=new URLSearchParams({limit:'25'});if(cursor)query.set('cursor',cursor);
-  const result=await App.api.get('/api/v1/evaluator/sections/'+encodeURIComponent(sectionId)+'/results?'+query,{routeScoped:true});
-  if(!Array.isArray(result?.students)||!Array.isArray(result?.assignments)||!result.page)throw new Error('La página de resultados no quedó confirmada.');
+  const result=await App.readTeacherResultsPage(sectionId,cursor);
   if(cursor){
    const current=App.store.server.get(key).data||{},old=current.dashboard||{},knownStudents=new Set((old.students||[]).map(row=>row.id)),knownAssignments=new Set((old.assignments||[]).map(row=>row.id));
    App.store.server.set(key,{...current,dashboard:{...old,...result,students:[...(old.students||[]),...result.students.filter(row=>!knownStudents.has(row.id))],assignments:[...(old.assignments||[]),...result.assignments.filter(row=>!knownAssignments.has(row.id))]},pageLoading:false,pageError:null});
