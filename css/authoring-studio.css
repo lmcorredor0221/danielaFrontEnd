@@ -175,3 +175,24 @@
 .d7-lifecycle.stepper .step:not(.on):not(.done){color:#344467}
 .d7-lifecycle.stepper .step:not(.on):not(.done) i{background:#526585}
 .d7-lifecycle ~ * .cfgrow .v.empty-v{color:#506383}
+/* Proposal review uses the shared dialog, with a single scroll region. */
+.ov.side .d7-proposal{color:#13264a;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.d7-proposal>header h3{font-size:21px;letter-spacing:-.03em}
+.d7-proposal .mb{padding-bottom:0;scroll-padding-bottom:108px}
+.d7-proposal>footer:empty{display:none}
+.d7-proposal-lead b{font-size:17px}
+.d7-proposal-lead p,.d7-full-note{margin:4px 0;color:#506383}
+.d7-proposal .d7-change{border-top:1px solid #dbe3f1;padding:12px 0}
+.d7-proposal label{display:flex;align-items:flex-start;gap:8px;font-weight:650;cursor:pointer}
+.d7-proposal input[type=checkbox]{width:18px;height:18px;flex:none;margin:2px 0;accent-color:#3249b9}
+.d7-proposal summary{padding:6px 0;color:#3249b9;cursor:pointer}
+.d7-proposal pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+.d7-diff>div{margin-top:8px;white-space:pre-wrap}
+.d7-diff span{display:block;color:#506383;font-size:12px;font-weight:650}
+.d7-diff>div+div{border:1px solid #dbe3f1;border-radius:9px;padding:8px 12px;background:#f5f7ff}
+.d7-proposal [data-testid="candidate-phases"]{max-height:none!important;overflow:visible!important}
+.d7-proposal .d7-decisions{position:sticky;bottom:0;z-index:1;padding:10px 0 max(10px,env(safe-area-inset-bottom));background:white;border-top:1px solid #dbe3f1;flex-wrap:wrap}
+.d7-proposal .d7-decisions .btn{padding:8px 10px;min-height:40px;white-space:normal;line-height:1.35;font-size:13px}
+.d7-proposal :focus-visible{outline:3px solid #4d66df;outline-offset:2px}
+@media(max-width:410px){.d7-proposal .d7-decisions .btn{flex:1 1 auto}}
+@media(max-height:490px){.d7-proposal .d7-decisions{position:static}}
