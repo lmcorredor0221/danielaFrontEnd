@@ -1116,6 +1116,7 @@ async function commitAuthoringAnswer(q,text){
 }
 
 function saveFailureMessage(error,fallback){
+ if(Number(error?.status)===503)return 'Error temporal del servicio. '+fallback;
  if(Number(error?.status)>=500)return fallback;
  const detail=[error?.detail,error?.detail?.message,error?.message].find(v=>typeof v==='string'&&v.trim()&&v!=='[object Object]');
  return detail||fallback;
@@ -1213,7 +1214,7 @@ function modeSelectorBar(c){
   <h2>¿Cómo quieres empezar?</h2><div class="stepper d7-options">${modes}</div>
   <div class="d7-quick d7-row"><div class="grow"><strong>¿Ya tienes una estructura en mente?</strong>
    <div>Define el alcance y las fuentes antes de pedir una propuesta.</div></div>${generate}</div>`;
- return `<header class="d7-bar d7-row">${back}<span class="grow">${course}</span><small role="status">${App.ui.f.crDirty?'Cambios sin guardar':c.draftId?'Borrador · r'+Number(c.revision):'Sin guardar'}</small>
+ return `<header class="d7-bar d7-row wsbar">${back}<span class="grow">${course}</span><small role="status">${App.ui.f.crDirty?'Cambios sin guardar':c.draftId?'Borrador · r'+Number(c.revision):'Sin guardar'}</small>
   ${UI.btn('Guardar y salir','crSaveExit',{kind:'sec',size:'sm',disabled:App.ui.f.crSending})}
   <button class="btn btn-sm btn-sec" data-act="crProgram">Programa · ${n}</button>${modes}${generate}</header>
   ${App.ui.f.crImport||m==='DOCUMENT'||pdfBusy?`<div class="d7-upload d7-row"><div class="grow"><b>Importar una guía</b><div>PDF, Word, TXT o Markdown. Revisa las secciones antes de aplicar los cambios.</div></div>${upload}</div>`:''}`;
@@ -1267,9 +1268,12 @@ App.act('crStaticRead',()=>{
  });
  UI.modal({title:'Vista del enunciado para el estudiante',wide:true,body:`<section class="d7-static" data-testid="student-reading"><p>Lectura del borrador. Aquí no se registran intentos ni se generan respuestas. Para practicar, usa Ensayar una respuesta.</p>${cards.join('')}</section>`,cancel:false});
 });
+function activeQuestion(item){
+ return item.id&&item.id===App.ui.f.crActiveId&&App.ui.f.crActiveContext===creatorContextKey();
+}
 function questionIndex(model){
  if(!model.questions.length)return '';
- return `<nav class="d7-index" aria-label="Índice del taller"><b>Contenido · ${model.questions.length} ${model.questions.length===1?"pregunta":"preguntas"}</b>${model.questions.map(q=>`${!q.ii?`<strong>${q.pi+1}. ${e(CR().cfg.phases[q.pi].name)}</strong>`:''}<button data-act="crLocate" data-pi="${q.pi}" data-ii="${q.ii}"><b>P${q.number}${q.item.maxPoints?' · '+e(String(q.item.maxPoints))+' pts':''}</b><span>${e(q.item.question||q.item.q||q.item.prompt||'Sin enunciado')}</span></button>`).join('')}</nav>`;
+ return `<nav class="d7-index" aria-label="Índice del taller"><b>Contenido · ${model.questions.length} ${model.questions.length===1?"pregunta":"preguntas"}</b>${model.questions.map(q=>`${!q.ii?`<strong>${q.pi+1}. ${e(CR().cfg.phases[q.pi].name)}</strong>`:''}<button data-act="crLocate" data-pi="${q.pi}" data-ii="${q.ii}" ${activeQuestion(q.item)?'aria-current="true"':''}><b>P${q.number}${q.item.maxPoints?' · '+e(String(q.item.maxPoints))+' pts':''}</b><span>${e(q.item.question||q.item.q||q.item.prompt||'Sin enunciado')}</span></button>`).join('')}</nav>`;
 }
 App.act('crSaveExit',async()=>{if(await saveAuthoringDraft()&&!App.ui.f.crDirty)App.go('docente','workshops')});
 App.act('crCoverage',()=>{
@@ -1282,6 +1286,7 @@ App.act('crLocate',el=>{
  const pi=Number(el.dataset.pi),ii=Number(el.dataset.ii),phase=CR().cfg.phases[pi];
  if(!phase?.items[ii])return;
  App.ui.f.crActiveId=phase.items[ii].id;
+ App.ui.f.crActiveContext=creatorContextKey();
  const key=authoringPhaseUiKey(phase,pi);
  App.ui.f.crReview=false;CR().step='proposal';App.ui.tab.crpt='phases';
  if(!App.authoringPanels.phaseExpanded(key))App.authoringPanels.togglePhase(key);
@@ -1340,7 +1345,7 @@ function studioConversation(c){
 }
 App.act('crReadQuestion',el=>{
  const q=coverage.getModel().questions[Number(el.dataset.at)];
- if(q){App.ui.f.crActiveId=q.item.id;App.ui.f.crActiveIndex=q.number-1;App.refresh()}
+ if(q){App.ui.f.crActiveId=q.item.id;App.ui.f.crActiveIndex=q.number-1;App.ui.f.crActiveContext=creatorContextKey();App.refresh()}
 });
 App.act('crAsk',()=>{
  const input=document.getElementById('cr-in');
@@ -1413,7 +1418,9 @@ App.reg('docente','create',{label:'nav.createWorkshop',icon:'spark',nav:1,order:
  const body=start?'':review?reviewStep(c):{chat:studioConversation,proposal:proposalStep,test:testStep,publish:publishStep}[c.step](c);
  const notices=(c.sourceWorkshopId?UI.callout('Editas un borrador basado en la versión '+c.basePublishedVersion+'. Guarda tus cambios y revísalos antes de enviar a revisión o publicar.','info','info'):'')+applyReceiptPanel+dispositionReceiptPanel+pendingCandidatePanel+generationDiagnosticPanel(c);
  const other=start?draftsPanel:`<div class="d7-row d7-tools">${generationHistoryAction}<span class="sp"></span>${UI.btn('Empezar de nuevo','crReset',{kind:'sec',size:'sm',icon:'refresh'})}</div>${draftsPanel}`;
- return `<div class="d7 ${start?'d7-start':''}">${modeBar}${start?'':nav}${notices}${body}${other}${creatorActionProgress()}</div>`;
+ const stage=review?'Revisar el taller':({chat:'Conversar con Daniela',proposal:'Construir el taller',test:'Probar el taller',publish:'Publicar el taller'})[c.step];
+ const heading=start?'':`<h1 class="sr-only">${stage}${c.title?' · '+e(c.title):''}</h1>`;
+ return `<div class="d7 ${start?'d7-start':''}">${heading}${modeBar}${start?'':nav}${notices}${body}${other}${creatorActionProgress()}</div>`;
 }});
 App.act('crOpenDraft',el=>App.openAuthoringDraft(el.dataset.draft).catch(()=>{}));
 App.act('crDismissApplyReceipt',()=>{delete App.ui.f.crApplyReceipt;App.refresh()});
@@ -1608,7 +1615,10 @@ function renderAuthoringPhase(phase,pi,cfg,model){
        </details>
       </div>
      </div>
-     <p class="cr-question-statement"><b>Enunciado</b><br>${e(it.question||it.q||it.prompt||'(Sin enunciado)')}</p>
+     ${activeQuestion(it)&&editorSupportPlan(phase,it)?.type!=='FUNCTION_GRAPH'&&it.supportPlan?.type!=='FUNCTION_GRAPH'
+      ?`<label class="d7-stem"><b>Enunciado</b><textarea id="question" rows="3" data-stem-id="${e(it.id)}" data-pi="${pi}" data-ii="${ii}" ${App.ui.f.crSending?'readonly':''}>${e(it.question||it.q||it.prompt||'')}</textarea></label>
+         <small role="status" class="d7-stem-status"></small>`
+      :`<p class="cr-question-statement"><b>Enunciado</b><br>${e(it.question||it.q||it.prompt||'(Sin enunciado)')}</p>`}
      ${it.scenario?`<details class="d7-case"><summary>Leer el caso</summary><p>${e(it.scenario)}</p></details>`:""}
      ${UI.graph.inline(it,editorSupportPlan(phase,it),cfg.language||cfg.lang)}
      <div class="cr-question-meta" aria-label="Estado de componentes de la pregunta ${ii+1}">
@@ -2077,6 +2087,22 @@ function mergeCandidateIntoEditor(c, candidate, scope) {
  }
 }
 
+function hintChoices(item,original,phaseIndex,itemIndex){
+ if(!item.id||!original)return '<p role="alert">Vuelve a abrir el borrador para verificar la pregunta de estas pistas.</p>';
+ return (item.hints||[]).map((text,index)=>{
+  const prior=original.hints?.[index];
+  if(text===prior)return `<p class="mut">Pista ${index+1} sin cambios · ${e(text)}</p>`;
+  return `<label style="display:block;margin:8px 0;padding:8px;background:#f5f7ff;border-radius:8px">
+   <input type="checkbox" data-hint-item="${e(item.id)}" data-hint-index="${index}" checked
+    aria-label="Fase ${phaseIndex+1}, pregunta ${itemIndex+1}, pista ${index+1}">
+   <b>Pista ${index+1}</b> · ${e(text)}<br><span style="color:#475569">Actual · ${e(prior||'Sin pista')}</span></label>`;
+ }).join('');
+}
+App.act('crChooseHints',el=>{
+ const choices=el.closest('[data-testid="ai-candidate-modal"]').querySelectorAll('[data-hint-item]');
+ for(const choice of choices)choice.checked=el.dataset.choice==='all';
+ choices[0]?.focus();
+});
 function showCandidateReviewModal(op) {
  const cand = op.candidate || {};
  const phases = cand.phases || [];
@@ -2096,6 +2122,8 @@ function showCandidateReviewModal(op) {
  const index=coverage.getModel().index;
  const suggested=it=>coverage.keysOf(it.curriculum||it.activityPlan?.curriculum).map(k=>index.get(k)?.name||'Vínculo sin verificar');
  const proposedItems=phases.flatMap(ph=>ph.items||[]).concat(cand.item?[cand.item]:[]);
+ const hintMode=op.scope==='HINTS'&&!!current.draftId;
+ const originalItems=new Map((current.cfg.phases||[]).flatMap(ph=>(ph.items||[]).map(it=>[it.id,it])));
  const includesLinks=['FULL','PHASES','ITEM'].includes(op.scope)&&proposedItems.some(it=>suggested(it).length);
  const body = `
   <div style="display:flex;flex-direction:column;gap:12px" data-testid="ai-candidate-modal">
@@ -2119,7 +2147,9 @@ function showCandidateReviewModal(op) {
 
    ${phases.length ? `
     <div>
-     <b>Fases y Preguntas Generadas (${phases.length}):</b>
+     ${hintMode?`<div><b>Elige qué pistas incorporar</b><p>Solo se guardarán las marcadas. El enunciado, las demás pistas y la rúbrica se conservan.</p>
+       <button type="button" class="btn btn-sm btn-sec" data-act="crChooseHints" data-choice="none">Desmarcar todas</button>
+       <button type="button" class="btn btn-sm btn-sec" data-act="crChooseHints" data-choice="all">Marcar todas</button></div>`:`<b>Fases y Preguntas Generadas (${phases.length}):</b>`}
      <div style="max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;margin-top:6px;padding-right:4px" data-testid="candidate-phases">
       ${phases.map((ph, pi) => `
        <div class="card" style="padding:8px 10px;background:#fff;border:1px solid #e2e8f0">
@@ -2130,7 +2160,7 @@ function showCandidateReviewModal(op) {
           ${includesLinks?`<p data-testid="candidate-links">Aprendizajes propuestos · ${e(suggested(it).join(' · ')||'Por definir')}</p>`:''}
           <div style="color:#475569;margin-top:3px"><b>Propósito / operación:</b> ${e(it.activityPlan?.purpose || it.learningPurpose || 'Pendiente de propósito')} · ${e(it.activityPlan?.cognitiveOperation || it.cognitiveOperation || 'Operación no declarada')}</div>
           <div style="color:#64748b;margin-top:2px"><b>Evidencia / criterios locales:</b> ${e((it.activityPlan?.evidenceUnits || []).map(unit=>unit.description).join('; ') || it.expectedEvidence || 'Pendiente de evidencia')} · ${e((it.activityPlan?.criterionIds || it.curriculum?.criterionIds || []).join(', ') || 'sin criterios locales')}</div>
-          <div style="color:#64748b;margin-top:2px"><b>Pistas (${(it.hints || []).length}):</b> <span class="candidate-hints-text">${e((it.hints || []).join(' → '))}</span></div>
+          ${hintMode?hintChoices(it,originalItems.get(it.id),pi,ii):`<div style="color:#64748b;margin-top:2px"><b>Pistas (${(it.hints || []).length}):</b> <span class="candidate-hints-text">${e((it.hints || []).join(' → '))}</span></div>`}
          </div>
         `).join('')}
        </div>
@@ -2167,7 +2197,7 @@ function showCandidateReviewModal(op) {
    <div class="row" style="gap:10px;margin-top:8px;justify-content:flex-end">
     <button type="button" class="btn btn-sec" data-act="crRejectCandidate" data-testid="btn-reject-candidate">✖ Descartar (No modificar borrador)</button>
     <button type="button" class="btn btn-sec" data-act="crDeferCandidate" data-testid="btn-defer-candidate">Revisar después</button>
-    <button type="button" class="btn btn-pri" data-act="crApplyCandidate" data-testid="btn-apply-candidate" style="background:var(--brand);color:#fff">✔ ${includesLinks?'Aplicar preguntas y confirmar sus vínculos':target?'Revisar y aplicar al destino':'Aplicar Propuesta al Borrador'}</button>
+    <button type="button" class="btn btn-pri" data-act="crApplyCandidate" data-testid="btn-apply-candidate" style="background:var(--brand);color:#fff">✔ ${hintMode?'Aplicar pistas marcadas':includesLinks?'Aplicar preguntas y confirmar sus vínculos':target?'Revisar y aplicar al destino':'Aplicar Propuesta al Borrador'}</button>
    </div>
   </div>
  `;
@@ -2562,7 +2592,16 @@ async function applyCandidateToDraft(editTarget=null,acceptDependencyImpact=fals
 
  const target=targetFromOperation(op,CR()?.cfg||{}),dependencyImpact=op.progress?.dependencyImpact;
  if(selection===null&&op.scope==='FULL')selection=selectedCandidateSelection();
+ if(selection===null&&op.scope==='HINTS'&&CR().draftId){
+  if(App.ui.f.crDirty||Number(CR().revision)!==Number(op.baseRevision)){
+   UI.toast('El borrador cambió. Conserva tus cambios y revisa la propuesta antes de aplicar.','warn');return false;
+  }
+  const checked=document.querySelectorAll('[data-testid="ai-candidate-modal"] [data-hint-item]:checked');
+  if(!checked.length){UI.toast('Marca al menos una pista nueva o elige Revisar después.','warn');return false}
+  selection={hints:Array.from(checked,input=>({questionId:input.dataset.hintItem,index:Number(input.dataset.hintIndex)}))};
+ }
  if(selection===false)return false;
+ const selectedHints=selection?.hints;
  const selectedFields=selection?.fields,selectedQuestionIds=selection?.questionIds;
  if(dependencyImpact?.requiresAcknowledgement&&!acceptDependencyImpact){
   const affected=targetImpactRows(CR().cfg,target,dependencyImpact),names=affected.map(row=>`${row.phaseName}: ${row.item?.question||row.item?.prompt||row.itemId}`);
@@ -2632,6 +2671,7 @@ async function applyCandidateToDraft(editTarget=null,acceptDependencyImpact=fals
    const applyRes = await App.api.post(`/api/v1/authoring/operations/${encodeURIComponent(op.id)}/apply`, {
     draftId,
     expectedRevision: op.baseRevision,
+    ...(selectedHints?{selectedHints}:{}),
     ...(Array.isArray(selectedFields)?{selectedFields}:{}),
     ...(Array.isArray(selectedQuestionIds)?{selectedQuestionIds}:{}),
     ...(acceptDependencyImpact===true?{acceptDependencyImpact:true}:{})
@@ -2645,7 +2685,7 @@ async function applyCandidateToDraft(editTarget=null,acceptDependencyImpact=fals
    throw new Error('El servidor no confirmó el borrador aplicado. La propuesta permanece disponible para recuperarla.');
   }
 
-  if(target)throw new Error('La regeneración selectiva requiere una aplicación persistida por servidor. El borrador local no se modificó.');
+  if(target||selectedHints)throw new Error('La regeneración selectiva requiere una aplicación persistida por servidor. El borrador local no se modificó.');
   App.mutate(s=>{
    const current=s.creator;
    mergeCandidateIntoEditor(current,editorConfigFromApi(op.candidate),op.scope);
@@ -2663,6 +2703,12 @@ async function applyCandidateToDraft(editTarget=null,acceptDependencyImpact=fals
    try{
     const operationResult=await App.api.get(`/api/v1/authoring/operations/${encodeURIComponent(operationId)}`),receipt=operationResult?.operation?.applicationReceipt;
     if(receipt?.operationId===operationId&&receipt.draftId===draftId&&Number.isInteger(Number(receipt.appliedRevision))){
+     if(op.scope==='HINTS'){
+      const keys=rows=>(rows||[]).map(row=>JSON.stringify([row.questionId,row.index])).sort();
+      if(stableJson(keys(receipt.selectedHints))!==stableJson(keys(selectedHints))){
+       UI.toast('Otra selección ya se guardó. Vuelve a abrir el borrador para revisarla.','warn');return false;
+      }
+     }
      const draftResult=await App.api.get(`/api/v1/authoring/drafts/${encodeURIComponent(draftId)}`),currentDraft=draftResult?.draft;
      if(currentDraft?.id===draftId){rememberReceipt(receipt,currentDraft,false);return}
     }
@@ -2846,6 +2892,57 @@ function addQuestion(pi,first=false){
   }
  });
 }
+function reviewChangedItem(it,changed,referenceChanged=false){
+ if((changed||referenceChanged)&&it.assessmentSpec){
+  it.assessmentSpecNeedsReview={spec:structuredClone(it.assessmentSpec),reason:'La pregunta o referencia cambió. Revisa la evaluación anterior.'};
+  delete it.assessmentSpec;
+ }
+ if(changed){coverage.mark(it);if(it.provenance)it.sourceEdited=true}
+}
+// Keep the focused control and the next click alive. Commit locally on change,
+// never by sending a request per character. Graphs use the full editor below.
+document.addEventListener('keydown',event=>{
+ const field=event.target;
+ if(!field.matches?.('textarea[data-stem-id]')||event.isComposing)return;
+ if(event.key==='Escape'){
+  event.preventDefault();event.stopPropagation();field.value=field.defaultValue;field.blur();
+ }else if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){
+  event.preventDefault();field.blur();
+ }
+},true);
+document.addEventListener('change',event=>{
+ const field=event.target;
+ if(!field.matches?.('textarea[data-stem-id]')||!field.isConnected)return;
+ const {pi,ii,stemId}=field.dataset,phase=CR().cfg.phases?.[pi],item=phase?.items?.[ii];
+ const value=field.value.trim(),card=field.closest('.cr-question-card');
+ if(!value||item?.id!==stemId||!activeQuestion(item)||editorSupportPlan(phase,item)?.type==='FUNCTION_GRAPH'){
+  field.value=field.defaultValue;
+  UI.toast(value?'Vuelve a seleccionar la pregunta antes de editarla.':'Se conservó el enunciado anterior. Escribe el nuevo texto antes de continuar.','warn');return;
+ }
+ if(value===(item.question||item.q||item.prompt||'').trim())return;
+ App.mutate(()=>{
+  reviewChangedItem(item,true);
+  item.question=item.prompt=item.q=value;
+  CR().previewSession=null;CR().sandbox=null;
+ },true);
+ field.value=field.defaultValue=value;
+ const summary=card.querySelector('.d7-align small');
+ if(summary&&item.curriculumReview)summary.textContent='Programa · Por revisar';
+ const review=card.querySelector('.cr-evaluation-state');
+ if(review&&item.assessmentSpecNeedsReview)review.textContent='Evaluación pendiente de revisión';
+ const label=document.querySelector('.d7-index [aria-current="true"] span');
+ if(label)label.textContent=value;
+ const status=card.querySelector('.d7-stem-status');
+ status.textContent='Cambio local pendiente de guardar. Revisa los vínculos y la evaluación.';
+ const save=document.querySelector('.d7 .creator-save-state');
+ if(save)save.textContent='Hay cambios sin guardar en este navegador.';
+ const top=document.querySelector('.d7 .wsbar [role="status"]');
+ if(top)top.textContent='Cambios sin guardar';
+ const badge=card.querySelector('[data-act="crItemAssessment"]');
+ if(badge){
+  badge.classList.add('is-next');badge.querySelector('.qbadge').textContent='Por revisar';
+ }
+});
 App.act('crEditItem', el => {
  const pi = Number(el.dataset.pi);
  const ii = Number(el.dataset.ii);
@@ -2879,11 +2976,7 @@ App.act('crEditItem', el => {
    App.mutate(s => {
     const it = s.creator.cfg.phases?.[pi]?.items?.[ii];
     if (!it) return;
-    if((changed||referenceChanged)&&it.assessmentSpec){
-     it.assessmentSpecNeedsReview={spec:structuredClone(it.assessmentSpec),reason:'La pregunta o referencia cambió. Revisa la evaluación anterior.'};
-     delete it.assessmentSpec;
-    }
-    if(changed){coverage.mark(it);if(it.provenance)it.sourceEdited=true}
+    reviewChangedItem(it,changed,referenceChanged);
     if(synced)it.supportPlan=synced;
     if(d.scenario.trim())it.scenario=d.scenario.trim();else delete it.scenario;
     it.question = d.question.trim();
@@ -2897,7 +2990,7 @@ App.act('crEditItem', el => {
       it.sampleAnswer = d.expected.trim();
       it.expectedSolution = d.expected.trim();
      }
-    it.hints = hints.length ? hints : ['Pista inicial'];
+    if(d.hints!==currentHints)it.hints = hints.length ? hints : ['Pista inicial'];
     it.explanation = d.explanation.trim();
      it.explain = it.explanation;
    });
