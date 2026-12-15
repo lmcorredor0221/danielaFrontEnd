@@ -52,6 +52,26 @@ App.loadTeacherTutorContext=async function(force=false){
  contextLoading=request;contextLoadingKey=key;
  return request;
 };
+// Share the live, authorized snapshot with the editor. No requests during projection.
+App.authoringCurriculumCatalog=()=>{
+ const section=Q.sectionOfTeacher(),teacher=App.me('docente'),tenantId=S().session.tenantId;
+ if(!teacher||!section||section.id!==S().creator?.sectionId||curriculumAccessKey!==tenantId+':'+teacher.id||!curriculumAccess)return null;
+ const subjectId=section.subjectId||section.subject_id,mode=curriculumAccess.mode;
+ const offeringId=mode==='LEGACY'?null:section.offeringId||section.offering_id||null;
+ if(mode!=='LEGACY'&&!curriculumAccess.offerings.has(offeringId))return null;
+ const cacheKey=`teacher_curriculum_${tenantId}_${teacher.id}_${subjectId}:${offeringId||'legacy'}:${mode}`;
+ if(App.store.server.get(cacheKey).status!=='success')return null;
+ return curriculumSnapshot(subjectId,{offeringMode:mode,offeringId},cacheKey);
+};
+function curriculumSnapshot(subjectId,scope,cacheKey){
+ const mode=scope.offeringMode;
+  return ({subjectId,offeringId:scope.offeringId||null,offeringMode:mode,
+  competencies:(S().competencies||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
+  concepts:(S().concepts||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
+  objectives:(S().learningObjectives||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
+  criteria:(S().curriculumCriteria||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
+  sources:App.store.server.get(cacheKey).data?.sources||[],revision:App.store.server.get(cacheKey).data?.revision||0});
+}
 App.loadTeacherCurriculumContext=async function(force=false,sectionId=null){
  await App.loadTeacherTutorContext(false);
  const me=App.me('docente'),tenantId=S().session.tenantId,section=(sectionId&&Q.section(sectionId))||Q.sectionOfTeacher();
@@ -87,12 +107,7 @@ App.loadTeacherCurriculumContext=async function(force=false,sectionId=null){
  const scope={offeringMode:mode,...(mode==='LEGACY'?{}:{offeringId})};
  const scopeKey=`${subjectId}:${scope.offeringId||'legacy'}:${mode}`,cacheKey=`teacher_curriculum_${tenantId}_${me.id}_${scopeKey}`;
  const prior=App.store.server.get(cacheKey);
- const snapshot=()=>({subjectId,offeringId:scope.offeringId||null,offeringMode:mode,
-  competencies:(S().competencies||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
-  concepts:(S().concepts||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
-  objectives:(S().learningObjectives||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
-  criteria:(S().curriculumCriteria||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
-  sources:App.store.server.get(cacheKey).data?.sources||[],revision:App.store.server.get(cacheKey).data?.revision||0});
+ const snapshot=()=>curriculumSnapshot(subjectId,scope,cacheKey);
  if(!force&&prior.status==='success'&&Date.now()-(prior.data?.loadedAt||0)<60000)return snapshot();
  const loadingKey=`${tenantId}:${me.id}:${scopeKey}`;
  if(curriculumLoading.has(loadingKey))return curriculumLoading.get(loadingKey);

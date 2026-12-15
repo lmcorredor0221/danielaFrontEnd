@@ -2,7 +2,6 @@
 (()=>{
  const e=U.esc,creator=()=>App.S().creator,items=cfg=>(cfg.phases||[]).flatMap((phase,pi)=>(phase.items||[]).map((item,ii)=>({item,pi,ii})));
  const validPoints=value=>Number.isFinite(value)&&value>0&&value<=1000000&&Math.abs(value*10000-Math.round(value*10000))<0.000001;
- const multiSelect=(name,label,rows,selected=[])=>{const ids=new Set(selected||[]),options=rows.map(row=>{const id=row.id,text=row.text||row.name||row.label||id;return `<option value="${e(id)}"${ids.has(id)?' selected':''}>${e(text)}</option>`}).join('');return UI.field(label,`<select name="${e(name)}" multiple size="${Math.max(3,Math.min(7,rows.length||3))}" aria-label="${e(label)}">${options}</select><small class="mut">Selecciona uno o varios; las asociaciones se guardan explícitamente.</small>`)};
  const invalidate=()=>{App.ui.f.crDirty=true;creator().previewSession=null;creator().sandbox=null;App.store.save();App.refresh()};
  App.renderWorkshopGrading=cfg=>{
   const rows=items(cfg),total=rows.reduce((sum,row)=>sum+(Number(row.item.maxPoints)||0),0),override=cfg.assessmentPolicyOverride;
@@ -32,21 +31,6 @@
   }catch(error){UI.toast(error.message||'No se pudo consultar el predeterminado institucional.','err');return}}
   cfg.schemaVersion=2;cfg.scoringPolicy='QUESTION_HELP_V1';cfg.academicContext={subjectId:subject.id,gradeLevel:subject.gradeLevel};cfg.maxHints=3;
   rows.forEach(({item,pi,ii})=>{if(!item.id)item.id='question_'+Date.now()+'_'+pi+'_'+ii});invalidate();UI.toast('Evaluación por preguntas activada en el borrador.');
- });
- App.act('grCurriculum',async el=>{
-  const cfg=creator().cfg,item=cfg.phases[Number(el.dataset.pi)]?.items[Number(el.dataset.ii)],section=App.q.section(creator().sectionId)||App.q.sectionOfTeacher();if(!item||!section)return;
-  try{
-   const context=await App.loadTeacherCurriculumContext(false,section.id);if(!context)throw new Error('Selecciona la sección del taller para cargar su currículo.');
-   const catalog={concepts:context.concepts||[],objectives:context.objectives||[],curriculumCriteria:context.criteria||[]},competencies=context.competencies||[];
-   UI.modal({title:'Vínculo curricular de la pregunta',submit:'Guardar vínculo',body:
-    multiSelect('competencyIds','Competencias',competencies,item.curriculum?.competencyIds)+
-    multiSelect('learningObjectiveIds','Objetivos de aprendizaje',catalog.objectives,item.curriculum?.learningObjectiveIds)+
-    multiSelect('conceptIds','Conceptos',catalog.concepts,item.curriculum?.conceptIds)+
-    multiSelect('curriculumCriterionIds','Criterios curriculares',catalog.curriculumCriteria,item.curriculum?.curriculumCriterionIds)+
-    multiSelect('criterionIds','Criterios de la rúbrica del taller',cfg.rubricCriteria||[],item.curriculum?.criterionIds),onSubmit:data=>{
-    item.curriculum={competencyIds:data.competencyIds||[],learningObjectiveIds:data.learningObjectiveIds||[],conceptIds:data.conceptIds||[],curriculumCriterionIds:data.curriculumCriterionIds||[],criterionIds:data.criterionIds||[]};invalidate();return true;
-   }});
-  }catch(error){UI.toast(error.message,'err')}
  });
  App.act('grHelp',async()=>{
   try{

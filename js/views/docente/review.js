@@ -69,7 +69,7 @@ async function loadReviewDetail(id,force=false){
  detailErrors.delete(id);
  const pending=App.api.get('/api/v1/evaluator/evaluations/'+encodeURIComponent(id),{routeScoped:true})
   .then(result=>{if(!result?.success||result.evaluation?.id!==id)throw new Error('El servidor no confirmó el detalle de la evaluación.');reviewDetails.set(id,result.evaluation);detailErrors.delete(id);return result.evaluation})
-  .catch(error=>{detailErrors.set(id,error?.message||'No fue posible cargar esta evaluación.');return null})
+  .catch(error=>{if(error?.code==='ROUTE_CONTEXT_CHANGED')return null;detailErrors.set(id,error?.message||'No fue posible cargar esta evaluación.');return null})
   .finally(()=>{detailRequests.delete(id);App.refresh()});
  detailRequests.set(id,pending);App.refresh();return pending;
 }
@@ -194,7 +194,7 @@ App.act('rvMathTraceExport',el=>{
  const url=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=url;anchor.download='math-trace-'+detail.trace.traceId+'.json';anchor.click();
  setTimeout(()=>URL.revokeObjectURL(url),0);
 });
-App.act('rvPick',el=>{App.ui.f.rv=el.dataset.id;const summary=(cache().data?.evaluations||[]).find(row=>row.id===el.dataset.id);if(summary){App.go('docente','review',summary.id,summary.assignmentId);loadReviewDetail(summary.id)}else App.refresh()});
+App.act('rvPick',el=>{App.ui.f.rv=el.dataset.id;const summary=(cache().data?.evaluations||[]).find(row=>row.id===el.dataset.id);if(summary){detailErrors.delete(summary.id);App.go('docente','review',summary.id,summary.assignmentId)}else App.refresh()});
 App.act('rvLoadRemediation',el=>loadRemediationPlans(el.dataset.student,true));
 App.act('rvLoadRecovery',el=>loadRecovery(el.dataset.session,true));
 App.act('rvRevertRecoveryCredit',el=>{

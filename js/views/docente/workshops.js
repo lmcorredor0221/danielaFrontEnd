@@ -124,7 +124,7 @@ App.reg('docente','workshops',{
  ];
  const list=rows.filter(w=>!f||(f==='Eliminados'?w.libraryKind==='DELETED':(w.statusLabel||w.status)===f));
  const filters=[['','Todos los estados'],['Borrador','Borrador'],['En revisión','En revisión'],['Aprobado','Aprobado'],['Publicado','Publicado'],['Archivado','Archivado'],['Eliminados','Eliminados']];
- return UI.page('Biblioteca de talleres',`Talleres de «${e(Q.subject(sec.subjectId)?.name||sec.subjectId)}» · ${e(Q.period(sec.periodId)?.name||'Período académico')}. Cada sesión conserva la versión exacta del taller utilizado.`,
+ return UI.page('Biblioteca de talleres',`Talleres de «${e(Q.subject(sec.subjectId)?.name||sec.subjectId)}» · ${e(sec.name||sec.group||'Grupo')} · ${e(Q.period(sec.periodId)?.name||'Período académico')}. Cada sesión conserva la versión exacta del taller utilizado.`,
  `<div class="card"><div class="row" style="margin-bottom:10px"><label class="sr-only" for="f-wsf">Filtrar talleres por estado</label>${UI.sel('f',filters,f,{chg:'wsFilter',id:'f-wsf'})}<span class="sp"></span>${UI.btn('Crear taller','goCreate',{icon:'spark'})}</div>
  ${libraryError?UI.callout('No fue posible cargar la biblioteca. Puedes volver a intentarlo.','warn','alert')+UI.btn('Reintentar','reloadWorkshopLibrary',{size:'sm',kind:'sec'}):''}
  ${!library&&!libraryError?UI.callout('Cargando talleres y borradores de esta asignatura…','info','info'):''}
@@ -216,7 +216,7 @@ App.reg('docente','workshop',{label:'nav.workshops',icon:'layers',smoke:['w7'],m
  const s=S(),tab=UI.tabOf('wt','cfg'),c=w.config||{},versions=w.versions||[],subject=Q.subject(w.subjectId);
  if(!subject)return UI.page('Contexto incompleto','',UI.callout('El servidor no devolvió la asignatura asociada al taller. Recarga el detalle.','warn','alert')+UI.btn('Reintentar','reloadWorkshopDetail',{size:'sm',kind:'sec',data:{id}}));
  const stepIdx=FLOW.indexOf(w.status);
- const flow=`<div class="stepper">${FLOW.map((x,i)=>`<span class="step ${i<stepIdx?'done':i===stepIdx?'on':''}"><i>${i<stepIdx?'✓':i+1}</i>${x}</span>`).join('')}</div>`;
+ const flow=`<div class="stepper d7-lifecycle" role="group" tabindex="0" aria-label="Etapas del taller">${FLOW.map((x,i)=>`<span class="step ${i<stepIdx?'done':i===stepIdx?'on':''}"><i>${i<stepIdx?'✓':i+1}</i>${x}</span>`).join('')}</div>`;
  const actions={Borrador:UI.btn('Enviar a revisión','wsTo',{data:{id,to:'En revisión'}}),'En revisión':UI.btn('Publicar versión','wsTo',{kind:'ok',data:{id,to:'Publicado'}})+UI.btn('Devolver a borrador','wsTo',{kind:'sec',data:{id,to:'Borrador'}}),Publicado:UI.btn('Archivar','wsTo',{kind:'sec',data:{id,to:'Archivado'}}),Archivado:UI.btn('Restaurar como borrador','wsTo',{kind:'sec',data:{id,to:'Borrador'}})}[w.status];
  const cfg=`<div class="card"><div class="chead"><h3>Configuración pedagógica</h3><span class="sp"></span>${UI.btn('📊 Gestionar tablas y gráficos','wsGoVis',{size:'sm',kind:'sec',data:{id}})} ${UI.btn('Abrir editor completo','wsEdit',{size:'sm',kind:'sec',icon:'edit',data:{id}})}</div>${CFGROWS.map(([k,l])=>{const value=k==='compIds'?App.workshopCompetencySelection(c).ids:c[k];return `<div class="cfgrow"><div class="k">${l}</div><div class="v ${value===''||value==null?'empty-v':''}">${e(fmt(k,value)||'Sin definir')}</div></div>`}).join('')}
   <div class="cfgrow"><div class="k">Ejercicio ejemplo</div><div class="v">${e(c.exampleQ||'—')} <b>→ ${e(c.exampleA||'—')}</b></div></div>

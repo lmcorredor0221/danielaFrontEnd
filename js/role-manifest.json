@@ -20,6 +20,7 @@
       "js/views/docente/sections.js",
       "js/views/docente/workshops.js",
       "js/views/docente/pedagogy.js",
+      "js/views/docente/workshop-coverage.js",
       "js/views/docente/workshop-grading.js",
       "js/views/docente/creator.js",
       "js/views/docente/weights.js",

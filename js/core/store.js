@@ -143,10 +143,10 @@ const uiStore = {
     } catch {}
   },
 
-  panelVisibility(scope, profile) {
+  panelVisibility(scope, profile, showConfig=profile!=='compact') {
     const stored=this.prefs.authoringPanels;
     const value=stored?.version===1?stored.scopes?.[scope]?.[profile]:null;
-    return {editor:typeof value?.editor==='boolean'?value.editor:true,config:typeof value?.config==='boolean'?value.config:profile!=='compact'};
+    return {editor:typeof value?.editor==='boolean'?value.editor:true,config:typeof value?.config==='boolean'?value.config:showConfig};
   },
   savePanelVisibility(scope, profile, visible) {
     if(!scope||!['wide','compact'].includes(profile))return;

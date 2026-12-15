@@ -65,6 +65,7 @@
     const p=graph?.panels?.[i],family=defaults[p?.family]?p.family:'';
     return `<fieldset class="graph-card" data-key="${id}" ${i>=count?'hidden':''}><legend>Gráfica ${id}</legend>
      <label>Función ${UI.sel('graph'+id,Object.entries(formulas),family)}</label>
+     <div class="graph-formula" aria-live="polite"></div>
      <div class="graph-values">${controls(id,family,p?.parameters&&p.x&&p.y?p:undefined)}</div>
      <label>Descripción accesible<textarea name="graphAlt${id}" rows="2" maxlength="300" placeholder="Describe la forma y la escala sin dar la solución.">${esc(p?.altText||'')}</textarea></label></fieldset>`;
    }).join('')}</div>
@@ -86,6 +87,35 @@
    return {id,family,variable:d['var'+id]||'x',...(d['unit'+id]?{unit:d['unit'+id]}:{}),...(Object.keys(domain).length?{domain}:{}),parameters:group('parameters'),x:group('x'),y:group('y'),altText:(d['graphAlt'+id]||'').trim()};
   });
   return {version:2,panels};
+ }
+ // A teacher-facing readout of the inputs. Preview and validation remain authoritative on the API.
+ function describe(form){
+  if(form.elements.supportType?.value!=='FUNCTION_GRAPH')return;
+  const plus=n=>n<0?' − '+Math.abs(n):n?' + '+n:'';
+  for(const p of read(UI.formData(form)).panels){
+   const node=form.querySelector('[data-key="'+p.id+'"] .graph-formula');
+   if(!node)continue;
+   const {family,parameters={},domain={},variable:v}=p,{a,h,k,base,omega,phi}=parameters;
+   const validBase=base>0&&base!==1;
+   const includesZero=!(domain.min>0||domain.min===0&&domain.openMin||domain.max<0||domain.max===0&&domain.openMax);
+   let formula='',feature='';
+   if(Object.values(parameters).every(Number.isFinite)){
+    if(family==='EXPONENTIAL'&&validBase&&a!==0){
+     formula=`${a} · ${base}^(${v}${plus(-h)})${plus(k)}`;
+     const value=a*Math.pow(base,-h)+k;
+     const intercept=includesZero&&Number.isFinite(value)?'f(0) '+(value===number(value)?'= ':'≈ ')+number(value):'';
+     feature=[intercept,domain.min==null&&domain.max==null?'Asíntota y = '+k:''].filter(Boolean).join(' · ');
+    }
+    if(family==='QUADRATIC'&&a!==0){
+     formula=`${a}(${v}${plus(-h)})²${plus(k)}`;
+     if(domain.min==null&&domain.max==null)feature=`Vértice (${h}, ${k})`;
+    }
+    if(family==='LOG'&&validBase){formula=`log base ${base} de ${v}`;feature=v+' > 0'}
+    if(family==='SINE'&&a!==0&&omega!==0){formula=`${a} sen(${omega}${v}${plus(phi)})${plus(k)}`;feature='Radianes'}
+   }
+   const interval=domain.min!=null||domain.max!=null?` · ${domain.min==null||domain.openMin?'(':'['}${domain.min??'−∞'}, ${domain.max??'+∞'}${domain.max==null||domain.openMax?')':']'}`:'';
+   node.textContent=formula?`f(${v}) = ${formula}${feature?' · '+feature:''}${interval}${p.unit?' · '+p.unit:''}`:'Elige la función y completa sus parámetros.';
+  }
  }
  function update(form,target){
   const box=form.querySelector('.graph-builder');
@@ -113,6 +143,7 @@
    box.querySelector('[data-key="B"]').hidden=!second;
    box.querySelector('.graph-part').hidden=!second;
    if(target&&/^graph[AB]$/.test(target.name))target.closest('fieldset').querySelector('.graph-values').innerHTML=controls(target.name.slice(-1),target.value);
+   describe(form);
   }
  }
  async function preview(form,plan,language){
@@ -158,6 +189,7 @@
    if(!form.isConnected||before!==JSON.stringify(UI.formData(form)))return;
    const p=panel(suggestion);
    if(p)box.innerHTML=fields({panels:[p]});
+   describe(form);
    const note=document.createElement('p');note.className='callout info';
    note.textContent=suggestion.blocked||(suggestion.parameters?'Parámetros obtenidos del enunciado. Si cambias la fórmula, revisa el caso y la referencia.':p?'Familia reconocida. Confirma los parámetros de la curva.':'Elige una familia o solicita una propuesta.');box.prepend(note);
   }catch{UI.toast('No se pudo identificar la función. Selecciónala manualmente.','warn')}
@@ -194,5 +226,5 @@
   }
  }
  if(globalThis.customElements&&!customElements.get('daniela-graph'))customElements.define('daniela-graph',GraphPreview);
- UI.graph={valid,render,fields,read,update,preview,inline,suggest,sync};
+ UI.graph={valid,render,fields,read,describe,update,preview,inline,suggest,sync};
 })();

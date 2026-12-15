@@ -633,7 +633,7 @@ function pageBanner(){
  return `<div class="ctx-banner" id="ctx-banner">
   <div class="ctx-top">
    <div class="ctx-badge">${UI.i('compass',16)}<span>Ruta guiada · <b>${e(roleLabel)}</b></span></div>
-   <div class="ctx-steps">${steps.map(st=>{
+   <div class="ctx-steps" role="group" aria-label="Pasos del recorrido" tabindex="0">${steps.map(st=>{
     const on=st.k===key;
     const target=st.go||`${role}/${st.k}`;
     return `<a class="ctx-step ${on?'on':''}" data-go="${e(target)}">${e(st.l)}</a>`;

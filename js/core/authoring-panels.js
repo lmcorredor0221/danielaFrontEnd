@@ -20,7 +20,7 @@ function context(){
  return states[key];
 }
 function visibility(state,size){
- state.profiles[size]=App.store.ui.panelVisibility(state.scope,size);
+ state.profiles[size]=App.store.ui.panelVisibility(state.scope,size,false);
  return state.focused?{editor:state.focused==='editor',config:state.focused==='config'}:state.profiles[size];
 }
 function panel(root,id){return root.querySelector('#authoring-panel-'+id)}
@@ -128,8 +128,27 @@ App.authoringPanels={
   </div>`;
  },
  capture(){const root=document.querySelector('[data-authoring-workspace]'),state=context();if(root&&root.dataset.panelContext===state.key)remember(root,state)},
+ // UI.field emits adjacent label and control nodes. Associate only single
+ // fields in the authoring route, respecting explicit names and composite widgets.
+ labelFields(scope){
+  if(!scope||!document.querySelector('.d7'))return;
+  let next=0;
+  for(const label of scope.querySelectorAll('.field > label:not([for])')){
+   const control=label.nextElementSibling;
+   if(!control?.matches('select,textarea,input:not([type=hidden])')||
+      label.querySelector('input,select,textarea')||control.labels?.length)continue;
+   if(!control.id){
+    const prefix=scope.id==='overlay'?'cr-dialog-field-':'cr-panel-field-';
+    let id;
+    do{id=prefix+(++next)}while(document.getElementById(id));
+    control.id=id;
+   }
+   label.htmlFor=control.id;
+  }
+ },
  mount(){
   const root=document.querySelector('[data-authoring-workspace]');
+  App.authoringPanels.labelFields(document.querySelector('.d7'));
   if(observedRoot!==root){
    observer?.disconnect();if(resizeFrame)cancelAnimationFrame(resizeFrame);observedRoot=root;
    if(root){let lastWidth=root.clientWidth;observer=new ResizeObserver(()=>{

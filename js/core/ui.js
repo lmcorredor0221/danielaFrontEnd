@@ -160,7 +160,7 @@ window.UI={
  tag(t,k=''){return `<span class="tag ${k}">${t}</span>`},
  levelTag(n,pending){const L=LEVELS[n];return L?`<span class="tag ${L.k}" title="${e(L.n)}">${pending?'Propuesta IA · ':''}${L.s}</span>`:`<span class="tag gr">Sin evidencia</span>`},
  lvl(n,pending){return `<span class="lvl ${pending?'pend':''}" title="${n==null?'Sin evidencia':LEVELS[n].n}">${[0,1,2].map(i=>`<i class="${n!=null&&i<n?'f':''}"></i>`).join('')}</span>`},
- bar(p,k=''){return `<div class="bar ${k}" role="progressbar" aria-valuenow="${Math.round(p)}"><i style="width:${Math.max(0,Math.min(100,p))}%"></i></div>`},
+ bar(p,k='',name='Progreso'){return `<div class="bar ${k}" role="progressbar" aria-label="${e(name)}" aria-valuenow="${Math.round(p)}"><i style="width:${Math.max(0,Math.min(100,p))}%"></i></div>`},
  avatar(n,sm){return `<span class="avatar ${sm?'sm':''}" aria-hidden="true">${e(U.initials(n))}</span>`},
  card(title,body,o={}){return `<section class="card ${o.cls||''}">${title||o.actions?`<div class="chead">${title?`<h3>${title} <i class="hbadge" aria-hidden="true">ⓘ</i></h3>`:''}${o.sub?`<span class="sub">${o.sub}</span>`:''}<span class="sp"></span>${o.actions||''}</div>`:''}${o.bodyClass?`<div class="${o.bodyClass}">${body}</div>`:body}</section>`},
  kpi(label,value,o={}){return `<div class="card kpi"><div class="l">${label} <i class="hbadge" aria-hidden="true">ⓘ</i></div><div class="v">${value}</div>${o.delta?`<div class="d ${o.up===false?'down':'up'}">${o.delta}</div>`:''}${o.foot?`<small>${o.foot}</small>`:''}</div>`},
@@ -203,10 +203,14 @@ window.UI={
    <header><h3>${m.titleHtml?U.raw(m.titleHtml):m.title}</h3>${U.raw(UI.btn('', 'modalClose',{kind:'ghost',icon:'x',title:'Cerrar','aria-label':'Cerrar diálogo',disabled:!!m.submitting}))}</header>
    <div class="mb">${U.raw(m.body||'')}</div>${U.raw(m.confirmation?`<div class="callout err" data-modal-submit-error role="alert" aria-live="assertive" tabindex="-1" ${m.submitError?'':'hidden'}>${e(m.submitError||'')}</div>`:'')}
    <footer>${U.raw(m.cancel===false?'':UI.btn(m.cancelLabel||'Cancelar','modalClose',{kind:'sec',disabled:!!m.submitting}))}${U.raw(m.submit?UI.btn(m.submitting?(m.submittingLabel||'Procesando…'):m.submit,'',{type:'submit',kind:'pri',disabled:!!m.submitDisabled||!!m.submitting}):'')}</footer></form></div>`;
+  App.authoringPanels?.labelFields?.(ov);
   const dialog=ov.querySelector('[role="dialog"]'),f=ov.querySelector('input:not([type=hidden]),select,textarea,button:not([disabled])');if(f&&!m.noFocus)f.focus();restoreModalState(m,dialog);
  },
  confirm(msg,fn,o={}){const parent=App.ui.modal;if(parent)captureModalState(parent);const modal={title:o.title||'Confirmar',body:U.html`<p>${msg}</p>`,submit:o.ok||'Confirmar',danger:o.danger,confirmation:true,...(parent?{returnModal:parent,returnFocus:document.activeElement}:{}),onSubmit:(...args)=>fn(...args)};UI.modal(modal);return modal},
- toast(msg,k='ok'){const t=document.createElement('div');t.className='toast '+k;t.setAttribute('role',k==='err'||k==='warn'?'alert':'status');t.setAttribute('aria-live',k==='err'||k==='warn'?'assertive':'polite');t.innerHTML=U.html`${U.raw(UI.i(k==='err'||k==='warn'?'alert':'check',16))}<span>${msg}</span>`;document.getElementById('toasts').appendChild(t);setTimeout(()=>t.remove(),k==='warn'?6500:4200)},
+ toast(msg,k='ok'){const t=document.createElement('div');t.className='toast '+k;t.setAttribute('role',k==='err'||k==='warn'?'alert':'status');t.setAttribute('aria-live',k==='err'||k==='warn'?'assertive':'polite');t.innerHTML=U.html`${U.raw(UI.i(k==='err'||k==='warn'?'alert':'check',16))}<span>${msg}</span>`;const tray=document.getElementById('toasts');
+  // Superseded success messages should not cover the current publication decision.
+  if(document.querySelector('.d7'))tray.querySelectorAll('.toast.ok').forEach(previous=>previous.remove());
+  tray.appendChild(t);setTimeout(()=>t.remove(),k==='warn'?6500:4200)},
  formData(form){const o={};new FormData(form).forEach((v,k)=>{if(Object.prototype.hasOwnProperty.call(o,k))o[k]=Array.isArray(o[k])?[...o[k],v]:[o[k],v];else o[k]=v});form.querySelectorAll('select[multiple]').forEach(select=>{o[select.name]=[...select.selectedOptions].map(option=>option.value)});form.querySelectorAll('input[type=checkbox]').forEach(c=>{o[c.name]=c.checked});return o}
 };
 })();
