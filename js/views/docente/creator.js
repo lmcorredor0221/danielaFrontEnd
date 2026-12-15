@@ -823,6 +823,7 @@ App.act('crInspectGenerationHistoryOperation',async el=>{
   if(!operation||!creatorContextIsCurrent(owner)||CR()?.draftId!==operation.draftId)return;
   UI.close(true);
   if(operation.progress?.candidateDisposition?.decision==='DISCARDED')showDiscardedCandidateHistory(operation);
+  else if(isDocumentImportOperation(operation)&&operation.status==='COMPLETED'&&Number(operation.baseRevision)===Number(CR().revision))await showDocumentImportOperation(operation);
   else if(operation.status==='COMPLETED'&&Number(operation.baseRevision)===Number(CR().revision))showCandidateReviewModal(operation);
   else rememberGenerationFailure({...operation,progress:{...operation.progress,historyReadOnly:true}});
   App.refresh();
@@ -971,9 +972,10 @@ async function recoverLatestAuthoringOperation(draftId){
    App.mutate(state=>{state.creator.pendingOperation=null;state.creator.pendingGenerationOperationId=null},true);
   }else if(operation.status==='COMPLETED'&&Number(operation.baseRevision)===Number(CR().revision)){
    try{sessionStorage.removeItem(`authoring-generation:${draftId}`)}catch{}
-   App.mutate(state=>{state.creator.pendingOperation=operation;state.creator.pendingGenerationOperationId=null},true);
+   App.mutate(state=>{state.creator.pendingOperation=isDocumentImportOperation(operation)?null:operation;state.creator.pendingGenerationOperationId=null},true);
    if(App.ui.modal?.title==='Daniela está procesando tu taller')UI.close(true);
-   showCandidateReviewModal(operation);
+   if(isDocumentImportOperation(operation))await showDocumentImportOperation(operation);
+   else showCandidateReviewModal(operation);
   }else if(operation.status==='FAILED'||operation.status==='CANCELLED'||(operation.status==='COMPLETED'&&Number(operation.baseRevision)!==Number(CR().revision))){
    try{sessionStorage.removeItem(`authoring-generation:${draftId}`)}catch{}
    if(App.ui.modal?.title==='Daniela está procesando tu taller')UI.close(true);
@@ -3738,6 +3740,17 @@ App.act('crToggleSrc',el=>App.mutate(s=>{
  const id=el.dataset.id,i=cfg.knowledgeSourceIds.indexOf(id);
  i>=0?cfg.knowledgeSourceIds.splice(i,1):cfg.knowledgeSourceIds.push(id);
 }));
+function isDocumentImportOperation(operation){
+ return operation?.progress?.kind==='DOCUMENT_IMPORT'||String(operation?.id||'').startsWith('aop_doc_');
+}
+async function showDocumentImportOperation(operation){
+ const draftId=CR()?.draftId,revision=Number(CR()?.revision);
+ if(!operation?.candidate||operation.draftId!==draftId||Number(operation.baseRevision)!==revision)return;
+ await loadWorkshopSources(true,draftId);
+ if(CR()?.draftId!==draftId||Number(CR()?.revision)!==revision)return;
+ const parsed=U.clone(operation.candidate),fileName=operation.progress?.fileName||parsed.provenance?.fileName||'Documento';
+ applyParsedCurriculum(parsed,fileName,{extractionMethod:operation.progress?.extractionMethod||'HEURISTIC'});
+}
 function applyParsedCurriculum(parsed,fileName,analysis={},accepted=null){
  const sub=sectionSubject(),comps=S().competencies.filter(x=>x.subjectId===sub);
  const original=CR(),sourceIds=[...new Set([...(original.cfg.knowledgeSourceIds||[]),...(parsed.knowledgeSourceIds||[])])];
