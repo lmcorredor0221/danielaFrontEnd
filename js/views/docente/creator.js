@@ -3840,6 +3840,7 @@ function applyParsedCurriculum(parsed,fileName,analysis={},accepted=null){
  });
  App.ui.f.crDirty=true;App.store.save();
 }
+let pendingCurriculumUpload=null;
 async function handleCurriculumFile(file){
  if(!file)return;
  const name=file.name||'guia.pdf';
@@ -3859,11 +3860,16 @@ async function handleCurriculumFile(file){
   const comps=S().competencies.filter(x=>x.subjectId===subjectId).map(x=>({id:x.id,name:x.name}));
   if(App.api&&typeof App.api.post==='function'){
    try{
-   setCreatorActionProgress('DOCUMENT_UPLOAD','Subiendo el archivo y asociándolo al borrador…','Daniela está analizando el documento',{refresh:false});
-   const form=new FormData();form.append('file',file,file.name);
-   const uploaded=await App.api.post('/api/v1/files/upload',form,{timeout:120000});
-   const fileId=uploaded?.file?.id;if(!fileId)throw new Error('El servidor no confirmó el archivo subido.');
-   setCreatorActionProgress('DOCUMENT_ANALYSIS','Extrayendo contenido y preparando campos para revisión…','Daniela está estructurando el taller',{refresh:false});
+   const uploadKey=[importContext.draftId,importContext.revision,name,file.size,file.lastModified].join(':');
+   let fileId=pendingCurriculumUpload?.key===uploadKey?pendingCurriculumUpload.fileId:null;
+   if(!fileId){
+    setCreatorActionProgress('DOCUMENT_UPLOAD','Subiendo el archivo y asociándolo al borrador…','Daniela está analizando el documento',{refresh:false});
+    const form=new FormData();form.append('file',file,file.name);
+    const uploaded=await App.api.post('/api/v1/files/upload',form,{timeout:120000});
+    fileId=uploaded?.file?.id;if(!fileId)throw new Error('El servidor no confirmó el archivo subido.');
+    pendingCurriculumUpload={key:uploadKey,fileId};
+   }
+   setCreatorActionProgress('DOCUMENT_ANALYSIS','Leyendo el documento por secciones y preparando campos para revisión…','Daniela está estructurando el taller',{refresh:false});
    const d=await App.api.post('/api/v1/authoring/parse-document',{
     purpose:'workshop',fileId,fileName:name,
     subjectId,
@@ -3871,7 +3877,7 @@ async function handleCurriculumFile(file){
     competencies:comps,
     knowledgeMode:initial.cfg.knowledgeMode||'HYBRID',language:apiConfigFromEditor(initial.cfg).language||S()?.brand?.workshopLang||S()?.brand?.defaultWorkshopLang||'es',persistChunks:true,
     draftId:importContext.draftId,baseRevision:importContext.revision
-   },{timeout:180000});
+   },{timeout:600000});
     if(!d||!d.success||!d.config)throw new Error((d&&d.error)||'Formato no admitido o documento ilegible');
     const text=String(d.markdownText||'').trim();
     if(text.length<20)throw new Error('El documento no contiene texto suficiente para vincular una fuente verificable.');
@@ -3894,11 +3900,12 @@ async function handleCurriculumFile(file){
      knowledgeSourceIds:[...new Set([...sameSubjectSources,sourceId])]
     };
     delete parsed.documentChunks;
+    pendingCurriculumUpload=null;
     App.ui.typing=null;
     applyParsedCurriculum(parsed,name,{extractionMethod:d.extractionMethod,warnings:d.warnings,operationId:d.operationId});
     clearCreatorActionProgress();App.refresh();
     UI.toast(d.extractionMethod==='LLM'?`Propuesta generada con IA desde ${name}; revisa los campos inferidos.`:`Se preparó una propuesta local desde ${name}; revisa los campos inferidos.`,'warn');
-   }catch(err){App.ui.typing=null;clearCreatorActionProgress();App.refresh();UI.toast(err.message||'No fue posible procesar y guardar el documento.','err')}
+   }catch(err){App.ui.typing=null;clearCreatorActionProgress();App.refresh();UI.toast(`${err.message||'No fue posible procesar el documento.'} Selecciona el mismo archivo para continuar desde las secciones guardadas.`,'err')}
    return;
   }
   App.ui.typing=null;clearCreatorActionProgress();App.refresh();UI.toast('El servicio de documentos no está disponible.','err');
