@@ -802,3 +802,27 @@
  #app.role-docente:not(.side-collapsed,.focus-mode) .d7 .d7-reading-progress[data-stage]{left:calc(50% + 124px)}
  #stage:has(#app.role-docente:not(.side-collapsed,.focus-mode) .d7) #overlay .ov:has(.d7-denied){padding-left:264px}
 }
+
+/* Workshop continuity · editor and generation preparation */
+.cr-continuity{box-sizing:border-box;margin:12px 0 20px;padding:clamp(14px,2vw,24px);border:1px solid #d8dfef;border-radius:16px;background:#fff;color:#192445;box-shadow:0 4px 14px #18377408;overflow-wrap:anywhere;font-size:14px;line-height:1.5}
+.cr-continuity.cr-later{padding:6px 10px}
+.cr-continuity .cr-notice-head,.cr-continuity .cr-chips{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.cr-continuity .cr-notice-head{align-items:flex-start;justify-content:space-between}
+.cr-continuity h3{margin:4px 0 0;font-size:clamp(17px,1.6vw,21px);letter-spacing:-.02em;line-height:1.3}
+.cr-continuity .cr-kicker{font-weight:700;color:#86500b;font-size:13px}
+.cr-continuity p{margin:6px 0;color:#425372}
+.cr-continuity .cr-chips{margin:12px 0 6px}
+.cr-continuity .cr-chips span{padding:4px 10px;border-radius:20px;background:#fff4dc;color:#784302;font-size:13px;font-weight:600}
+.cr-continuity .cr-chips span:first-child:not(:only-child){background:#e5f6ef;color:#165c46}
+.cr-continuity summary{cursor:pointer;color:#284489;font-weight:600;padding:6px 0}
+.cr-continuity>.cr-technical{border-top:1px solid #e4e8f0;margin-top:12px;padding-top:6px}
+.cr-continuity>.cr-technical>summary,.cr-continuity>small{color:#52627e;font-size:13px}
+.cr-continuity .btn{white-space:normal;min-height:36px;max-width:100%;height:auto}
+.cr-continuity>details{max-width:100%;overflow-x:auto}
+.cr-continuity :focus-visible{outline:3px solid #466fea;outline-offset:2px}
+@media(max-width:540px){.cr-continuity .cr-chips button{flex:1 1 100%;min-height:44px}.cr-continuity .cr-notice-head{gap:4px}}
+
+.cr-continuity :is(.cr-notice-head,.cr-chips) .btn:not(.btn-pri),
+.cr-continuity.cr-later .btn{background:white;color:#284489;border:1px solid #c7d1e5;box-shadow:none}
+.cr-continuity .cr-notice-head .btn.btn-ghost{border-color:transparent;text-decoration:underline;text-underline-offset:3px}
+.cr-continuity :is(.cr-notice-head,.cr-chips) .btn:not(.btn-pri):hover,.cr-continuity.cr-later .btn:hover{background:#edf3ff}

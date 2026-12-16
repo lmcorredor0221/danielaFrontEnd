@@ -55,7 +55,9 @@ function rememberSavedCreatorDraft(candidate,saved){
 function newCreatorWorkspace(sectionId=null){
  return {workspaceId:creatorWorkspaceId(),step:'proposal',qi:0,log:[],cfg:{creationMode:'MANUAL',evalMode:'Híbrida',minConfidence:75,lang:S()?.brand?.workshopLang||'es'},title:'',sectionId,workshopId:null,sandbox:null,previewError:null,previewSession:null,done:null};
 }
+let confirmedDraftBase=null;
 function clearCreatorUiContext(){
+ confirmedDraftBase=null;
  if(activeReading){clearTimeout(activeReading.timer);activeReading=null;if(App.ui.typing==='pdf')App.ui.typing=null}
  const flags=App.ui?.f;if(!flags)return;
  for(const key of Object.keys(flags))if(key.startsWith('cr')||key.startsWith('authoringGeneration'))delete flags[key];
@@ -386,7 +388,7 @@ function generationFailureSummary(code,stage){
   AUTHORING_REVIEW_DECISION_REQUIRED:'La preparación requiere aclarar el objetivo o regenerar la pregunta. La publicación sigue pendiente.',
   AI_PROVIDER_CONFIG_CHANGED:'Cambió la configuración del proveedor mientras la operación esperaba. Las etapas guardadas no se mezclarán con la nueva configuración.',
   AUTHORING_STAGE_SCHEMA_INVALID:'La respuesta recibida no cumplió el formato requerido para esta etapa.',
-  AUTHORING_PROMPT_CONTEXT_EXCEEDED:'El prompt superó el techo local estimado antes del despacho. No se reservó consumo de IA; reduce el contexto o solicita una fase/pregunta específica.',
+  AUTHORING_PROMPT_CONTEXT_EXCEEDED:'El material era demasiado extenso para revisarlo de una vez. Puedes continuar por partes.',
   AUTHORING_PEDAGOGICAL_REPAIR_EXHAUSTED:'La propuesta no superó la revisión pedagógica dentro del límite de corrección.',
   AI_OUTPUT_TRUNCATED:'El proveedor superó el límite de salida. Se conserva el diagnóstico; una salida incompleta no se aplica.',
   QUOTA_EXCEEDED:'La cuota disponible no permitió completar esta solicitud.',
@@ -396,6 +398,7 @@ function generationFailureSummary(code,stage){
 }
 function generationProgressMessage(progress={},stage=''){
  const currentStage=String(stage||progress.stage||''),summary=progress.executionSummary;
+ if(progress.unitGroup==='RELATIONS'&&currentStage==='COHERENCE_REVIEW')return 'Daniela está revisando las conexiones entre preguntas.';
  const callCount=Number(summary?.calls?.used),repairCount=Number(summary?.corrections?.used);
  const calls=Number.isFinite(callCount)?callCount:0,repairs=Number.isFinite(repairCount)?repairCount:0;
  const counters=summary?[`${calls} ${calls===1?'llamada ejecutada':'llamadas ejecutadas'}`,`${repairs} ${repairs===1?'corrección realizada':'correcciones realizadas'}`].join(' · '):'';
@@ -439,6 +442,7 @@ function rememberGenerationFailure(operation){
   reviewDisposition:progress.reviewDisposition||null,retryReviewAvailable:Boolean(progress.retryReviewAvailable),
   questionRecovery:progress.questionRecovery||null,designEditing:progress.designEditing||null,humanEscalation:progress.humanEscalation||null,humanDecisions:progress.humanDecisions||[],designRecovery:progress.designRecovery||null,executionSummary:progress.executionSummary||null,componentActions:progress.componentActions||[],reconciliationRequired:Boolean(progress.reconciliationRequired),
   authoringState:progress.authoringState||null,contentValidity:progress.contentValidity||null,reviewValidity:progress.reviewValidity||null,teacherDecision:progress.teacherDecision||null,
+  relationRecovery:progress.relationRecovery||null,
   actionAvailability:progress.actionAvailability||null,promptDiagnostics:progress.promptDiagnostics||null,manualReviewArtifact:progress.manualReviewArtifact||null,manualArtifactEdited:Boolean(progress.manualArtifactEdited),
   manualArtifactRemoved:Boolean(progress.manualArtifactRemoved),manualArtifactEdit:progress.manualArtifactEdit||null,previousManualReview:progress.previousManualReview||null,
   manualReview:progress.manualReview||null,
@@ -455,6 +459,7 @@ function rememberGenerationFailure(operation){
   ...(progress.actionAvailability?.incorporateRecoveredPhaseQuestions?{incorporateRecoveredPhaseQuestions:true}:{})}:{};diagnostic.decisionRequired=false;
   if(diagnostic.questionRecovery)diagnostic.questionRecovery={...diagnostic.questionRecovery,canCorrect:false,canIncorporate:historicalAdoptionAvailable};
   if(diagnostic.designRecovery)diagnostic.designRecovery={...diagnostic.designRecovery,canRetry:false};}
+ diagnostic.postponed=isPostponed(CR(),diagnostic);
  App.mutate(state=>{state.creator.generationDiagnostic=diagnostic},true);
  refreshGenerationDiagnostic();
 }
@@ -851,6 +856,43 @@ App.act('crInspectGenerationHistoryOperation',async el=>{
  }catch(error){UI.toast(error.message||'No se pudo abrir la operación guardada.','warn')}
 });
 
+// Only a display preference. All proposal contents stay on the server.
+function bookmarkKey(c){return JSON.stringify(['cr-position',creatorContextKey(c),c.revision])}
+function bookmarkQuestion(c,item){
+ if(!c?.draftId||!item?.id)return;
+ try{sessionStorage.setItem(bookmarkKey(c),String(item.id))}catch{}
+}
+function restoreQuestion(c){
+ if(c.step!=='proposal'||!c.draftId)return;
+ let id;try{id=sessionStorage.getItem(bookmarkKey(c))}catch{return}
+ if(!id)return;
+ for(const [pi,phase] of (c.cfg.phases||[]).entries()){
+  const item=phase.items?.find(x=>x.id===id);if(!item)continue;
+  focusItem(item);
+  const key=authoringPhaseUiKey(phase,pi);
+  if(!App.authoringPanels.phaseExpanded(key))App.authoringPanels.togglePhase(key);
+  return;
+ }
+}
+function postponeKey(c,d){
+ return JSON.stringify(['cr-pending',creatorContextKey(c),d.baseRevision,d.operationId]);
+}
+function isPostponed(c,d){
+ if(!d.operationId)return false;
+ try{return sessionStorage.getItem(postponeKey(c,d))==='1'}catch{return false}
+}
+function continuityView(c,d){
+ const review=d.relationRecovery;
+ const global=!!review||(d.stage==='COHERENCE_REVIEW'&&d.promptDiagnostics?.latest?.unitGroup==='RELATIONS'&&d.errorCode==='AUTHORING_PROMPT_CONTEXT_EXCEEDED');
+ const verified=Number.isInteger(review?.verified)&&review.verified>=0&&review.verified<=review.total&&review.total>0?review.verified:null;
+ const title=global?(d.resuming?'Revisando las conexiones entre preguntas':'Falta comprobar cómo se conectan las preguntas'):
+  d.status==='CANCELLED'?'Intento cancelado · evidencia conservada':d.resuming?'Retomando el trabajo guardado':d.designRecovery?'Revisa el diseño del taller':'El intento anterior de generación necesita atención';
+ const description=global?(verified>0?'Puedes consultar las preguntas revisadas. Siguen separadas de tu borrador.':'La revisión abarca el taller completo. Puedes continuar con tu borrador.'):
+  d.designRecovery?'La generación se detuvo durante el diseño, antes de redactar las preguntas.':generationFailureSummary(d.errorCode,d.stage);
+ return {title,description,global,verified,total:review?.total,
+  questions:Array.isArray(review?.questions)?review.questions.filter(x=>x?.question):[],
+  canReview:!!(review?.available&&d.resumeAvailable&&d.status==='FAILED'&&d.operationId&&c.draftId&&Number(d.baseRevision)===Number(c.revision))};
+}
 function generationDiagnosticPanel(c){
  const d=c.generationDiagnostic;if(!d)return '';
  const artifact=d.artifactState==='CANDIDATE_SAVED'?'Hay un candidato guardado, pero esta operación no lo marcó como listo para aplicar.':
@@ -874,18 +916,25 @@ function generationDiagnosticPanel(c){
   const selected=[...fields.slice(0,3),...fields.filter(field=>String(field.name||'').startsWith('citationRules.'))];
   return [...new Map(selected.map(field=>[field.name,field])).values()].slice(0,8)
    .map(field=>`${e(field.name)}: ${Number(field.characters).toLocaleString('es-CO')} caracteres`).join(' · ');};
- const promptDiagnosticsDisclosure=promptEntries.length?`<details data-testid="authoring-prompt-diagnostics" style="margin:8px 0"><summary>Ver tamaño y composición de los prompts guardados</summary><div class="callout info" style="margin-top:8px"><small>Son estimaciones locales por caracteres/2, no tokens facturados ni el límite de contexto del proveedor. El adaptador no informa aquí la ventana máxima del modelo; límite aplicado: ${promptMetric?.inputLimitBasis==='LOCAL_OUTPUT_MULTIPLIER'?`salida × ${Number(promptMetric.inputLimitMultiplier)||10}`:'configuración local'}.</small>${promptEntries.map(metric=>`<p><b>${e(metric.stage)}</b>${metric.unitGroup?` · grupo ${e(metric.unitGroup)}`:''} · entrada estimada ${Number(metric.estimatedInputTokens).toLocaleString('es-CO')} / techo local ${Number(metric.inputTokenLimit).toLocaleString('es-CO')} · salida ${Number(metric.outputTokenLimit).toLocaleString('es-CO')} · ${e(metric.provider||'proveedor')} / ${e(metric.model||'modelo')}<br>${promptSectionsText(metric)||'Sin desglose de secciones disponible.'}</p>`).join('')}</div></details>`:'';
- return `<section class="card" role="alert" data-testid="authoring-generation-diagnostic" style="border:1px solid #f2cf84;background:#fffbeb;margin:10px 0">
-  <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><b>${d.status==='CANCELLED'?'Intento cancelado · evidencia conservada':'El intento anterior de generación necesita atención'}</b><span class="tag warn">${e(d.stage||'FAILED')}</span><span class="sp"></span><button class="btn btn-sm btn-ghost" data-act="crDismissGenerationDiagnostic" aria-label="Ocultar diagnóstico">Ocultar</button></div>
-  ${d.resuming?`<div class="callout info" role="status" aria-live="polite" aria-busy="true"><span class="authoring-generation-spinner" aria-hidden="true"></span>Daniela está reanudando desde los checkpoints compatibles${d.currentStage?`: ${e(generationStageName(d.currentStage))}`:'.'}</div>`:''}
+ const promptDiagnosticsDisclosure=promptEntries.length?`<details data-testid="authoring-prompt-diagnostics" style="margin:8px 0"><summary>Ver tamaño y composición de los prompts guardados</summary><div class="callout info" style="margin-top:8px"><small>Son estimaciones locales por caracteres/2, no tokens facturados ni el límite de contexto del proveedor. Límite aplicado: ${promptMetric?.inputLimitBasis==='LOCAL_OUTPUT_MULTIPLIER'?`salida × ${Number(promptMetric.inputLimitMultiplier)||10}`:'configuración local'}.</small>${promptEntries.map(metric=>`<p><b>${e(metric.stage)}</b>${metric.unitGroup?` · grupo ${e(metric.unitGroup)}`:''} · entrada estimada ${Number(metric.estimatedInputTokens).toLocaleString('es-CO')} / techo local ${Number(metric.inputTokenLimit).toLocaleString('es-CO')} · salida ${Number(metric.outputTokenLimit).toLocaleString('es-CO')} · ${e(metric.provider||'proveedor')} / ${e(metric.model||'modelo')}<br>${promptSectionsText(metric)||'Sin desglose de secciones disponible.'}</p>`).join('')}</div></details>`:'';
+ const view=continuityView(c,d);
+ if(d.postponed&&!d.resuming)return `<div class="cr-continuity cr-later" data-testid="authoring-generation-diagnostic"><button class="btn btn-sm" data-act="crRestoreDiagnostic">Pendientes (1) · ${e(view.title)}</button></div>`;
+ return `<section class="cr-continuity" data-testid="authoring-generation-diagnostic" aria-labelledby="cr-next-action">
+  <div class="cr-notice-head"><div><div class="cr-kicker">${d.historyReadOnly?'En el historial':d.resuming?'En curso':d.status==='CANCELLED'?'Cancelado':'Revisión pendiente'}</div>
+   <h3 id="cr-next-action" tabindex="-1">${e(view.title)}</h3></div>
+   ${!d.resuming?'<button type="button" class="btn btn-sm btn-ghost" data-act="crDismissGenerationDiagnostic" title="Ocultar diagnóstico">Posponer</button>':''}</div>
+  <p role="status">${e(view.description)}</p>
+  ${view.global?`<div class="cr-chips" data-testid="authoring-relations-progress">${view.verified!=null?`<span>${view.verified} de ${view.total} revisadas individualmente</span>`:''}<span>Revisión conjunta ${d.resuming?'en curso':'pendiente'}</span></div>`:unitProgress}
+  ${view.questions.length?`<details data-testid="authoring-question-previews"><summary>Ver preguntas revisadas (${view.questions.length})</summary><ol>${view.questions.map((x,index)=>`<li><small>Fase ${Number(x.phaseIndex)+1} · Pregunta ${Number(x.itemIndex)+1}</small><p>${e(x.question)}</p>${d.historyReadOnly||d.resuming?'':`<button type="button" class="btn btn-sm btn-sec" data-act="crUseVerifiedStem" data-at="${index}">Usar enunciado en una pregunta nueva</button>`}</li>`).join('')}</ol></details>`:''}
+  ${view.global&&!d.historyReadOnly&&!d.resuming?`<div class="cr-chips">
+   ${view.canReview?`<button type="button" class="btn btn-sm btn-pri" data-act="crResumeGeneration" data-operation-id="${e(d.operationId)}">Revisar con Daniela</button>`:''}
+   <button type="button" class="btn btn-sm" data-act="crContinueWorkshop">Seguir editando</button>
+   <button type="button" class="btn btn-sm" data-act="crContinuityChat">Preguntar a Daniela</button></div>
+   ${view.canReview?'<small>Usa IA para revisar las relaciones y, si corresponde, preparar la bienvenida. Podrás revisar el resultado antes de aplicarlo.</small>':'<small>La revisión automática requiere una versión compatible. Puedes continuar a mano.</small>'}`:''}
+  ${d.pollLost?'<button type="button" class="btn btn-sec" data-act="crCheckRecovery">Consultar estado</button>':d.resuming?'<div role="status"><span class="authoring-generation-spinner" aria-hidden="true"></span> Verificando los avances guardados…</div>':''}
   ${d.currentProgressMessage?`<div class="callout info" data-testid="authoring-generation-live-progress" role="status">${e(d.currentProgressMessage)}</div>`:''}
-  <p style="margin:8px 0">${e(d.designRecovery?'La generación se detuvo durante el diseño, antes de redactar las preguntas.':generationFailureSummary(d.errorCode,d.stage))}</p><small>${e(artifact)} El sistema no aplica candidatos incompletos.</small>
   ${disposition}
-  ${promptSizeDiagnostic}
-  ${promptDiagnosticsDisclosure}
   ${manualReviewPanel(d)}
-  ${unitProgress}
-  ${executionSummaryPanel(d.executionSummary,d.componentActions)}
   ${d.historyReadOnly?`<p class="callout info" data-testid="authoring-history-read-only">Operación de historial: revisión fuente ${Number(d.sourceRevision)||'desconocida'} · borrador actual ${Number(d.currentRevision)||'desconocida'}. No se puede reanudar ni regenerar desde aquí. Si la pregunta recuperada es íntegra y compatible, puedes pedir su incorporación explícita; la mezcla comprobará los cambios y bloqueará los conflictos.</p>`:''}
   ${recoverableInventoryPanel(d)}
   ${d.reconciliationRequired?'<p class="callout warn" data-testid="authoring-consumption-unconfirmed">Hay consumo pendiente de confirmar. La reanudación permanece bloqueada hasta conciliar la llamada registrada; no repitas Generar para resolverlo.</p>':''}
@@ -894,37 +943,83 @@ function generationDiagnosticPanel(c){
   ${designRecoveryPanel(d)}
   ${recoveryArtifact}
   ${d.errorCode==='QUOTA_EXCEEDED'&&d.detailMessage?`<p data-testid="authoring-quota-detail">${e(d.detailMessage)}</p><small>Este diagnóstico corresponde al intento registrado. Si la cuota se amplió después, prepara un nuevo intento.</small>`:''}
-  <details style="margin-top:8px"><summary>Ver diagnóstico y etapas guardadas</summary><div style="margin-top:6px"><p><b>Etapa:</b> ${e(generationStageName(d.stage))}<br><b>Código:</b> ${e(d.errorCode||'GENERATION_REQUEST_UNCONFIRMED')}<br><b>Proveedor/modelo registrado:</b> ${e(d.model||'No disponible')}<br><b>Operación:</b> ${e(d.operationId||'No confirmada')}</p>${issues}</div></details>
   ${d.historyReadOnly?'':d.designRecovery?'':recovery}
   ${!d.historyReadOnly&&d.status==='PENDING'?`<button type="button" class="btn btn-sm" data-act="crStopFailedGeneration" data-operation-id="${e(d.operationId)}" data-testid="authoring-cancel-operation">Cancelar generación y conservar avances</button>`:''}
-  ${canResume?`<div class="row" style="margin-top:10px"><button class="btn btn-sm btn-pri" data-act="crResumeGeneration" data-operation-id="${e(d.operationId)}" ${d.retryReviewAvailable?'data-testid="authoring-review-retry"':''}>${d.retryReviewAvailable?'Reintentar revisión de la pregunta':'Reanudar etapas compatibles'}</button><small class="mut">${d.retryReviewAvailable?'Se conserva la pregunta y su evaluación; solo se solicita nuevamente un informe de revisión válido.':'Conserva el mismo trabajo; se volverán a generar solo etapas que no puedan reutilizarse.'}</small></div>`:''}
+  ${!view.global&&canResume?`<div class="row" style="margin-top:10px"><button class="btn btn-sm btn-pri" data-act="crResumeGeneration" data-operation-id="${e(d.operationId)}" ${d.retryReviewAvailable?'data-testid="authoring-review-retry"':''}>${d.retryReviewAvailable?'Reintentar revisión de la pregunta':'Reanudar etapas compatibles'}</button><small class="mut">${d.retryReviewAvailable?'Se conserva la pregunta y su evaluación; solo se solicita nuevamente un informe de revisión válido.':'Conserva el mismo trabajo; se volverán a generar solo etapas que no puedan reutilizarse.'}</small></div>`:''}
   ${!canResume&&d.errorCode==='QUOTA_EXCEEDED'&&(!d.scope||d.scope==='FULL')?`<div class="row" style="margin-top:10px"><button type="button" class="btn btn-sm btn-pri" data-act="crOpenAiModal" data-scope="FULL">Preparar un nuevo intento</button><small>Revisa la selección y pulsa Generar cuando esté lista.</small></div>`:''}
+  <details class="cr-technical" data-testid="authoring-technical-details"><summary>Ver diagnóstico y etapas guardadas</summary>
+  <small>El intento anterior · ${e(artifact)} ${e(d.stage||'FAILED')}</small>
+  ${promptSizeDiagnostic}
+  ${promptDiagnosticsDisclosure}
+  ${executionSummaryPanel(d.executionSummary,d.componentActions)}
+  <div style="margin-top:6px"><p><b>Etapa:</b> ${e(generationStageName(d.stage))}<br><b>Código:</b> ${e(d.errorCode||'GENERATION_REQUEST_UNCONFIRMED')}<br><b>Proveedor/modelo registrado:</b> ${e(d.model||'No disponible')}<br><b>Operación:</b> ${e(d.operationId||'No confirmada')}</p>${issues}</div></details>
  </section>`;
 }
 
-App.act('crDismissGenerationDiagnostic',()=>App.mutate(state=>{state.creator.generationDiagnostic=null},true));
+function setDiagnosticLater(later){
+ const c=CR(),d=c.generationDiagnostic;if(!d||d.resuming)return;
+ if(d.operationId)try{
+  const key=postponeKey(c,d);
+  if(later)sessionStorage.setItem(key,'1');else sessionStorage.removeItem(key);
+ }catch{/* Fall back to the current workspace only. */}
+ App.mutate(state=>{state.creator.generationDiagnostic.postponed=later},true);
+ refreshGenerationDiagnostic();
+ document.querySelector(later?'[data-act="crRestoreDiagnostic"]':'#cr-next-action')?.focus();
+}
+App.act('crDismissGenerationDiagnostic',()=>setDiagnosticLater(true));
+App.act('crRestoreDiagnostic',()=>setDiagnosticLater(false));
+function keepWorking(chat){
+ const prep=App.ui.f.aiPreparation;
+ if(prep?.open){captureAiPreparation(authoringPrepForm());prep.open=false}
+ if(chat&&!App.ui.f.crInput)App.ui.f.crInput='Ayúdame a revisar cómo se conectan las preguntas del taller y qué debo comprobar antes de publicarlo.';
+ setDiagnosticLater(true);
+ App.acts.crStep({dataset:{k:chat?'chat':'proposal'}});
+ if(chat)document.getElementById('cr-in')?.focus();
+ else document.querySelector('.d7-index [aria-current="true"],.d7-index [data-act="crLocate"],[data-act="crFirstQuestion"]')?.focus();
+}
+App.act('crContinueWorkshop',()=>keepWorking(false));
+App.act('crContinuityChat',()=>keepWorking(true));
 async function followQuestionRecovery(operation,diagnostic){
   const owner=captureCreatorContext();
-  if(!creatorContextIsCurrent(owner))return;
+  if(!creatorContextIsCurrent(owner)||operation.draftId!==CR().draftId||operation.id!==diagnostic.operationId)return;
   App.mutate(state=>{state.creator.pendingGenerationOperationId=operation.id;state.creator.generationDiagnostic={...diagnostic,status:operation.status,resuming:true}},true);
   refreshGenerationDiagnostic();
   while(operation.status==='PENDING'){
    await new Promise(resolve=>setTimeout(resolve,1800));
    operation=(await App.api.get(`/api/v1/authoring/operations/${encodeURIComponent(operation.id)}`,{timeout:45000})).operation;
-   if(!creatorContextIsCurrent(owner))return;
+   if(!creatorContextIsCurrent(owner)||CR().generationDiagnostic?.operationId!==diagnostic.operationId)return;
    App.mutate(state=>{if(state.creator.generationDiagnostic)state.creator.generationDiagnostic={...state.creator.generationDiagnostic,currentStage:operation.stage||operation.progress?.stage||'QUEUED',currentProgressMessage:generationProgressMessage(operation.progress,operation.stage),executionSummary:operation.progress?.executionSummary||state.creator.generationDiagnostic.executionSummary,componentActions:operation.progress?.componentActions||state.creator.generationDiagnostic.componentActions,progressSnapshot:generationProgressSnapshot(operation.progress,operation.stage)||state.creator.generationDiagnostic.progressSnapshot,resuming:true}},true);
    refreshGenerationDiagnostic();
   }
   if(operation.status==='COMPLETED'){
    App.mutate(state=>{state.creator.pendingGenerationOperationId=null;state.creator.generationDiagnostic=null;state.creator.pendingOperation=operation},true);
-   showCandidateReviewModal(operation);return;
+   if(!diagnostic?.relationRecovery||(Number(operation.baseRevision)===Number(CR().revision)&&!App.ui.f.crDirty&&!App.ui.modal))showCandidateReviewModal(operation);
+   else{App.refresh();UI.toast('Propuesta guardada por separado. Revisa tus cambios antes de incorporarla.')}
+   return;
   }
-  if(operation.status==='FAILED')rememberGenerationFailure(operation);
+  if(operation.status==='FAILED'||operation.status==='CANCELLED')rememberGenerationFailure(operation);
   App.mutate(state=>{state.creator.pendingGenerationOperationId=null},true);
   UI.toast(operation.status==='CANCELLED'?'La operación se canceló; el borrador sigue guardado.':'La reanudación se detuvo. Revisa el diagnóstico guardado.','warn');
 }
+App.act('crCheckRecovery',async el=>{
+ const c=CR(),d=c.generationDiagnostic,owner=captureCreatorContext();
+ if(!d?.pollLost||!d.operationId)return;
+ el.disabled=true;
+ try{
+  const {operation}=await App.api.get(`/api/v1/authoring/operations/${encodeURIComponent(d.operationId)}`,{timeout:45000});
+  if(!creatorContextIsCurrent(owner)||CR().generationDiagnostic?.operationId!==d.operationId)return;
+  await followQuestionRecovery(operation,{...d,pollLost:false});
+ }catch{
+  if(creatorContextIsCurrent(owner)&&CR().generationDiagnostic?.operationId===d.operationId){
+   CR().generationDiagnostic.pollLost=true;refreshGenerationDiagnostic();
+   UI.toast('Todavía no se pudo comprobar el estado.','warn');
+  }
+ }finally{el.disabled=false}
+});
 App.act('crResumeGeneration',async el=>{
  const c=CR(),diagnostic=c.generationDiagnostic,operationId=el?.dataset.operationId||diagnostic?.operationId;
+ const owner=captureCreatorContext(c);
+ if(diagnostic?.relationRecovery&&!continuityView(c,diagnostic).canReview)return;
  const retryDesign=el?.dataset.designRetry==='true',acceptHuman=el?.dataset.humanAccept==='true';
  const h=diagnostic?.humanEscalation;
  const reason=acceptHuman?document.querySelector('[data-testid="authoring-human-reason"]')?.value?.trim():'';
@@ -935,11 +1030,18 @@ App.act('crResumeGeneration',async el=>{
  el.disabled=true;
  try{
   const result=await App.api.post(`/api/v1/authoring/drafts/${encodeURIComponent(c.draftId)}/generation/${encodeURIComponent(operationId)}/resume`,{expectedRevision:Number(c.revision),...(acceptHuman?{recovery:{action:'ACCEPT_OBSERVATIONS',requestId:h.requestId,artifactHash:h.artifactHash,findingsHash:h.findingsHash,reason}}:retryDesign?{recovery:{action:'RETRY_DESIGN',artifactHash:diagnostic.designRecovery.sourceHash}}:{})},{timeout:45000});
-  let operation=result?.operation;if(!operation)throw new Error('El servicio no confirmó la reanudación.');
+  let operation=result?.operation;if(!operation||operation.id!==operationId||operation.draftId!==c.draftId)throw new Error('El servicio no confirmó la reanudación.');
+  if(!creatorContextIsCurrent(owner)||CR().generationDiagnostic?.operationId!==operationId)return;
   await followQuestionRecovery(operation,diagnostic);
  }catch(error){
-  UI.toast(error.message||'No fue posible reanudar la operación; el diagnóstico se conserva.','warn');
- }finally{el.disabled=false;App.mutate(state=>{if(state.creator.generationDiagnostic)state.creator.generationDiagnostic.resuming=false},true);refreshGenerationDiagnostic()}
+  if(!creatorContextIsCurrent(owner))return;
+  if(CR().generationDiagnostic?.operationId!==operationId)return;
+  if(CR().generationDiagnostic?.status==='PENDING'||(diagnostic?.relationRecovery&&(!error?.status||error.status>=500))){
+   CR().generationDiagnostic.status='PENDING';
+   App.mutate(({creator})=>{creator.generationDiagnostic.pollLost=true},true);
+   UI.toast('Se interrumpió la consulta. Puedes comprobar el estado sin volver a generar.','warn');
+  }else UI.toast(error.message||'No se pudo reanudar. Conservamos los avances.','warn');
+ }finally{el.disabled=false;if(creatorContextIsCurrent(owner)&&CR().generationDiagnostic?.operationId===operationId){App.mutate(state=>{if(state.creator.generationDiagnostic)state.creator.generationDiagnostic.resuming=state.creator.generationDiagnostic.status==='PENDING'},true);refreshGenerationDiagnostic()}}
 });
 App.act('crStopFailedGeneration',async el=>{
  const d=CR().generationDiagnostic,operationId=el?.dataset.operationId||d?.operationId;if(!operationId)return;
@@ -966,7 +1068,7 @@ App.act('crStopFailedGeneration',async el=>{
 async function recoverLatestAuthoringOperation(draftId){
  if(!App.api||!draftId)return;
  const owner=captureCreatorContext();if(CR()?.draftId!==draftId)return;
- const stillOwnsDraft=()=>CR()?.draftId===draftId&&creatorContextKey(CR())===owner.key;
+ const stillOwnsDraft=()=>CR()?.draftId===draftId&&creatorContextIsCurrent(owner);
  try{
   let operation=(await App.api.get(`/api/v1/authoring/drafts/${encodeURIComponent(draftId)}/generation/latest`,{timeout:45000}))?.operation;
   if(!operation){
@@ -978,6 +1080,13 @@ async function recoverLatestAuthoringOperation(draftId){
   }
   if(!stillOwnsDraft())return;
   if(!operation){try{sessionStorage.removeItem(`authoring-generation:${draftId}`)}catch{}return}
+  if(operation.status==='PENDING'&&operation.progress?.unitGroup==='RELATIONS'){
+   const diagnostic={status:'PENDING',operationId:operation.id,baseRevision:operation.baseRevision,stage:operation.stage,
+    issues:[],resuming:true,relationRecovery:{available:false},scope:operation.scope};
+   App.mutate(state=>{state.creator.generationDiagnostic=diagnostic});
+   await followQuestionRecovery(operation,diagnostic);
+   return;
+  }
   if(operation.status==='PENDING'){
    const label=op=>generationProgressMessage(op.progress,op.stage||'')||({QUEUED:'Solicitud guardada; esperando el motor.',DESIGN:'Analizando el objetivo y estructurando el taller.',RUBRIC:'Generando y ponderando la rúbrica.',QUESTION_ITEM:'Redactando una pregunta del diseño aprobado.',QUESTIONS_PHASE:'Redactando las preguntas de una fase.',ITEM_ASSESSMENT:'Configurando evaluación y apoyos.',PEDAGOGICAL_WELCOME:'Preparando la bienvenida pedagógica.',STRUCTURE_VALIDATION:'Validando la propuesta.'}[op.stage]||'Daniela continúa trabajando.');
    UI.modal({title:'Daniela está procesando tu taller',cancel:false,body:`<div class="callout info" data-testid="authoring-generation-recovery" role="status" aria-live="polite" aria-busy="true"><span class="authoring-generation-spinner" aria-hidden="true"></span><span data-role="message">${e(label(operation))}</span><small>Tu borrador y el progreso siguen guardados. Puedes cerrar esta ventana; la generación continuará.</small></div><button type="button" class="btn btn-sm btn-danger" data-act="crStopFailedGeneration" data-operation-id="${e(operation.id)}" data-testid="authoring-cancel-operation">Cancelar generación y conservar avances</button>`});
@@ -1003,11 +1112,14 @@ async function recoverLatestAuthoringOperation(draftId){
    rememberGenerationFailure(operation);
    App.mutate(state=>{state.creator.pendingGenerationOperationId=null},true);
    App.refresh();
-   UI.toast(operation.status==='CANCELLED'?'El intento cancelado y sus etapas guardadas están disponibles en el diagnóstico del borrador.':'La operación histórica y sus etapas guardadas están disponibles en el diagnóstico del borrador.','warn');
+   if(operation.status==='CANCELLED')UI.toast('El intento cancelado sigue disponible en el historial.','info');
   }
  }catch(error){
   if(!stillOwnsDraft())return;
   if(App.ui.modal?.title==='Daniela está procesando tu taller')UI.close(true);
+  if(CR().generationDiagnostic?.resuming){
+   CR().generationDiagnostic.pollLost=true;refreshGenerationDiagnostic();
+  }
   UI.toast('No pude recuperar el estado de la generación. El borrador sigue guardado; vuelve a abrirlo para consultar el progreso.','warn');
  }
 }
@@ -1041,6 +1153,8 @@ App.openAuthoringDraft=async(draftId,options={})=>{
    state.creator=nextCreator;
   },true);
   rememberCreatorSection(nextCreator);
+  restoreQuestion(nextCreator);
+  recordDraftBase(nextCreator);
   const activeOwner=captureCreatorContext(nextCreator);
   App.ui.f.crStarted=true;App.ui.f.crReview=false;delete App.ui.f.crCoverageFilter;
   App.ui.f.crDirty=false;App.go('docente','create');
@@ -1116,9 +1230,11 @@ async function compareDraftRevisions(candidate, question=null){
   return [name,...(config.phases||[]).flatMap(p=>(p.items||[]).map(q=>q.question||q.q))].filter(Boolean).join('\n');
  };
  const detail=(caption,name,config)=>`<article><b>${caption}</b><p>${e(summary(name,config)||'Sin definir')}</p></article>`;
+ const base=confirmedDraftBase?.key===creatorContextKey(candidate)&&confirmedDraftBase.revision===Number(candidate.revision)?confirmedDraftBase:null;
  const modal={title:'Hay otra revisión guardada',className:'d7-dialog d7-conflict',confirmation:true,
   body:`<section data-testid="draft-comparison"><p>Compara antes de decidir. Tu edición sigue en esta pestaña.</p>
    <strong>${e(title)}</strong>
+   ${base?detail('Base · revisión '+base.revision,base.title,base.config):''}
    ${detail('Guardada · revisión '+Number(saved.revision),saved.title,left)}
    ${detail('Tu edición · desde la revisión '+Number(candidate.revision),candidate.title,right)}
    <p>La copia se guarda como borrador independiente. Revisa los materiales y la entrega antes de publicarla.</p>
@@ -1188,11 +1304,17 @@ function saveFailureMessage(error,fallback){
  const detail=[error?.detail,error?.detail?.message,error?.message].find(v=>typeof v==='string'&&v.trim()&&v!=='[object Object]');
  return detail||fallback;
 }
+// Kept in memory only for three-way comparison after an optimistic lock conflict.
+function recordDraftBase(c){
+ confirmedDraftBase={key:creatorContextKey(c),revision:Number(c.revision),title:c.title,config:apiConfigFromEditor(c.cfg)};
+}
 async function saveAuthoringDraft(){
  const base=CR();if(!base||App.ui.f.crSending)return false;
  const owner=captureCreatorContext();
  const workspaceOwner=captureCreatorWorkspaceContext(base);
  const baseDraftId=base.draftId||null,baseRevision=Number(base.revision||0),baseStep=base.step,baseQi=base.qi,subjectId=sectionSubject();
+ const contents=x=>stableJson([x.title,x.cfg,x.pub,x.publication]);
+ const submitted=contents(base);
  const candidate=U.clone(base);
  if(candidate.pub){
   const publication=U.clone(candidate.publication||{}),section=Q.section(candidate.pub.sectionId);
@@ -1215,6 +1337,18 @@ async function saveAuthoringDraft(){
   }
   candidate.cfg=editorConfigFromApi(saved.config);candidate.title=saved.title||candidate.title;candidate.publication=U.clone(saved.publication||{});
   candidate.draftId=saved.id;candidate.revision=Number(saved.revision);candidate.draftStatus=saved.status;candidate.contentHash=saved.contentHash||null;candidate.approval=saved.approval||null;candidate.pedagogicalReviewState=saved.pedagogicalReviewState||'MISSING';
+  recordDraftBase(candidate);
+  if(contents(current)!==submitted){
+   App.mutate(state=>{Object.assign(state.creator,{draftId:saved.id,revision:Number(saved.revision),draftStatus:saved.status,
+    contentHash:null,approval:null,pedagogicalReviewState:'MISSING'})},true);
+   App.ui.f.crDirty=true;App.store.save();
+   UI.toast('Se guardó la versión enviada. Hay cambios posteriores pendientes de guardar.','warn');return false;
+  }
+  if(App.ui.f.crActiveContext===creatorContextKey(current)){
+   const active=(candidate.cfg.phases||[]).flatMap(p=>p.items||[]).find(x=>x.id===App.ui.f.crActiveId);
+   if(active)bookmarkQuestion(candidate,active);
+  }
+  candidate.generationDiagnostic=current.generationDiagnostic;
   App.mutate(state=>{state.creator=candidate});App.ui.f.crDirty=false;App.store.save();
   await loadAuthoringDrafts(false,true);
   UI.toast('Borrador guardado. Puedes retomarlo desde «Borradores guardados».','ok');return true;
@@ -1375,6 +1509,7 @@ function focusItem(item){
  App.ui.f.crActiveId=item?.id;
  App.ui.f.crActiveContext=creatorContextKey();
  App.ui.f.crSingle=!!item?.id;
+ bookmarkQuestion(CR(),item);
 }
 function questionIndex(model,hidden){
  if(hidden||!model.questions.length)return '';
@@ -3507,14 +3642,24 @@ App.act('crFirstQuestion',()=>{
  document.querySelector('.d7-active [data-act="crEditItem"]')?.click();
 });
 App.act('crAddItem',el=>addQuestion(Number(el.dataset.pi)));
-function addQuestion(pi,first=false){
+App.act('crUseVerifiedStem',el=>{
+ const c=CR(),d=c.generationDiagnostic;
+ if(!d||d.historyReadOnly||d.resuming||App.ui.f.crSending)return;
+ const q=continuityView(c,d).questions[Number(el.dataset.at)];
+ if(!q)return;
+ const first=!c.cfg.phases?.length;
+ const pi=first?0:c.cfg.phases[q.phaseIndex]?q.phaseIndex:c.cfg.phases.length-1;
+ addQuestion(pi,first,q.question);
+});
+function addQuestion(pi,first=false,initialStem=''){
  const c=CR(),cfg=c.cfg,ph=cfg.phases?.[pi],owner=captureCreatorContext();
  if(first?cfg.phases?.length:!ph)return;
  UI.modal({
   title:first?"Primera pregunta":`Añadir Pregunta a Fase ${pi + 1}`,
   wide: true,
   submit: 'Crear Pregunta',
-  body: UI.field('Enunciado de la pregunta / actividad', UI.area('question', '', { rows: 3 })) +
+   body: (initialStem?UI.callout('Solo se copiará el enunciado. Revisa el caso, la referencia y las pistas antes de crear la pregunta.','info','info'):'')+
+    UI.field('Enunciado de la pregunta / actividad', UI.area('question', initialStem, { rows: 3 })) +
    UI.field('Caso y condiciones de la pregunta',UI.area('scenario','',{rows:2})) +
    UI.field('Respuesta esperada o expresión', UI.input('expected', '')) +
    UI.field('Pistas graduales (una por línea)', UI.area('hints', 'Lee con atención los datos.\nIdentifica la relación principal.\nResuelve paso a paso.', { rows: 3 })) +
