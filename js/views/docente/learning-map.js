@@ -26,8 +26,10 @@ function model(data,p){
   const dist=row.distribution,base=data.students.length-dist[dist.length-1];
   const rate=base?dist[0]/base:null;
   const groups=focuses.filter(f=>f.common);
+  const resolved=data.focuses.filter(f=>f.state==='history'&&related(f,axis,row.id))
+    .flatMap(f=>f.refs).filter(ref=>ref.followUp?.outcome==='INDEPENDENT').length;
   const review=data.focuses.some(f=>f.state==='review'&&related(f,axis,row.id));
-  rows.push({...row,index,base,rate,focuses,common:groups.length>0,review,count:learners(focuses),
+  rows.push({...row,index,base,rate,focuses,resolved,common:groups.length>0,review,count:learners(focuses),
    groupCount:groups.length,grouped:learners(groups),single:focuses.some(f=>!f.common),complete:row.expected>0&&row.closed===row.expected&&base===data.students.length});
  });
  const order=p.order||'priority';
@@ -53,6 +55,7 @@ function chip(r){
  if(r.review)return '<span class="lm-chip">Por revisar</span>';
  if(!r.expected)return '<span class="lm-chip">Sin evaluar</span>';
  if(!r.complete)return '<span class="lm-chip">Por completar</span>';
+ if(r.resolved)return '<span class="lm-chip lm-ok">Sin foco activo</span>';
  return '<span class="lm-chip lm-ok">Sin brecha</span>';
 }
 function drawRow(r,m){
@@ -65,7 +68,7 @@ function drawRow(r,m){
    <span><span lang="${e(language||'es')}">${e(r.name)}</span><small>${r.expected?r.closed+'/'+r.expected+' evidencias':'Sin actividad en esta selección'}${r.focuses.length>1?' · '+r.focuses.length+' focos':''}</small></span>
    <span class="lm-bar" role="img" aria-label="${e(text)}" title="${e(text)}">${dist}</span>
    <span class="lm-rate"><span>${top} </span>${pct}<small>${r.base?r.distribution[0]+' de '+r.base:'Sin evidencia'}</small></span>
-   <span>${chip(r)}</span></button>`;
+   <span>${chip(r)}${r.resolved?`<small class="lm-resolved">${r.resolved} ${r.resolved===1?'brecha cerrada':'brechas cerradas'}</small>`:''}</span></button>`;
 }
 function draw(m,p){
  const {axis,levels,labels,rows,priority,first,strong}=m;
@@ -122,7 +125,8 @@ function help(){
   <h4>Competencias</h4><p>El porcentaje indica cuántos estudiantes llegan a nivel 3 entre quienes tienen nivel confirmado. Se usa el perfil vigente o el último nivel del corte elegido. El nivel 0 cuenta como evidencia.</p>
   <h4>Conceptos, objetivos y criterios</h4><p>Se muestra el porcentaje que logró sin ayuda todos los criterios observados. Cuenta el resultado válido más reciente de cada criterio. Si alguno sigue sin lograrse, prevalece ese estado. Después se distingue el logro con ayuda del autónomo.</p>
   <h4>Cobertura</h4><p>Las barras cuentan personas. La cifra bajo cada nombre compara evidencias cerradas y atribuibles con las previstas para las preguntas asignadas. Quienes carecen de cierre o nivel se muestran aparte y quedan fuera del porcentaje.</p>
-  <h4>Intervención</h4><p>El refuerzo grupal reúne a quienes comparten el mismo criterio y tipo de dificultad según la política de la asignatura. Una pista aislada no crea una brecha. Un estudiante puede aparecer en más de un foco y cuenta una sola vez en el total.</p></div>`});
+  <h4>Intervención</h4><p>El refuerzo grupal reúne a quienes comparten el mismo criterio y tipo de dificultad según la política de la asignatura. Una pista aislada no crea una brecha. Un estudiante puede aparecer en más de un foco y cuenta una sola vez en el total.</p>
+  <h4>Cierre del refuerzo</h4><p>Una evaluación publicada cierra la brecha cuando el estudiante demuestra el mismo criterio sin ayuda. Si necesitó pistas, comprueba su autonomía con otro ejemplo. Las brechas cerradas quedan en el historial del diagnóstico. El refuerzo pertenece al corte del taller original.</p></div>`});
 }
 App.learningMap={model,draw,summary,questionLinks,empty,matches,related,help};
 })();

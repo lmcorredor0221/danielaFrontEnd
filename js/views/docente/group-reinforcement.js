@@ -106,14 +106,18 @@ function delivered(s){
   if(!d)return p[r]?'Recurso previo':'—';
   if(d.status==='FAILED')return `<span class="rg-tag warn">Pendiente</span><p>${e(d.message)}</p>`;
   if(d.status!=='ASSIGNED')return 'En preparación';
-  const status=d.stage==='READY'?'Listo para validar':progress[d.progress]||'Asignado';
-  return `<span class="rg-tag ${['PAUSED','REVOKED','SUPERSEDED'].includes(d.progress)?'warn':'done'}">${e(status)}</span>
+  const outcome={INDEPENDENT:'Brecha cerrada',ASSISTED:'Comprobar autonomía',UNMET:'Reforzar comprensión'}[d.outcome];
+  const status=outcome||(d.stage==='READY'&&d.progress==='IN_PROGRESS'?'Listo para validar':progress[d.progress]||'Asignado');
+  return `<span class="rg-tag ${['PAUSED','REVOKED','SUPERSEDED'].includes(d.progress)||['ASSISTED','UNMET'].includes(d.outcome)?'warn':'done'}">${e(status)}</span>
    <div class="rg-meta">${e(time(d.lastAt))}</div>
    ${d.stage?`<p>${d.checks} comprobaciones autónomas · ${d.helps} con apoyo · ${d.mastery/100} % de comprensión</p>`:''}
-   ${d.resource==='workshop'&&d.helps!=null?`<span>${d.helps} ayudas</span>`:''}`;
+   ${d.resource==='workshop'&&d.helps!=null?`<span>${d.helps} ${d.helps===1?'ayuda':'ayudas'}</span>`:''}`;
  };
+ const evaluated=ds.filter(d=>d.outcome);
+ const closed=evaluated.filter(d=>d.outcome==='INDEPENDENT').length;
  start(s,3,`<h4>${done} de ${ds.length} entregas confirmadas</h4>
-  <p>${done===ds.length?'Cada estudiante puede acceder a sus recursos desde su perfil.':'Los recursos entregados se conservan. Reintenta solo las entregas pendientes.'}</p>
+  ${evaluated.length?`<p><b>${closed} de ${evaluated.length} brechas cerradas</b> con evidencia publicada · ${evaluated.length-closed} en seguimiento.</p>`:''}
+  <p>${done!==ds.length?'Los recursos entregados se conservan. Reintenta solo las entregas pendientes.':evaluated.length?'El taller de refuerzo se registra en el corte de origen.':'Cada estudiante puede acceder a sus recursos desde su perfil.'}</p>
   <table><thead><tr><th>Estudiante</th>${b.resources.map(r=>`<th>${label[r]}</th>`).join('')}</tr></thead>
    <tbody>${b.people.map(p=>`<tr><th scope="row">${e(p.name)}</th>${b.resources.map(r=>`<td>${cell(p,r)}</td>`).join('')}</tr>`).join('')}</tbody></table>
   <details class="rg-source"><summary>Ver práctica y orientación aprobadas</summary>

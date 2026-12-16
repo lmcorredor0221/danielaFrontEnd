@@ -102,10 +102,11 @@ function nextAction(f,ref){
 }
 function personRow(f,r,student,cut){
  const level=f.state==='progress'?null:levelOf(student,f.links);
- const outcome=r.partial?'Logro parcial':f.state==='understanding'?'Criterio aún no logrado':'Logro con apoyo';
- const evidence=active(f)?`<span class="dg-observed">${outcome} · ${r.helps} ${r.helps===1?'ayuda':'ayudas'}${r.level!=null?' · '+r.level+'/3 en este taller':''}</span>`:'';
+ const outcome=r.followUp?.outcome==='INDEPENDENT'?'Brecha cerrada · logro autónomo':r.partial?'Logro parcial':f.state==='understanding'?'Criterio aún no logrado':'Logro con apoyo';
+ const evidence=active(f)||r.followUp?`<span class="dg-observed">${outcome} · ${r.helps} ${r.helps===1?'ayuda':'ayudas'}${r.level!=null?' · '+r.level+'/3 en '+(r.followUp?'el refuerzo':'este taller'):''}</span>`:'';
  const summary=level?`<span><b>${levelText(level)}</b> en la competencia · ${cut?'último nivel del corte':'perfil actual'}</span><small>${level.independent} independientes · ${level.assisted} asistidas</small>`:'';
- const btn=r.evaluationId?UI.btn(nextAction(f,r),'dgReview',{kind:'sec',size:'sm',data:{id:r.evaluationId,assignment:r.assignmentId,student:r.studentId}}):'';
+ const target=r.followUp||r;
+ const btn=target.evaluationId?UI.btn(r.followUp?'Ver evaluación del refuerzo':nextAction(f,r),'dgReview',{kind:'sec',size:'sm',data:{id:target.evaluationId,assignment:target.assignmentId,student:r.studentId}}):'';
  return `<div class="dg-person"><div>${teacherLink(student)}${evidence}${summary}</div>${btn}</div>`;
 }
 function teaching(f){
@@ -115,7 +116,7 @@ function teaching(f){
  case 'understanding':return `<h4>Intervención sugerida</h4><p>${f.refs.some(r=>r.partial)?'Retoma la parte lograda y pide completar la justificación.':'Contrasta dos respuestas y pide explicar qué evidencia respalda cada idea.'} ${hint?'Empieza con esta pregunta del taller.':''}</p>${hint}<p><b>Cómo comprobarlo</b> · Propón un caso nuevo sin pistas y verifica este criterio.</p><p>${criterion}</p>`;
  case 'autonomy':return `<h4>Intervención sugerida</h4><p>La respuesta se logró con apoyo. Cambia el contexto y pide un primer intento independiente. Ofrece una pista si hace falta.</p>${hint}<p><b>Cómo comprobarlo</b> · Busca una explicación autónoma que cumpla este criterio.</p><p>${criterion}</p>`;
  case 'progress':return '<h4>Esperar el cierre del taller</h4><p>Estas sesiones siguen abiertas. Revisa qué preguntas quedaron pendientes y reserva tiempo para terminar. Sus respuestas parciales no cuentan como brechas.</p>';
- case 'history':return '<h4>Seguimiento</h4><p>El plan ya se cerró. Comprueba la transferencia con otro ejemplo del mismo criterio.</p>';
+ case 'history':return '<h4>Seguimiento</h4><p>Esta brecha se cerró. Comprueba la transferencia con otro ejemplo del mismo criterio.</p>';
  default:return '<h4>Revisar antes de intervenir</h4><p>Verifica la evaluación, su vigencia y las asociaciones de la pregunta. Este caso queda fuera del recuento de brechas confirmadas.</p>';
  }
 }
@@ -130,10 +131,10 @@ function detail(f,data,p,people){
  return `<article id="dg-detail" class="card" tabindex="-1" aria-live="polite">
    <div class="dg-flex">${tag(f)}<small>${e(cutName(data,item.cutId))} · v${item.version}${progress?'':' · Pregunta '+item.number}</small></div>
    <h3>${lang(item.title,item.language)}</h3>${selector}${f.common?'<p class="dg-common">Brecha común según la política de la asignatura. Considera un refuerzo en grupo pequeño.</p>':''}
-   ${active(f)?`<div class="dg-target"><b>Criterio de logro</b> · ${lang(linkNames(links.criteria),item.language)}</div>`:''}
+   ${active(f)||f.state==='history'?`<div class="dg-target"><b>Criterio de logro</b> · ${lang(linkNames(links.criteria),item.language)}</div>`:''}
    <div class="dg-people">${records}</div>
    ${progress?'':`<dl>${meta.map(([label,values])=>`<dt>${label}</dt><dd>${lang(linkNames(values),item.language)}</dd>`).join('')}</dl>
-   <h4>Pregunta del taller</h4><p>${lang(item.question,item.language)}</p>`}
+   <h4>${f.refs.some(r=>r.followUp)?'Pregunta de origen':'Pregunta del taller'}</h4><p>${lang(item.question,item.language)}</p>`}
    <div class="dg-advice">${teaching(f)}${f.common?UI.btn(data.interventions?.some(i=>i.focusId===f.id)?'Ver refuerzo':'Crear y asignar refuerzo','rgOpen',{kind:'pri',size:'sm',data:{index:f.index}}):''} ${active(f)?UI.btn(f.common?'Ver guía de aula':'Preparar refuerzo individual','dgPlan',{kind:'sec',size:'sm',data:{index:f.index,source:f.sources.indexOf(item)}}):''}</div>
    <div class="dg-flex"><span class="mut">${brief}${f.repeated?' Hay evidencia en varios ítems.':''}</span>
     ${!progress?UI.btn('Ver criterio y evidencia','dgProof',{kind:'pri',size:'sm',data:{index:f.index,source:f.sources.indexOf(item)}}):''}</div>
@@ -170,7 +171,7 @@ function content(data,p){
   return {...f,index,refs,item,sources};
  })
   .filter(f=>f.refs.length&&(!p.filter||f.state===p.filter)&&(!selection||
-    App.learningMap.related(f,p.dimension,selection.id)&&(active(f)||f.state==='review')));
+    App.learningMap.related(f,p.dimension,selection.id)&&(active(f)||f.state==='review'||f.state==='history')));
  if(selection)rows.sort((a,b)=>Number(active(b))-Number(active(a))||Number(b.common)-Number(a.common)||b.count-a.count);
  const f=rows.find(row=>row.id===p.selected)||rows[0];
  p.selected=f?.id??null;

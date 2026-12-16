@@ -37,6 +37,7 @@
 .lm-group{background:#ffebe5;color:#952e23}
 .lm-one{background:#fff1d6;color:#704008}
 .lm-ok,.lm-strength{background:#e8f6f1;color:#12594e}
+.lm-row small.lm-resolved{display:block;margin-top:4px;color:#12594e;font-weight:600}
 .lm-strength{width:100%;border:none;border-radius:8px;text-align:left;padding:10px 14px;line-height:1.5;font-size:13px;margin-top:10px;overflow-wrap:anywhere}
 .dg .lm-strength b{color:inherit}
 .lm button:hover,.lm-sources summary:hover{text-decoration:underline;text-underline-offset:3px}
