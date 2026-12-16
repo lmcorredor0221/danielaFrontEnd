@@ -134,7 +134,7 @@ function detail(f,data,p,people){
    <div class="dg-people">${records}</div>
    ${progress?'':`<dl>${meta.map(([label,values])=>`<dt>${label}</dt><dd>${lang(linkNames(values),item.language)}</dd>`).join('')}</dl>
    <h4>Pregunta del taller</h4><p>${lang(item.question,item.language)}</p>`}
-   <div class="dg-advice">${teaching(f)}${active(f)?UI.btn('Preparar refuerzo '+(f.common?'grupal':'individual'),'dgPlan',{kind:'sec',size:'sm',data:{index:f.index,source:f.sources.indexOf(item)}}):''}</div>
+   <div class="dg-advice">${teaching(f)}${f.common?UI.btn(data.interventions?.some(i=>i.focusId===f.id)?'Ver refuerzo':'Crear y asignar refuerzo','rgOpen',{kind:'pri',size:'sm',data:{index:f.index}}):''} ${active(f)?UI.btn(f.common?'Ver guía de aula':'Preparar refuerzo individual','dgPlan',{kind:'sec',size:'sm',data:{index:f.index,source:f.sources.indexOf(item)}}):''}</div>
    <div class="dg-flex"><span class="mut">${brief}${f.repeated?' Hay evidencia en varios ítems.':''}</span>
     ${!progress?UI.btn('Ver criterio y evidencia','dgProof',{kind:'pri',size:'sm',data:{index:f.index,source:f.sources.indexOf(item)}}):''}</div>
  </article>`;
@@ -344,5 +344,5 @@ async function proof(el){
 }
 App.act('dgProof',proof);
 App.act('dgMapProof',proof);
-App.groupDiagnosis={render,load};
+App.groupDiagnosis={render,load,current};
 })();

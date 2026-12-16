@@ -45,7 +45,7 @@ function model(data,p){
  const ongoing=selected?data.focuses.filter(f=>f.state==='progress'&&matches(f,selected,map.questions)):[];
  const pending=new Set(ongoing.flatMap(f=>f.refs.map(r=>r.studentId)));
  const waiting=data.students.filter(s=>pending.has(s.id)).map(s=>s.name);
- return {axis,levels,labels,rows,first,priority,strong,selected,waiting,questions:map.questions};
+ return {axis,levels,labels,rows,first,interventions:data.interventions||[],focusIndex:data.focuses.indexOf(priority),priority,strong,selected,waiting,questions:map.questions};
 }
 function chip(r){
  if(r.common)return `<span class="lm-chip lm-group">${r.groupCount>1?r.groupCount+' focos grupales':'Grupal · '+r.grouped}</span>${r.single?'<small>+ individual</small>':''}`;
@@ -75,9 +75,11 @@ function draw(m,p){
   <div><span>${priority.common?'Refuerzo grupal':'Seguimiento individual'} · ${priority.count} de ${priority.denominator} evaluados</span>
    <h3>${outcome(priority)} · ${e(priority.links.concepts[0].name)}</h3>
    <p lang="${e(priority.sources[0].language)}">${e(priority.links.criteria[0].name)}</p></div>
-  ${first?`<button type="button" data-act="dgMapPick" data-index="${first.index}" data-priority="1">Ver prioridad ↓</button>`:''}</div>`:'';
+  <div class="rg-actions">${priority.common?`<button type="button" data-act="rgOpen" data-index="${m.focusIndex}">${m.interventions.some(i=>i.focusId===priority.id)?'Ver refuerzo →':'Crear y asignar refuerzo →'}</button>`:''}
+  ${first?`<button type="button" data-act="dgMapPick" data-index="${first.index}" data-priority="1">Ver prioridad ↓</button>`:''}</div></div>`:'';
  return `<section id="dg-map" class="card lm ${levels?'lm-levels':'lm-observed'}" aria-label="Mapa de aprendizaje">
   <div class="dg-flex"><h3>Mapa de aprendizaje</h3><div class="lm-actions">
+   ${m.interventions.length?`<button class="dg-link" data-act="rgHistory">Refuerzos (${m.interventions.length})</button>`:''}
    <button class="dg-link" data-act="dgMapHelp">Cómo se calcula</button>
    <label>Ordenar por ${UI.sel('order',options,p.order||'priority',{id:'lm-order',chg:'dgOrder'})}</label></div></div>
   ${headline}

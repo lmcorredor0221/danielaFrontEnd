@@ -26,6 +26,7 @@
       "js/views/docente/weights.js",
       "js/views/docente/learning-map.js",
       "js/views/docente/group-diagnosis.js",
+      "js/views/docente/group-reinforcement.js",
       "js/views/docente/group.js",
       "js/views/docente/gauss.js",
       "js/views/docente/student.js",

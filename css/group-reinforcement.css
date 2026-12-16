@@ -1,0 +1,52 @@
+.lm-lead>.rg-actions{display:flex;flex:0 1 auto;align-items:center;gap:6px;flex-wrap:wrap}
+.rg-actions [data-act=dgMapPick]{background:transparent;color:inherit;text-decoration:underline;text-underline-offset:4px}
+.mod.rg-dialog{max-width:790px;color:var(--ink,#162243);line-height:1.45;font-size:14px}
+.rg-dialog>footer{display:none}
+.rg-dialog>header h3{font-size:19px}
+.rg-dialog .mb{padding:18px 22px 0;outline:none;overflow-wrap:anywhere}
+.rg-steps{display:flex;gap:8px;font-size:13px;font-weight:600;margin-bottom:14px;color:#5d6d87}
+.rg-steps span{border-top:4px solid #dfe4ee;padding-top:6px;flex:1}
+.rg-steps .past{border-color:#0a826c;color:#0b6a5b}
+.rg-steps [aria-current]{color:var(--brand);border-color:var(--brand)}
+.rg-meta,.rg-dialog .rg-footer>span,.rg-row>span:not(.rg-tag){font-size:13px;color:#495976}
+.rg-focus,.rg-warning{padding:11px 14px;border-radius:9px;margin:12px 0;background:#ebfaf5;color:#085749}
+.rg-focus strong{display:block;margin-bottom:3px}
+.rg-warning,.rg-tag.warn{background:#fff3dc;color:#804500}
+.rg-dialog h4{font-size:16px;margin:16px 0 9px}
+.rg-dialog p{margin:7px 0 10px}
+.rg-bar,.rg-options,.rg-footer,.rg-history{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}
+.rg-bar h4{margin:6px 0}
+.rg-row{display:grid;grid-template-columns:1.1fr 1.25fr 1fr auto;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}
+.rg-dialog .rg-row label,.rg-dialog .rg-options label,.rg-dialog .rg-check{display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;margin:0;color:inherit}
+.rg-dialog input[type=checkbox]{width:17px;height:17px;flex-shrink:0;margin:0;accent-color:var(--brand)}
+.rg-tag{font-size:12px;font-weight:600;padding:4px 8px;border-radius:6px;background:#edf1f7;color:#455676;justify-self:start}
+.rg-tag.done{background:#e1f7ef;color:#065844}
+.rg-dialog summary{cursor:pointer;color:var(--brand);font-size:13px;font-weight:600}
+.rg-row details[open]{grid-column:1/-1;padding:6px 10px;background:#f5f7fc;border-left:3px solid var(--brand)}
+.rg-options,.rg-history{justify-content:flex-start;margin:8px 0}
+.rg-options label{padding:8px 13px;border:1px solid var(--line);border-radius:8px}
+.rg-options label:has(:checked){border-color:var(--brand);background:#f4f5ff}
+.rg-dialog .rg-options label[hidden]{display:none}
+.rg-options #rg-date{white-space:nowrap;margin-left:auto;border:none;padding:0}
+.rg-options #rg-date input{width:auto;min-width:145px}
+.rg-dialog .rg-field{display:block;font-size:13px;font-weight:600;color:#344361;margin:12px 0}
+.rg-field textarea{width:100%;min-height:54px;resize:vertical;font-weight:400;color:#162243;font-size:14px;border:1px solid #bdc9d9;border-radius:8px;line-height:1.45;padding:9px;margin-top:5px}
+.rg-dialog .rg-check{margin:10px 0}
+.rg-source{margin:8px 0}
+.rg-dialog .rg-footer{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line);padding:13px 0;margin-top:14px}
+.rg-footer [role=alert]{flex-basis:100%;margin:0}
+.rg-button{background:var(--brand);color:var(--on-brand,#fff);border:1px solid transparent;font-size:14px;font-weight:600;border-radius:8px;padding:11px 15px;cursor:pointer}
+.rg-button:disabled,.rg-dialog[aria-busy=true] .rg-button{color:#566581;background:#e8ecf4;cursor:default}
+.rg-dialog[aria-busy=true] .rg-button{pointer-events:none}
+.rg-button.rg-ghost{background:#fff;color:var(--brand);padding:8px 9px;text-decoration:underline;text-underline-offset:3px}
+.rg-button:hover:not(:disabled){filter:brightness(.93)}
+.rg-dialog :is(button,summary,input,textarea):focus-visible{outline:3px solid #4c7aca;outline-offset:2px}
+.rg-dialog table{width:100%;border-collapse:collapse;table-layout:fixed}
+.rg-dialog th,.rg-dialog td{text-align:left;vertical-align:top;padding:12px 6px;border-bottom:1px solid var(--line)}
+@media(max-width:680px){
+ .rg-dialog .mb{padding:12px 13px 0}
+ .rg-row{grid-template-columns:1fr 1fr}
+ .rg-options #rg-date{margin-left:0}
+ .rg-dialog .rg-footer{position:static}
+ .rg-dialog .rg-steps{font-size:11px;gap:4px}
+}
