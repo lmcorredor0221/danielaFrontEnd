@@ -476,9 +476,9 @@ function rememberGenerationFailure(operation){
 }
 function refreshGenerationDiagnostic(){
  const panel=document.querySelector('[data-testid="authoring-generation-diagnostic"]');if(!panel)return;
- const open=[...panel.querySelectorAll('details')].map(node=>node.open);
+ const open=new Map([...panel.querySelectorAll('details[data-testid]')].filter(node=>node.dataset.testid!=='authoring-recoverable-artifact').map(node=>[node.dataset.testid,node.open]));
  panel.outerHTML=generationDiagnosticPanel(CR());
- document.querySelectorAll('[data-testid="authoring-generation-diagnostic"] details').forEach((node,i)=>{node.open=Boolean(open[i])});
+ document.querySelectorAll('[data-testid="authoring-generation-diagnostic"] details[data-testid]').forEach(node=>{if(open.has(node.dataset.testid))node.open=open.get(node.dataset.testid)});
 }
 function executionSummaryPanel(summary,actions=[]){
  if(!summary)return '';
@@ -487,21 +487,60 @@ function executionSummaryPanel(summary,actions=[]){
  return `<details class="callout info" data-testid="authoring-execution-counters"><summary>Acciones y límites de esta operación</summary><p>Llamadas: ${e(ratio(summary.calls))} · Correcciones totales: ${e(ratio(summary.corrections))}</p><p>Tokens contabilizados o reservados: ${e(ratio(summary.tokens))} · Llamadas sin conciliar: ${e(summary.unsettledCalls)}</p><ul>${(summary.units||[]).map(unit=>`<li><b>${e(unitLabel(unit.group))}</b> · Correcciones: ${e(ratio(unit.repairs))} · Evaluación: ${e(ratio(unit.assessment))} · Informes: ${e(ratio(unit.reports))} · Formato: ${e(ratio(unit.format))}</li>`).join('')}</ul>${actions.length?`<ul>${actions.map(action=>`<li>${e(({GENERATE_MISSING:'Completar componente',REPAIR_EXISTING:'Corregir componente',REGENERATE_COMPONENT:'Regenerar componente'})[action.action]||action.action)} · ${e((action.fields||[]).join(', '))} · intento ${e(action.attempt)} · ${e(({REQUESTED:'Solicitado',ACCEPTED:'Aceptado automáticamente',REJECTED:'Rechazado',FAILED:'Fallido'})[action.state]||action.state)}</li>`).join('')}</ul>`:''}<small>Evaluación forma parte de las correcciones de la pregunta. Formato e informes tienen límites propios. Los contadores no se reinician al reanudar.</small></details>`;
 }
 function questionRecoveryPanel(d){
- const q=d.questionRecovery;if(!q||d.status!=='FAILED')return '';
+ const q=d.questionRecovery;if(!q||d.resuming||d.status!=='FAILED')return '';
+ const correct=!d.historyReadOnly&&q.canCorrect&&!q.incorporated;
  const adoption=q.incorporated?'<p data-testid="question-recovery-adopted">La pregunta parcial ya se incorporó al borrador. Sigue pendiente de validación; la publicación continúa bloqueada.</p>':
-  d.actionAvailability?.incorporateRecoveredQuestion&&!d.resuming?'<button class="btn btn-pri" data-act="crIncorporateQuestionRecovery" data-testid="incorporate-question-recovery">Incorporar esta pregunta parcial al borrador</button>':'';
+  d.actionAvailability?.incorporateRecoveredQuestion?`<button class="btn ${correct?'btn-sec':'btn-pri'}" data-act="crIncorporateQuestionRecovery" data-testid="incorporate-question-recovery">Incorporar esta pregunta parcial al borrador</button>`:'';
  const historicalInfo=d.historyReadOnly?`<p class="callout info" data-testid="authoring-historical-merge-context">La evidencia procede de la revisión ${Number(d.sourceRevision)||'desconocida'}; el borrador actual está en la revisión ${Number(d.currentRevision)||'desconocida'}. No puedes reanudar ni regenerar esta operación anterior. Si incorporas la pregunta, se mezclará con la revisión actual; los cambios concurrentes sobre el mismo destino se rechazarán.</p>`:'';
- return `<section class="callout info" style="display:block" data-testid="authoring-question-recovery"><b>Pregunta parcial conservada · Fase ${Number(q.target.phaseIndex)+1}, pregunta ${Number(q.target.itemIndex)+1}</b>${historicalInfo}<p>${d.historyReadOnly?'Puedes inspeccionar e incorporar explícitamente esta pregunta; no se vuelve a ejecutar la generación.': 'Puedes corregir su contenido sin volver a generar las preguntas anteriores. Se guardarán el motivo y los cambios. Si quedan errores, seguirá pendiente; si se resuelven, continuará su evaluación con el presupuesto restante.'}</p><p>Incorporarla conserva esta versión como borrador, sin validarla ni consumir cuota de IA.</p><p>Una observación no aprueba datos incorrectos ni publica el taller.</p><div class="row" style="gap:8px;flex-wrap:wrap">${adoption}${d.historyReadOnly?'':`<button class="btn btn-pri" data-act="crCorrectQuestion" data-testid="authoring-correct-question" ${!q.canCorrect||d.resuming?'disabled':''}>Corregir pregunta pendiente</button><button class="btn" data-act="crStopFailedGeneration">Cancelar y conservar evidencia</button>`}</div>${!q.canCorrect&&!d.historyReadOnly?'<p>La corrección con IA sigue sujeta al presupuesto restante; puedes incorporar la evidencia conservada como borrador aunque ese presupuesto esté agotado.</p>':''}</section>`;
+ const recheck=correct&&canRecheckGuidance(q);
+ return `<section class="callout info" style="display:block" data-testid="authoring-question-recovery">
+   <b>Pregunta parcial conservada · Fase ${Number(q.target.phaseIndex)+1}, pregunta ${Number(q.target.itemIndex)+1}</b>${historicalInfo}
+   ${q.item?.question?`<p>${e(q.item.question)}</p>`:''}
+   ${correct?'<small class="cr-recovery-note">La comprobación inicial es local. Si se resuelve el pendiente, Daniela puede usar IA para las etapas restantes. No se publica el taller.</small>':''}
+   <div class="cr-recovery-actions">
+   ${recheck?'<button type="button" class="btn btn-pri" data-act="crRecheckGuidance" data-testid="recheck-guidance">Revisar y continuar</button>':''}
+   ${correct?`<button class="btn ${recheck?'btn-sec':'btn-pri'}" data-act="crCorrectQuestion" data-testid="authoring-correct-question">Corregir pregunta pendiente</button>`:''}
+   ${adoption}
+   ${!d.historyReadOnly&&!q.incorporated&&!q.canCorrect?'<button type="button" class="btn btn-sec" data-testid="authoring-correct-question" disabled>Corrección con reanudación no disponible</button>':''}
+   ${d.historyReadOnly?'':'<button class="btn btn-ghost btn-sm" data-act="crStopFailedGeneration">Cancelar y conservar evidencia</button>'}</div>
+   ${adoption&&!q.incorporated?'<small class="cr-recovery-note">Incorporar copia solo esta pregunta al borrador sin usar IA. Sigue pendiente de revisión.</small>':''}
+   </section>`;
 }
+App.act('crRecheckGuidance',()=>{
+ const c=CR(),d=c.generationDiagnostic,q=d?.questionRecovery,owner=captureCreatorContext();
+ if(!canRecheckGuidance(q)||d.historyReadOnly||d.resuming||Number(d.baseRevision)!==Number(c.revision))return;
+ let busy=false;
+ UI.modal({title:'Revisar la orientación guardada',submit:'Validar y continuar',body:
+  `<p>Se comprobará el contexto tal como está. Si la validación pasa, Daniela continuará con IA dentro de los límites del intento. No se publicará nada.</p>
+   <p style="white-space:pre-wrap;overflow-wrap:anywhere">${e(q.item.scenario)}</p><p role="status" data-testid="guidance-status"></p>`,
+  onSubmit:async(_data,form)=>{
+   const status=form.querySelector('[data-testid=guidance-status]');
+   if(busy)return false;
+   if(!creatorContextIsCurrent(owner)||CR().generationDiagnostic?.operationId!==d.operationId){status.textContent='El borrador cambió. Vuelve a abrirlo.';return false}
+   busy=true;status.textContent='Comprobando la orientación…';
+   try{
+    const {operation}=await App.api.post(`/api/v1/authoring/drafts/${encodeURIComponent(c.draftId)}/generation/${encodeURIComponent(d.operationId)}/resume`,
+     {expectedRevision:Number(c.revision),recovery:{action:'CORRECT_QUESTION',artifactHash:q.artifactHash,
+      reason:'El docente confirmó volver a validar la orientación existente sin cambiar el texto.',fields:{scenario:q.item.scenario}}},{timeout:45000});
+    if(!operation||operation.id!==d.operationId||operation.draftId!==c.draftId)throw new Error('No se confirmó la validación.');
+    if(!creatorContextIsCurrent(owner)||CR().generationDiagnostic?.operationId!==d.operationId)return false;
+    if(form.isConnected)UI.close(true);
+    await followQuestionRecovery(operation,d);
+   }catch(error){busy=false;status.textContent=error.message||'No se confirmó la validación. Consulta el estado antes de repetirla.'}
+   return false;
+  }});
+});
 App.act('crCorrectQuestion',()=>{
  const c=CR(),diagnostic=c.generationDiagnostic,q=diagnostic?.questionRecovery;if(!q?.canCorrect)return;
- const item=q.item||{},raw=item.supportPlan||item.assessmentSpec?.supportPlan||q.phase?.supportPlan?.plan||{type:'NONE'};
+ const item=q.item||{},source=item.supportPlan||item.assessmentSpec?.supportPlan||q.phase?.supportPlan?.plan;
+ const missingTable=q.resourceType==='TABLE'&&q.issues?.some(i=>i.code==='AUTHORING_COMPONENT_RESOURCE_MISSING');
+ const raw=missingTable&&(!source?.type||source.type==='NONE')?{type:'TABLE',trigger:'INITIAL',usage:'REQUIRED_INPUT'}:source||{type:'NONE'};
  const matrix=Array.isArray(raw.rows)&&raw.rows.every(Array.isArray)?raw.rows:null;
  const plan={...raw,type:raw.type||raw.kind||'NONE',content:raw.content||raw.description||'',
    rows:matrix?matrix.map((_,i)=>`Fila ${i+1}`):raw.rows||[],values:raw.values||matrix||undefined};
  const precision=plan.numericAcceptance||{};
  UI.modal({title:`Corregir pregunta ${Number(q.target.itemIndex)+1}`,wide:true,trackDirty:true,submit:'Guardar corrección y validar',body:
-  `<div class="callout info">Esta edición pertenece a la pregunta pendiente de la operación. El diseño y las otras preguntas se conservan. La validación inicial no consume IA; continuar evaluación y revisión sí usa el presupuesto existente.</div><p><b>Hallazgos pendientes</b></p><ul>${(q.issues||[]).map(i=>`<li>${e(i.message||i.code||i.component)} · ${e(i.path||'')}</li>`).join('')}</ul>`+
+  `<div class="callout info">${e(correctionHelp(q))}</div><small>Validar es local. Si todo está completo, la evaluación y la revisión pueden usar IA.</small><details><summary>Hallazgos pendientes</summary><ul>${(q.issues||[]).map(i=>`<li>${e(i.message||i.code||i.component)} · ${e(i.path||'')}</li>`).join('')}</ul></details>`+
   UI.field('Consigna',UI.area('recoveryQuestion',item.question||'',{rows:3}))+
   UI.field('Contexto y datos del caso',UI.area('recoveryScenario',item.scenario||'',{rows:5}))+
   UI.field('Respuesta esperada · privada',UI.area('recoveryExpected',item.expectedSolution||'',{rows:4}))+
@@ -527,7 +566,7 @@ App.act('crCorrectQuestion',()=>{
       {expectedRevision:Number(c.revision),recovery:{action:'CORRECT_QUESTION',artifactHash:q.artifactHash,reason,fields}},{timeout:45000});
     if(!operation)throw new Error('No se confirmó el guardado.');
     App.ui.modal.dirty=false;UI.close(true);
-    if(operation.status==='FAILED'){rememberGenerationFailure(operation);refreshGenerationDiagnostic();UI.toast('Cambios y motivo guardados. Revisa los hallazgos que siguen pendientes.','warn');return false;}
+    if(operation.status==='FAILED'){rememberGenerationFailure(operation);focusRecoveryStep();UI.toast('Cambios guardados. Revisa el campo pendiente antes de continuar.','warn');return false;}
     await followQuestionRecovery(operation,diagnostic);return false;
    }catch(error){status.textContent=error.message||'No se pudo guardar; tu edición se conserva.';return false;}
   }});
@@ -537,9 +576,21 @@ App.act('crCorrectQuestion',()=>{
  if(form){const status=document.createElement('p');status.dataset.role='question-correction-status';status.setAttribute('role','status');form.append(status);}
 });
 function designRecoveryPanel(d){
- if(d.designEditing&&d.status==='FAILED'){
+ if(d.historyReadOnly||d.resuming||d.status!=='FAILED')return '';
+ if(d.designEditing){
   const edit=d.designEditing;
-  return `<section class="callout info" style="display:block" data-testid="authoring-design-editor"><h3>Diseño y rúbrica disponibles para revisar</h3><p>${edit.canCompleteRubric?'La generación de fases necesita una rúbrica que el borrador aún no tiene. Puedes revisar los criterios ya propuestos y autorizar completar esa dependencia.':'Puedes revisar el diseño conservado antes de continuar.'} Guardar no consume IA, no aprueba la pedagogía ni publica.</p><p>${edit.value.design.phasePlan?.length||0} fases · ${edit.value.rubricCriteria.length} criterios conservados</p>${edit.issues.length?`<ul>${edit.issues.map(i=>`<li>${e(i)}</li>`).join('')}</ul>`:''}<button class="btn" data-act="crEditSavedDesign" data-testid="edit-saved-design">Revisar y editar diseño y rúbrica</button>${edit.saved?`<p>Edición guardada. Continuar usará el diseño y el presupuesto existentes; puede consumir IA en las etapas pendientes.</p>${edit.canCompleteRubric?'<label style="display:block;margin:12px 0"><input type="checkbox" style="width:auto" data-testid="confirm-design-dependency"> Autorizo completar la rúbrica ausente con estos criterios.</label>':''}<button class="btn btn-pri" data-act="crContinueSavedDesign" data-testid="continue-saved-design" ${edit.canContinue?'':'disabled'}>Continuar desde este diseño</button>`:''}${!edit.saved&&d.designRecovery?.canRetry?'<button class="btn" data-act="crResumeGeneration" data-design-retry="true" data-testid="authoring-design-retry">Reintentar revisión y completado del diseño</button>':''}<button class="btn" data-act="crStopFailedGeneration">Cancelar intento y conservar evidencia</button></section>`;
+  const blocked=Boolean(designReportLimit(d))||d.reconciliationRequired;
+  const retry=!blocked&&!edit.saved&&d.designRecovery?.canRetry;
+  const next=edit.saved&&!blocked?`${edit.canCompleteRubric?'<label style="display:block;margin:12px 0"><input type="checkbox" style="width:auto" data-testid="confirm-design-dependency"> Autorizo completar la rúbrica ausente con estos criterios.</label>':''}<button class="btn btn-pri" data-act="crContinueSavedDesign" data-testid="continue-saved-design" ${edit.canContinue?'':'disabled'}>Continuar desde este diseño</button>`:'';
+  return `<section class="callout info" style="display:block" data-testid="authoring-design-editor">
+    <h3>Diseño y rúbrica disponibles para revisar</h3>
+    <p>${edit.value.design.phasePlan?.length||0} fases · ${edit.value.rubricCriteria.length} criterios conservados${edit.saved?' · Edición guardada':''}</p>
+    ${edit.canCompleteRubric&&!blocked?'<p>Para generar las fases hace falta completar la rúbrica con los criterios que revises.</p>':''}
+    ${edit.issues.length?`<ul>${edit.issues.map(i=>`<li>${e(i)}</li>`).join('')}</ul>`:''}
+    <div class="cr-recovery-actions">${next}<button class="btn btn-sec" data-act="crEditSavedDesign" data-testid="edit-saved-design">Revisar y editar diseño y rúbrica</button>
+    ${retry?'<button class="btn btn-sec" data-act="crResumeGeneration" data-design-retry="true" data-testid="authoring-design-retry">Reintentar revisión y completado del diseño</button>':''}</div>
+    <small class="cr-recovery-note">Guardar la edición conserva el diseño sin usar IA.${retry||next?' Continuar la generación usa IA y conserva los límites de este intento.':''} El taller sigue sin publicar.</small>
+    <button class="btn btn-ghost btn-sm" data-act="crStopFailedGeneration">Cancelar intento y conservar evidencia</button></section>`;
  }
  const saved=d.designRecovery;if(!saved)return '';
  return `<section class="callout info" data-testid="authoring-design-recovery"><h3>Diseño conservado · aún no hay preguntas generadas</h3><details><summary>Ver actividades y preparación guardadas</summary>${(saved.value.phasePlan||[]).map((phase,pi)=>`<h4>Fase ${pi+1} · ${e(phase.name||'')}</h4><ul>${(phase.activities||[]).map(a=>`<li><b>${e(a.activityId)} · ${e(a.purpose)}</b><br>Producto: ${e(a.responseDemand?.product||'Pendiente')}<br>Ayuda prevista: ${e(a.preparation?.support||'Pendiente')}</li>`).join('')}</ul>`).join('')}</details><p>${e(saved.reason)}</p>${d.status==='FAILED'?`<div class="row" style="flex-wrap:wrap;gap:8px">${saved.canRetry?'<button class="btn btn-pri" data-act="crResumeGeneration" data-design-retry="true" data-testid="authoring-design-retry">Reintentar revisión y completado del diseño</button>':''}<button class="btn" data-act="crOpenAiModal" data-scope="${e(d.scope||'FULL')}">Revisar orientaciones</button><button class="btn" data-act="crStopFailedGeneration" data-testid="authoring-stop-failed">Cancelar intento y conservar evidencia</button></div>`:''}<small>El reintento conserva el último diseño y sus límites. No aplica ni publica contenido. Cambiar las orientaciones prepara una solicitud nueva para tu revisión.</small></section>`;
@@ -564,13 +615,18 @@ App.act('crEditSavedDesign',()=>{
   }});
 });
 App.act('crContinueSavedDesign',async()=>{
- const c=CR(),diagnostic=c.generationDiagnostic,edit=diagnostic?.designEditing;if(!edit?.canContinue)return;
+ const c=CR(),diagnostic=c.generationDiagnostic,edit=diagnostic?.designEditing;
+ if(!edit?.canContinue||diagnostic.historyReadOnly||diagnostic.resuming||designReportLimit(diagnostic)||diagnostic.submitting)return;
  const consent=!edit.canCompleteRubric||document.querySelector('[data-testid="confirm-design-dependency"]')?.checked===true;
  if(!consent){UI.toast('Confirma que autorizas completar la rúbrica ausente.','warn');return;}
+ diagnostic.submitting=true;
+ const button=document.querySelector('[data-testid=continue-saved-design]');
+ if(button){button.disabled=true;button.textContent='Retomando el diseño…'}
  try{const {operation}=await App.api.post(`/api/v1/authoring/drafts/${encodeURIComponent(c.draftId)}/generation/${encodeURIComponent(diagnostic.operationId)}/resume`,
   {expectedRevision:Number(c.revision),recovery:{action:'CONTINUE_DESIGN',artifactHash:edit.artifactHash,confirmDependencyCompletion:consent}},{timeout:45000});
   await followQuestionRecovery(operation,diagnostic);
- }catch(error){UI.toast(error.message||'No se pudo continuar; el diseño sigue guardado.','err');}
+ }catch(error){UI.toast(error.message||'No se pudo continuar. El diseño sigue guardado.','err');}
+ finally{delete diagnostic.submitting;if(button?.isConnected){button.disabled=false;button.textContent='Continuar desde este diseño'}}
 });
 App.act('crRecordManualReview',async(_el,form)=>{
  const c=CR(),d=c.generationDiagnostic,saved=d?.manualReviewArtifact;if(!saved||!d.actionAvailability?.recordManualReview)return;
@@ -578,7 +634,7 @@ App.act('crRecordManualReview',async(_el,form)=>{
  const button=form?.querySelector('[data-testid="record-manual-review"]');if(button)button.disabled=true;
  try{const {operation}=await App.api.post(`/api/v1/authoring/drafts/${encodeURIComponent(c.draftId)}/generation/${encodeURIComponent(d.operationId)}/resume`,
   {expectedRevision:Number(c.revision),recovery:{action:'RECORD_MANUAL_REVIEW',artifactHash:saved.artifactHash,decision:data.decision,reason}},{timeout:45000});
-  rememberGenerationFailure(operation);refreshGenerationDiagnostic();UI.toast('Decisión docente registrada. El informe automático sigue inválido y la publicación permanece bloqueada.');return false;
+  rememberGenerationFailure(operation);focusRecoveryStep();UI.toast('Decisión registrada. La generación sigue en pausa.');return false;
  }catch(error){if(button)button.disabled=false;UI.toast(error.message||'No se pudo registrar la decisión. Recarga la evidencia.','err');return false;}
 });
 App.act('crRegenerateManualArtifact',()=>{
@@ -643,7 +699,7 @@ App.act('crRegenerateManualPhase',()=>{
   }});
 });
 function humanEscalationPanel(d){
- const h=d.humanEscalation;if(!h||d.status!=='FAILED')return '';
+ const h=d.humanEscalation;if(!h||d.historyReadOnly||d.resuming||d.status!=='FAILED')return '';
  const phases=h.content?.phasePlan||h.content?.phases||[];
  const content=phases.map((phase,pi)=>{
   const rows=(phase.activities||phase.items||[]).filter(row=>row.activityId||row.question||row.q||row.prompt);
@@ -782,14 +838,14 @@ App.act('crIncorporateQuestionRecovery',()=>{
   openRecoveredQuestionAdoption(q.artifactHash);
  });
  function manualReviewPanel(d){
-  const saved=d.manualReviewArtifact;if(!saved||!(d.reviewValidity==='INVALID_REPORT'||d.manualArtifactEdited))return '';
+  const saved=d.manualReviewArtifact;if(!saved||d.resuming||d.status!=='FAILED'||!(d.reviewValidity==='INVALID_REPORT'||d.manualArtifactEdited))return '';
   const a=saved.artifact||{},item=a.item||a,phases=a.phasePlan||a.phases||[],removed=Boolean(a.removedFromActiveDraft);
   const content=saved.kind==='QUESTION'
    ?`<article class="callout info" style="display:block"><p><b>Fase ${Number(a.phaseIndex)+1} · pregunta ${Number(a.itemIndex)+1}</b></p>${removed?'<p data-testid="manual-artifact-removed"><b>Retirada de la propuesta activa.</b> El lugar previsto permanece pendiente; puedes restaurar/editar este contenido o regenerarlo más adelante.</p>':''}${[['Contexto',a.scenario],['Consigna',a.question],['Respuesta esperada · privada',a.expectedSolution],['Evidencia',a.expectedEvidence]].map(([k,v])=>`<p><b>${e(k)}</b><br>${e(typeof v==='string'&&v?v:'Pendiente · sin contenido guardado')}</p>`).join('')}${a.hints?.length?`<p><b>Pistas</b></p><ol>${a.hints.map(x=>`<li>${e(x)}</li>`).join('')}</ol>`:'<p><b>Pistas:</b> pendientes o retiradas.</p>'}${a.requirements?.length?`<p><b>Criterios configurados</b></p><ul>${a.requirements.map(x=>`<li>${e([x.label,x.description,x.demandRole].filter(Boolean).join(' · '))}</li>`).join('')}</ul>`:''}</article>`
    :phases.map((phase,pi)=>`<h4>${e(phase.name||`Fase ${pi+1}`)}</h4>${(phase.activities||[]).map(row=>`<article class="callout info" style="display:block"><p><b>${e(row.activityId||'Actividad')} · ${e(row.purpose||'')}</b></p><p><b>Producto</b><br>${e(row.responseDemand?.product||'Pendiente')}</p><p><b>Preparación</b><br>${e(row.preparation?.support||'Pendiente')}</p></article>`).join('')}`).join('');
   const receipt=d.manualReview,editedNotice=d.manualArtifactEdited?`<p class="callout info" data-testid="manual-artifact-edit-receipt">Edición ${e(d.manualArtifactEdit?.sequence||'')} guardada por ${e(d.manualArtifactEdit?.actorId||'docente')} · ${e((d.manualArtifactEdit?.changedFields||[]).join(', ')||'pregunta retirada')}. Informe original: inválido; esta versión sigue sin validar.</p>`:'';
   const priorDecision=d.previousManualReview?`<p class="callout warn" data-testid="manual-review-prior-decision">La decisión anterior corresponde a otra versión (${e(d.previousManualReview.artifactHash)}); ya no aplica al contenido actual.</p>`:'';
-  const form= d.actionAvailability?.recordManualReview?`<form data-submit="crRecordManualReview"><label for="manual-review-decision">Decisión sobre el borrador</label><select id="manual-review-decision" name="decision" data-testid="manual-review-decision"><option value="CONTINUE_DRAFT">Conservar para continuar como borrador</option><option value="REQUEST_CHANGES">Marcar que requiere cambios</option></select><label for="manual-review-reason">Motivo</label><textarea id="manual-review-reason" name="reason" data-testid="manual-review-reason" maxlength="2000" required placeholder="Explica tu decisión sobre este contenido."></textarea><p><small>La decisión es manual y no convierte la revisión automática en PASS.</small></p><button class="btn btn-pri" type="submit" data-testid="record-manual-review">Registrar mi decisión</button></form>`:'';
+  const form= d.actionAvailability?.recordManualReview?`<form data-submit="crRecordManualReview"><label for="manual-review-decision">Decisión sobre el borrador</label><select id="manual-review-decision" name="decision" data-testid="manual-review-decision"><option value="CONTINUE_DRAFT">Conservar para continuar como borrador</option><option value="REQUEST_CHANGES">Marcar que requiere cambios</option></select><label for="manual-review-reason">Motivo</label><textarea id="manual-review-reason" name="reason" data-testid="manual-review-reason" maxlength="2000" required placeholder="Explica tu decisión sobre este contenido."></textarea><p><small>Registrar solo guarda la decisión y el motivo. La generación sigue en pausa.</small></p><button class="btn btn-pri" type="submit" data-testid="record-manual-review">Registrar mi decisión</button></form>`:'';
   const regenerate=saved.kind==='QUESTION'&&d.actionAvailability?.regenerateManualQuestion
    ?'<button class="btn btn-pri" data-act="crRegenerateManualArtifact" data-testid="regenerate-manual-question">Regenerar esta pregunta con IA</button>'
    :saved.kind==='QUESTION'&&d.manualQuestionRegenerationAvailabilityReason?`<small data-testid="manual-question-regeneration-unavailable">${e(d.manualQuestionRegenerationAvailabilityReason)}</small>`:'';
@@ -807,7 +863,7 @@ App.act('crIncorporateQuestionRecovery',()=>{
   const incorporated=d.manualArtifactAdoption?`<p class="callout info" role="status" data-testid="manual-artifact-adopted">Pregunta incorporada en la revisión ${e(d.manualArtifactAdoption.appliedRevision)}. Sigue sin validar; la publicación permanece bloqueada.</p>`:'';
   const phaseUnavailable=saved.kind==='QUESTION'&&d.manualPhaseRegenerationAvailabilityReason
    ?`<small data-testid="manual-phase-regeneration-unavailable">${e(d.manualPhaseRegenerationAvailabilityReason)}</small>`:'';
-  return `<section class="callout warn" style="display:block" data-testid="authoring-manual-review"><h3>${d.manualArtifactEdited?(removed?'Pregunta retirada · contenido conservado':'Edición guardada · revisión pendiente'):receipt?'Decisión docente registrada':'Requiere tu decisión'}</h3><p>${d.manualArtifactEdited?'El informe inválido corresponde a la versión anterior. La edición no se ha validado ni aplicada; puedes modificarla, restaurarla o retirarla sin llamar a IA.':'El informe automático es inválido; no permite concluir que el contenido tenga un defecto ni que esté correcto. Inspecciona el artefacto exacto y registra tu decisión. No es un PASS automático ni una aprobación para publicar.'}</p><details open><summary>Inspeccionar contenido recuperado · ${e(saved.kind==='QUESTION'?'Pregunta':'Diseño')} · ${e(saved.unit)}</summary><p class="mut">${d.manualArtifactEdited?'Versión actual editada en recuperación.':'Contenido exacto asociado al informe automático fallido.'}</p>${content}</details>${phaseAdoptionReceipt}${phaseAdoptionInventory}${!d.actionAvailability?.edit&&phaseAdoption?`<div class="row" style="gap:8px;flex-wrap:wrap">${phaseAdoption}</div>`:''}${editedNotice}${priorDecision}${incorporated}${receipt?`<p role="status" data-testid="manual-review-recorded"><b>Decisión registrada:</b> ${receipt.decision==='CONTINUE_DRAFT'?'Conservar para continuar como borrador':'Solicitar cambios'}. Estado: ${e(receipt.validity)}. ${e(receipt.reason)}</p>`:''}${saved.kind==='QUESTION'&&d.actionAvailability?.edit?`<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn btn-pri" data-act="crEditManualArtifact" data-testid="edit-manual-artifact">${removed?'Restaurar o editar pregunta':'Editar contenido guardado'}</button>${!removed?'<button class="btn" data-act="crRemoveManualArtifact" data-testid="remove-manual-artifact">Retirar pregunta y dejar pendiente</button>':''}${regenerate}${regenerateComponent}${regeneratePhase}${incorporate}${phaseAdoption}</div><p><small>El editor permite guardar campos incompletos. Se conserva motivo, actor y hashes; el borrador, las dependencias y la publicación no se modifican.</small></p>${phaseUnavailable}`:''}${form}<details><summary>${d.manualArtifactEdited?'Diagnóstico del informe automático anterior':'Diagnóstico técnico del informe inválido'}</summary><p>Las citas y observaciones corresponden a la versión que revisó el modelo. No prueban un defecto ni la validez de la versión editada.</p><ul>${(d.issues||[]).map(x=>`<li>${e(typeof x==='string'?x:JSON.stringify(x))}</li>`).join('')}</ul></details></section>`;
+  return `<section class="callout warn" style="display:block" data-testid="authoring-manual-review"><h3>${d.manualArtifactEdited?(removed?'Pregunta retirada · contenido conservado':'Edición guardada · revisión pendiente'):receipt?'Decisión docente registrada':'Revisión del docente'}</h3><p>${d.manualArtifactEdited?'El informe inválido corresponde a la versión anterior. La edición no se ha validado ni aplicada; puedes modificarla, restaurarla o retirarla sin llamar a IA.':receipt?'Tu decisión se guardó. El contenido sigue pendiente de validación.':d.historyReadOnly?'Consulta el contenido de esta revisión.':'El informe automático es inválido; no permite concluir que el contenido tenga un defecto ni que esté correcto. Revisa el contenido antes de decidir.'}</p><details ${saved.kind==='QUESTION'&&!receipt?'open':''}><summary>Inspeccionar contenido recuperado · ${e(saved.kind==='QUESTION'?'Pregunta':'Diseño')} · ${e(saved.unit)}</summary><p class="mut">${d.manualArtifactEdited?'Versión actual editada en recuperación.':'Contenido exacto asociado al informe automático fallido.'}</p>${content}</details>${phaseAdoptionReceipt}${phaseAdoptionInventory}${!d.actionAvailability?.edit&&phaseAdoption?`<div class="row" style="gap:8px;flex-wrap:wrap">${phaseAdoption}</div>`:''}${editedNotice}${priorDecision}${incorporated}${receipt?`<p role="status" data-testid="manual-review-recorded"><b>Decisión registrada:</b> ${receipt.decision==='CONTINUE_DRAFT'?'Conservar para continuar como borrador':'Solicitar cambios'}. ${e(receipt.reason)}</p>`:''}${saved.kind==='QUESTION'&&d.actionAvailability?.edit?`<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn btn-pri" data-act="crEditManualArtifact" data-testid="edit-manual-artifact">${removed?'Restaurar o editar pregunta':'Editar contenido guardado'}</button>${!removed?'<button class="btn" data-act="crRemoveManualArtifact" data-testid="remove-manual-artifact">Retirar pregunta y dejar pendiente</button>':''}${regenerate}${regenerateComponent}${regeneratePhase}${incorporate}${phaseAdoption}</div><p><small>El editor permite guardar campos incompletos. Se conserva motivo, actor y hashes; el borrador, las dependencias y la publicación no se modifican.</small></p>${phaseUnavailable}`:''}${form}<details><summary>${d.manualArtifactEdited?'Diagnóstico del informe automático anterior':'Diagnóstico técnico del informe inválido'}</summary><p>Las citas y observaciones corresponden a la versión que revisó el modelo. No prueban un defecto ni la validez de la versión editada.</p><ul>${(d.issues||[]).map(x=>`<li>${e(typeof x==='string'?x:JSON.stringify(x))}</li>`).join('')}</ul></details></section>`;
  }
 function recoverableInventoryPanel(d){
  const inventory=d.recoverableInventory,entries=Array.isArray(inventory?.entries)?inventory.entries:[];
@@ -892,6 +948,59 @@ function isPostponed(c,d){
  if(!d.operationId)return false;
  try{return sessionStorage.getItem(postponeKey(c,d))==='1'}catch{return false}
 }
+function designReportLimit(d){
+ const reports=d.executionSummary?.units?.find(u=>u.group==='DESIGN')?.reports;
+ return reports&&reports.used>=reports.limit?reports:null;
+}
+function canRecheckGuidance(q){
+ return q?.canCorrect&&q.guidancePresent&&q.issues?.length>0&&q.issues.every(i=>i.code==='AUTHORING_COMPONENT_GUIDANCE_MISSING');
+}
+function correctionHelp(q){
+ const issues=q.issues||[];
+ if(issues.some(i=>i.code==='AUTHORING_COMPONENT_GUIDANCE_MISSING')){
+  if(canRecheckGuidance(q))return 'La orientación ya está en el texto con el encabezado «'+q.guidanceLabel+'». Revísala y confirma si quieres continuar sin reescribirla.';
+  if(!q.guidancePresent)return 'En «Contexto y datos del caso», empieza con «'+(q.guidanceLabel||'Orientación previa')+':» y una indicación breve que ayude sin dar la respuesta.';
+ }
+ if(issues.some(i=>i.component==='RESOURCE')&&q.resourceType==='TABLE')return 'Completa la tabla de la pregunta. Revisa los encabezados y escribe una fila de valores por línea, con las celdas separadas por |.';
+ const issue=issues.find(i=>i.message||i.suggestedAction);
+ return issue?.suggestedAction||issue?.message||'Revisa los campos pendientes, explica el cambio y guarda la corrección. Las preguntas anteriores se conservan.';
+}
+function recoveryStep(d){
+ if(d.historyReadOnly||d.resuming||d.status!=='FAILED'||d.relationRecovery||d.reconciliationRequired||d.pollLost)return null;
+ if(d.questionRecovery){
+  const q=d.questionRecovery;
+  if(q.incorporated)return ['Pregunta incorporada','Vuelve al editor para completar la revisión antes de publicar.'];
+  if(!q.canCorrect)return ['La revisión automática está en pausa',d.actionAvailability?.incorporateRecoveredQuestion?
+   'Puedes incorporar la pregunta al borrador para editarla a mano. Seguirá pendiente de validación.':'Puedes seguir trabajando en el editor. La propuesta se conserva por separado.'];
+  const here='Fase '+(Number(q.target.phaseIndex)+1)+' · pregunta '+(Number(q.target.itemIndex)+1);
+  return [canRecheckGuidance(q)?'Confirma la orientación de la pregunta':here+' · revisión pendiente',correctionHelp(q)];
+ }
+ if(d.humanEscalation?.canAccept)return ['Revisa las observaciones','Si estás de acuerdo, indica el motivo y confirma para continuar con IA. También puedes seguir en el editor sin aceptar.'];
+ const reports=designReportLimit(d),edit=d.designEditing;
+ if((edit||d.designRecovery)&&reports){
+  return ['Se agotaron las revisiones de este diseño','Daniela usó '+reports.used+' de '+reports.limit+' revisiones. Puedes consultar el diseño guardado y seguir en el editor. El intento se conserva por separado.'];
+ }
+ if(d.manualReviewArtifact?.kind==='DESIGN'&&!d.manualReview&&d.actionAvailability?.recordManualReview)
+  return ['Revisa el diseño antes de continuar','Comprueba las actividades y explica tu decisión. Registrar la decisión guarda tu criterio. Después puedes editar el diseño o pedir una revisión con IA si hay intentos disponibles.'];
+ if(edit||d.designRecovery){
+  const title=d.manualReview?'Decisión guardada':edit?.saved?'Diseño guardado':'Revisa el diseño del taller';
+  if(edit?.issues?.length)return [title,'Corrige los datos señalados en el diseño y guarda los cambios.'];
+  if(edit?.saved&&edit.canContinue)return [title,edit.canCompleteRubric?'Confirma que Daniela puede completar la rúbrica y continúa con IA.':'Continúa desde el diseño guardado para revisar y redactar las preguntas con IA.'];
+  if(d.manualReview?.decision==='REQUEST_CHANGES')return [title,'Abre el diseño y la rúbrica para hacer los cambios. Guardar conserva tu edición sin usar IA.'];
+  if(d.designRecovery?.canRetry&&!edit?.saved)return [title,'Puedes pedir otra revisión del diseño con IA o editarlo antes de continuar. Todavía no se han aplicado preguntas.'];
+  return [title,edit?.saved?'El diseño se conserva. No hay otra revisión automática disponible en este intento.':'Consulta el diseño y la rúbrica. Puedes hacer ajustes sin consumir IA o seguir en el editor.'];
+ }
+ if(d.manualReviewArtifact)return d.manualReview?['Decisión guardada','Elige cómo seguir con la pregunta. La decisión por sí sola no aplica cambios al taller.']:null;
+ if(['AUTHORING_ACTION_BUDGET_EXHAUSTED','AUTHORING_OPERATION_BUDGET_EXHAUSTED'].includes(d.errorCode))
+  return ['Este intento alcanzó su límite','La generación se detuvo. Puedes consultar lo recuperado o continuar con tu borrador sin iniciar otra generación.'];
+ return null;
+}
+function manualExit(d){
+ const design=d.actionAvailability?.incorporateRecoveredDesign&&d.recoverableInventory?.entries?.find(row=>row.key==='designRecovery'&&row.canIncorporate&&row.sourceHash);
+ const copy=design?`<button type="button" class="btn btn-sec" data-act="crIncorporateRecoveredDesign" data-artifact-hash="${e(design.sourceHash)}">Usar solo la estructura</button>`:'';
+ return `<div class="cr-recovery-exit"><div class="row"><button type="button" class="btn btn-sec" data-act="crContinueWorkshop">Seguir en el editor</button>${copy}</div>
+ <small>El editor abre tu borrador sin aplicar esta propuesta. Puedes volver desde «Pendientes».${copy?' Usar la estructura copia las fases y la rúbrica sin preguntas, previa confirmación.':''}</small></div>`;
+}
 function continuityView(c,d){
  const review=d.relationRecovery;
  const global=!!review||(d.stage==='COHERENCE_REVIEW'&&d.promptDiagnostics?.latest?.unitGroup==='RELATIONS'&&d.errorCode==='AUTHORING_PROMPT_CONTEXT_EXCEEDED');
@@ -930,13 +1039,14 @@ function generationDiagnosticPanel(c){
   return [...new Map(selected.map(field=>[field.name,field])).values()].slice(0,8)
    .map(field=>`${e(field.name)}: ${Number(field.characters).toLocaleString('es-CO')} caracteres`).join(' · ');};
  const promptDiagnosticsDisclosure=promptEntries.length?`<details data-testid="authoring-prompt-diagnostics" style="margin:8px 0"><summary>Ver tamaño y composición de los prompts guardados</summary><div class="callout info" style="margin-top:8px"><small>Son estimaciones locales por caracteres/2, no tokens facturados ni el límite de contexto del proveedor. Límite aplicado: ${promptMetric?.inputLimitBasis==='LOCAL_OUTPUT_MULTIPLIER'?`salida × ${Number(promptMetric.inputLimitMultiplier)||10}`:'configuración local'}.</small>${promptEntries.map(metric=>`<p><b>${e(metric.stage)}</b>${metric.unitGroup?` · grupo ${e(metric.unitGroup)}`:''} · entrada estimada ${Number(metric.estimatedInputTokens).toLocaleString('es-CO')} / techo local ${Number(metric.inputTokenLimit).toLocaleString('es-CO')} · salida ${Number(metric.outputTokenLimit).toLocaleString('es-CO')} · ${e(metric.provider||'proveedor')} / ${e(metric.model||'modelo')}<br>${promptSectionsText(metric)||'Sin desglose de secciones disponible.'}</p>`).join('')}</div></details>`:'';
- const view=continuityView(c,d);
+ const view=continuityView(c,d),step=view.global?null:recoveryStep(d);
+ if(step)[view.title,view.description]=step;
  if(d.postponed&&!d.resuming)return `<div class="cr-continuity cr-later" data-testid="authoring-generation-diagnostic"><button class="btn btn-sm" data-act="crRestoreDiagnostic">Pendientes (1) · ${e(view.title)}</button></div>`;
  return `<section class="cr-continuity" data-testid="authoring-generation-diagnostic" aria-labelledby="cr-next-action">
   <div class="cr-notice-head"><div><div class="cr-kicker">${d.historyReadOnly?'En el historial':d.resuming?'En curso':d.status==='CANCELLED'?'Cancelado':'Revisión pendiente'}</div>
    <h3 id="cr-next-action" tabindex="-1">${e(view.title)}</h3></div>
    ${!d.resuming?'<button type="button" class="btn btn-sm btn-ghost" data-act="crDismissGenerationDiagnostic" title="Ocultar diagnóstico">Posponer</button>':''}</div>
-  <p role="status">${e(view.description)}</p>
+  <p role="status" ${step?'data-testid="recovery-next-step"':''}>${e(view.description)}</p>
   ${view.global?`<div class="cr-chips" data-testid="authoring-relations-progress">${view.verified!=null?`<span>${view.verified} de ${view.total} revisadas individualmente</span>`:''}<span>Revisión conjunta ${d.resuming?'en curso':'pendiente'}</span></div>`:unitProgress}
   ${view.questions.length?`<details data-testid="authoring-question-previews"><summary>Ver preguntas revisadas (${view.questions.length})</summary><ol>${view.questions.map((x,index)=>`<li><small>Fase ${Number(x.phaseIndex)+1} · Pregunta ${Number(x.itemIndex)+1}</small><p>${e(x.question)}</p>${d.historyReadOnly||d.resuming?'':`<button type="button" class="btn btn-sm btn-sec" data-act="crUseVerifiedStem" data-at="${index}">Usar enunciado en una pregunta nueva</button>`}</li>`).join('')}</ol></details>`:''}
   ${view.global&&!d.historyReadOnly&&!d.resuming?`<div class="cr-chips">
@@ -946,20 +1056,21 @@ function generationDiagnosticPanel(c){
    ${view.canReview?'<small>Usa IA para revisar las relaciones y, si corresponde, preparar la bienvenida. Podrás revisar el resultado antes de aplicarlo.</small>':'<small>La revisión automática requiere una versión compatible. Puedes continuar a mano.</small>'}`:''}
   ${d.pollLost?'<button type="button" class="btn btn-sec" data-act="crCheckRecovery">Consultar estado</button>':d.resuming?'<div role="status"><span class="authoring-generation-spinner" aria-hidden="true"></span> Verificando los avances guardados…</div>':''}
   ${d.currentProgressMessage?`<div class="callout info" data-testid="authoring-generation-live-progress" role="status">${e(d.currentProgressMessage)}</div>`:''}
-  ${disposition}
+  ${d.reviewDisposition==='CONTENT_DEFECT'&&canRecheckGuidance(d.questionRecovery)&&!d.historyReadOnly?'':disposition}
   ${manualReviewPanel(d)}
   ${d.historyReadOnly?`<p class="callout info" data-testid="authoring-history-read-only">Operación de historial: revisión fuente ${Number(d.sourceRevision)||'desconocida'} · borrador actual ${Number(d.currentRevision)||'desconocida'}. No se puede reanudar ni regenerar desde aquí. Si la pregunta recuperada es íntegra y compatible, puedes pedir su incorporación explícita; la mezcla comprobará los cambios y bloqueará los conflictos.</p>`:''}
-  ${recoverableInventoryPanel(d)}
   ${d.reconciliationRequired?'<p class="callout warn" data-testid="authoring-consumption-unconfirmed">Hay consumo pendiente de confirmar. La reanudación permanece bloqueada hasta conciliar la llamada registrada; no repitas Generar para resolverlo.</p>':''}
   ${questionRecoveryPanel(d)}
   ${humanEscalationPanel(d)}
   ${designRecoveryPanel(d)}
   ${recoveryArtifact}
   ${d.errorCode==='QUOTA_EXCEEDED'&&d.detailMessage?`<p data-testid="authoring-quota-detail">${e(d.detailMessage)}</p><small>Este diagnóstico corresponde al intento registrado. Si la cuota se amplió después, prepara un nuevo intento.</small>`:''}
-  ${d.historyReadOnly?'':d.designRecovery?'':recovery}
+  ${d.historyReadOnly||d.designRecovery||d.questionRecovery||d.humanEscalation?'':recovery}
   ${!d.historyReadOnly&&d.status==='PENDING'?`<button type="button" class="btn btn-sm" data-act="crStopFailedGeneration" data-operation-id="${e(d.operationId)}" data-testid="authoring-cancel-operation">Cancelar generación y conservar avances</button>`:''}
   ${!view.global&&canResume?`<div class="row" style="margin-top:10px"><button class="btn btn-sm btn-pri" data-act="crResumeGeneration" data-operation-id="${e(d.operationId)}" ${d.retryReviewAvailable?'data-testid="authoring-review-retry"':''}>${d.retryReviewAvailable?'Reintentar revisión de la pregunta':'Reanudar etapas compatibles'}</button><small class="mut">${d.retryReviewAvailable?'Se conserva la pregunta y su evaluación; solo se solicita nuevamente un informe de revisión válido.':'Conserva el mismo trabajo; se volverán a generar solo etapas que no puedan reutilizarse.'}</small></div>`:''}
   ${!canResume&&d.errorCode==='QUOTA_EXCEEDED'&&(!d.scope||d.scope==='FULL')?`<div class="row" style="margin-top:10px"><button type="button" class="btn btn-sm btn-pri" data-act="crOpenAiModal" data-scope="FULL">Preparar un nuevo intento</button><small>Revisa la selección y pulsa Generar cuando esté lista.</small></div>`:''}
+  ${!view.global&&!d.historyReadOnly&&!d.resuming&&d.status==='FAILED'&&(step||!canResume||d.manualReviewArtifact)?manualExit(d):''}
+  ${recoverableInventoryPanel(d)}
   <details class="cr-technical" data-testid="authoring-technical-details"><summary>Ver diagnóstico y etapas guardadas</summary>
   <small>El intento anterior · ${e(artifact)} ${e(d.stage||'FAILED')}</small>
   ${promptSizeDiagnostic}
@@ -969,6 +1080,9 @@ function generationDiagnosticPanel(c){
  </section>`;
 }
 
+function focusRecoveryStep(){
+ requestAnimationFrame(()=>{if(!App.ui.modal)document.getElementById('cr-next-action')?.focus()});
+}
 function setDiagnosticLater(later){
  const c=CR(),d=c.generationDiagnostic;if(!d||d.resuming)return;
  if(d.operationId)try{
@@ -995,11 +1109,18 @@ App.act('crContinuityChat',()=>keepWorking(true));
 async function followQuestionRecovery(operation,diagnostic){
   const owner=captureCreatorContext();
   if(!creatorContextIsCurrent(owner)||operation.draftId!==CR().draftId||operation.id!==diagnostic.operationId)return;
-  App.mutate(state=>{state.creator.pendingGenerationOperationId=operation.id;state.creator.generationDiagnostic={...diagnostic,status:operation.status,resuming:true}},true);
+  App.mutate(state=>{state.creator.pendingGenerationOperationId=operation.id;state.creator.generationDiagnostic={...diagnostic,submitting:false,status:operation.status,resuming:true}},true);
   refreshGenerationDiagnostic();
   while(operation.status==='PENDING'){
    await new Promise(resolve=>setTimeout(resolve,1800));
-   operation=(await App.api.get(`/api/v1/authoring/operations/${encodeURIComponent(operation.id)}`,{timeout:45000})).operation;
+   try{operation=(await App.api.get(`/api/v1/authoring/operations/${encodeURIComponent(operation.id)}`,{timeout:45000})).operation}
+   catch{
+    if(creatorContextIsCurrent(owner)&&CR().generationDiagnostic?.operationId===diagnostic.operationId){
+     App.mutate(({creator})=>{creator.generationDiagnostic.pollLost=true},true);
+     refreshGenerationDiagnostic();UI.toast('La consulta se interrumpió. Comprueba el estado sin repetir la generación.','warn');
+    }
+    return;
+   }
    if(!creatorContextIsCurrent(owner)||CR().generationDiagnostic?.operationId!==diagnostic.operationId)return;
    App.mutate(state=>{if(state.creator.generationDiagnostic)state.creator.generationDiagnostic={...state.creator.generationDiagnostic,currentStage:operation.stage||operation.progress?.stage||'QUEUED',currentProgressMessage:generationProgressMessage(operation.progress,operation.stage),executionSummary:operation.progress?.executionSummary||state.creator.generationDiagnostic.executionSummary,componentActions:operation.progress?.componentActions||state.creator.generationDiagnostic.componentActions,progressSnapshot:generationProgressSnapshot(operation.progress,operation.stage)||state.creator.generationDiagnostic.progressSnapshot,resuming:true}},true);
    refreshGenerationDiagnostic();
@@ -1012,7 +1133,8 @@ async function followQuestionRecovery(operation,diagnostic){
   }
   if(operation.status==='FAILED'||operation.status==='CANCELLED')rememberGenerationFailure(operation);
   App.mutate(state=>{state.creator.pendingGenerationOperationId=null},true);
-  UI.toast(operation.status==='CANCELLED'?'La operación se canceló; el borrador sigue guardado.':'La reanudación se detuvo. Revisa el diagnóstico guardado.','warn');
+  focusRecoveryStep();
+  UI.toast(operation.status==='CANCELLED'?'La operación se canceló. El borrador sigue guardado.':'La generación quedó en pausa. Revisa el siguiente paso.','warn');
 }
 App.act('crCheckRecovery',async el=>{
  const c=CR(),d=c.generationDiagnostic,owner=captureCreatorContext();
@@ -3272,7 +3394,7 @@ async function executeAiGeneration({ scope, instruction, lockedFields = [], targ
    if (op.status === 'FAILED') {
      try{sessionStorage.removeItem(requestStorageKey)}catch{}
     rememberGenerationFailure(op);
-    UI.toast('La generación se detuvo. Consulta el diagnóstico guardado en el editor.', 'warn');
+    UI.toast('La generación quedó en pausa. Revisa el siguiente paso en el editor.', 'warn');
     setProgress(op.stage||'FAILED',op.errorMessage||'La propuesta quedó guardada para reintentar.');
     App.mutate(s=>{s.ui.f.authoringGenerationRequestKey=null;s.creator.pendingGenerationOperationId=null});
     return false;

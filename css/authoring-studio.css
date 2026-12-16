@@ -806,6 +806,21 @@
 /* Workshop continuity · editor and generation preparation */
 .cr-continuity{box-sizing:border-box;margin:12px 0 20px;padding:clamp(14px,2vw,24px);border:1px solid #d8dfef;border-radius:16px;background:#fff;color:#192445;box-shadow:0 4px 14px #18377408;overflow-wrap:anywhere;font-size:14px;line-height:1.5}
 .cr-continuity.cr-later{padding:6px 10px}
+.cr-continuity{min-width:0;overflow-wrap:anywhere}
+.cr-continuity [data-testid=recovery-next-step]{max-width:76ch;line-height:1.55;margin-block:8px 14px}
+.cr-continuity .cr-recovery-exit{margin:14px 0;padding-top:14px;border-top:1px solid #d8dfef}
+.cr-continuity .cr-recovery-exit small,.cr-recovery-note{display:block;margin-top:8px;line-height:1.5;color:#475569}
+.cr-continuity .row,.cr-continuity .cr-recovery-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.cr-continuity :is(.btn,button){white-space:normal;max-width:100%;height:auto;min-height:36px;text-align:center}
+.cr-continuity :is(input,select,textarea,details,form,.callout){min-width:0;max-width:100%;box-sizing:border-box}
+.cr-continuity [data-submit=crRecordManualReview] :is(textarea,select){display:block;width:100%;margin:6px 0 14px}
+.cr-continuity [data-submit=crRecordManualReview] textarea{min-height:76px}
+.cr-continuity [data-testid=authoring-recoverable-inventory]{display:block;max-width:100%}
+.cr-continuity [data-testid=authoring-generation-unit-progress]{display:block;line-height:1.6}
+.cr-continuity .btn[data-act=crStopFailedGeneration]:not(.btn-pri){background:transparent;color:#384e72;border:1px solid transparent;box-shadow:none;text-decoration:underline;text-underline-offset:3px}
+.cr-continuity .btn[data-act=crStopFailedGeneration]:hover{border-color:currentColor}
+.cr-continuity .cr-recovery-actions{margin-top:12px}
+@media(max-width:560px){.cr-continuity :is(.cr-recovery-actions,.cr-recovery-exit) .btn{width:100%;justify-content:center;min-height:44px}}
 .cr-continuity .cr-notice-head,.cr-continuity .cr-chips{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .cr-continuity .cr-notice-head{align-items:flex-start;justify-content:space-between}
 .cr-continuity h3{margin:4px 0 0;font-size:clamp(17px,1.6vw,21px);letter-spacing:-.02em;line-height:1.3}
