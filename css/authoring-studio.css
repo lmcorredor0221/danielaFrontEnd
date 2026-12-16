@@ -841,6 +841,7 @@
 .d7 :is(.r9-base,.r9-start) .field{display:grid;gap:6px;align-items:start;font-weight:650}
 .d7 .r9-base .field{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .d7 :is(.r9-base,.r9-start) .field label{font-size:16px;font-weight:650;margin:0}
+.d7 .field .rule-help{display:block;white-space:normal;overflow-wrap:anywhere;font:400 13px/1.4 "Segoe UI",system-ui,sans-serif;color:#475977;margin:3px 0 0}
 .d7 .r9-base[open] summary{margin-bottom:16px}
 .d7 .r9-base .d7-threshold{margin-top:9px;padding:0;font-size:13px;line-height:1.5;color:#53637b;background:transparent}
 .r9-base summary{padding:6px 0;cursor:pointer;font-weight:650;overflow-wrap:anywhere;line-height:1.5;color:#24316d}

@@ -1766,8 +1766,8 @@ function defaultLanguage(){
  return [S()?.brand?.workshopLang,S()?.brand?.defaultWorkshopLang,'es'].find(k=>enabled.includes(k))||enabled[0];
 }
 function contentLanguage(cfg){return cfg.language||cfg.lang||defaultLanguage()}
-function authoringField(label,control){
- return `<label class="field"><span>${e(label)}</span>${control}</label>`;
+function authoringField(label,control,help=''){
+ return `<label class="field"><span>${e(label)}${help?`<small class="rule-help">${e(help)}</small>`:''}</span>${control}</label>`;
 }
 function languageField(cfg){
  const code=contentLanguage(cfg),options=enabledWorkshopLanguages().map(k=>[k,workshopLanguages[k]]);
@@ -1779,13 +1779,16 @@ function settingsSummary(cfg){
  return e(mode)+(mode==='Automática'?' · '+e(cfg.minConfidence??75)+' %':'')+' · '+(({FORMATIVE:'Formativo',RIGOROUS:'Riguroso'})[cfg.rigorLevel]||'Estándar');
 }
 function rulesFields(cfg,includeLanguage){
+ const mode=cfg.evalMode||'Híbrida',rigor=cfg.rigorLevel||'STANDARD';
+ const evaluationHelp={Híbrida:'La IA propone la nota y tú la confirmas.',Automática:'La IA califica si alcanza la confianza mínima.',Manual:'Tú calificas cada respuesta.'};
+ const rigorHelp={FORMATIVE:'Tolerancia alta. Admite lenguaje cotidiano y crédito parcial.',STANDARD:'Tolerancia media. Exige los conceptos centrales.',RIGOROUS:'Tolerancia baja. Exige precisión técnica para certificar.'};
  return `<div class="grid g2">
-   ${authoringField('Modo de evaluación',UI.sel('evalMode',[['Híbrida','Híbrida (IA propone + Docente firma)'],['Automática','Automática (si supera confianza mín.)'],['Manual','Manual (100 % docente)']],cfg.evalMode||'Híbrida',{chg:'crEvaluationMode'}))}
-   ${authoringField('Exigencia y tolerancia pedagógica',UI.sel('rigorLevel',[['FORMATIVE','Formativo (Tolerancia Alta · Lenguaje cotidiano y crédito parcial)'],['STANDARD','Estándar (Tolerancia Media · Exige conceptos nucleares)'],['RIGOROUS','Riguroso / Certificación (Tolerancia Baja · Precisión técnica estricta)']],cfg.rigorLevel||'STANDARD',{bind:'creator.cfg.rigorLevel'}))}
+   ${authoringField('Modo de evaluación',UI.sel('evalMode',Object.keys(evaluationHelp).map(k=>[k,k]),mode,{chg:'crEvaluationMode'}),evaluationHelp[mode])}
+   ${authoringField('Exigencia y tolerancia pedagógica',UI.sel('rigorLevel',[['FORMATIVE','Formativo'],['STANDARD','Estándar'],['RIGOROUS','Riguroso']],rigor,{bind:'creator.cfg.rigorLevel'}),rigorHelp[rigor])}
    ${authoringField('Confianza mínima IA (%)',includeLanguage?UI.input('minConfidence',cfg.minConfidence??75,{type:'number',min:50,max:99,bind:'creator.cfg.minConfidence'}):`<input type="number" name="minConfidence" value="${e(cfg.minConfidence??75)}" min="50" max="99" data-in="crStartLimit">`)}
    ${includeLanguage?languageField(cfg):''}
   </div>
-  <div class="d7-threshold">${cfg.evalMode==='Manual'?'Revisarás las respuestas personalmente.':`Umbral elegido · ${e(cfg.minConfidence??75)} %. La política institucional también puede exigir revisión.`}</div>`;
+  <div class="d7-threshold">${mode==='Manual'?'La confianza mínima se conserva por si cambias de modo.':`Umbral elegido · ${e(cfg.minConfidence??75)} %. La política institucional también puede exigir revisión.`}</div>`;
 }
 function validSettings(c){
  const code=contentLanguage(c.cfg),limit=Number(c.cfg.minConfidence??75);
