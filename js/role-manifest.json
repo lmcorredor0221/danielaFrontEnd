@@ -24,6 +24,7 @@
       "js/views/docente/workshop-grading.js",
       "js/views/docente/creator.js",
       "js/views/docente/weights.js",
+      "js/views/docente/group-diagnosis.js",
       "js/views/docente/group.js",
       "js/views/docente/gauss.js",
       "js/views/docente/student.js",

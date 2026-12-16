@@ -6,8 +6,12 @@ const key=()=>{const sec=Q.sectionOfTeacher();return 'teacher_reviews_'+S().sess
 const cache=()=>App.store.server.get(key());
 const reviewDetails=new Map(),detailRequests=new Map(),detailErrors=new Map();
 const evaluation=id=>reviewDetails.get(id);
-const remediationKey=studentId=>'teacher_remediation_'+S().session.tenantId+'_'+App.me('docente').id+'_'+studentId;
+const remediationKey=studentId=>App.store.scopedKey('teacher_remediation',{sectionId:Q.sectionOfTeacher()?.id,subjectId:Q.sectionOfTeacher()?.subjectId})+'|'+studentId;
 const recoveryKey=sessionId=>'teacher_recovery_'+S().session.tenantId+'_'+App.me('docente').id+'_'+sessionId;
+App.invalidateDiagnosisReview=(id,student)=>{
+ reviewDetails.delete(id);detailErrors.delete(id);
+ App.store.server.invalidate(remediationKey(student));
+};
 function mathClarificationContext(row){
  const details=row?.verification?.details;
  if(details?.mathClarificationOnly!==true)return '';
@@ -19,12 +23,13 @@ function mathClarificationContext(row){
 }
 function loadRemediationPlans(studentId,force=false){
  if(!studentId||!App.api?.get)return;
- const cache=App.store.server.get(remediationKey(studentId));
+ const sec=Q.sectionOfTeacher();if(!sec)return;
+ const target=remediationKey(studentId),cache=App.store.server.get(target);
  if(!force&&['loading','success','error'].includes(cache.status))return;
- App.store.server.loading(remediationKey(studentId));
- App.api.get('/api/v1/remediation/plans?studentId='+encodeURIComponent(studentId))
-  .then(result=>{App.store.server.set(remediationKey(studentId),{plans:result.plans||[]});App.refresh()})
-  .catch(error=>{App.store.server.error(remediationKey(studentId),error);App.refresh()});
+ App.store.server.loading(target);
+ return App.api.get('/api/v1/remediation/plans?'+new URLSearchParams({studentId,sectionId:sec.id,subjectId:sec.subjectId}))
+  .then(result=>{App.store.server.set(target,{plans:result.plans||[]});App.refresh()})
+  .catch(error=>{App.store.server.error(target,error);App.refresh()});
 }
 function loadRecovery(sessionId,force=false){
  if(!sessionId||!App.api?.get)return Promise.resolve(null);
@@ -93,7 +98,8 @@ App.reg('docente','review',{label:'nav.review',icon:'eye',nav:1,order:7,mount(){
  if(state.status!=='success')return UI.page('Revisión docente','',UI.loading('Cargando evaluaciones e intervenciones…'));
  const route=App.parse(),routeSelection=rows.find(row=>row.id===route.param&&(!route.subparam||row.assignmentId===route.subparam));
  if(state.data&&!state.data.supportReady&&!state.data.supportLoading)loadReviewSupport(sec.id);
- const selectedSummary=routeSelection||rows.find(row=>row.id===App.ui.f.rv)||rows[0],selectedId=selectedSummary?.id||route.param||'';
+ const fromDiagnosis=App.ui.f.diagnosisReview?.id===route.param&&App.ui.f.diagnosisReview?.section===sec.id;
+ const selectedSummary=routeSelection||rows.find(row=>row.id===App.ui.f.rv)||rows[0],selectedId=fromDiagnosis?route.param:(selectedSummary?.id||route.param||'');
  if(selectedId&&!reviewDetails.has(selectedId)&&!detailRequests.has(selectedId)&&!detailErrors.has(selectedId))loadReviewDetail(selectedId);
  const selected=selectedId?reviewDetails.get(selectedId):null;
  const supportError=state.data?.supportError?UI.callout(e(state.data.supportError),'warn','alert')+UI.btn('Reintentar recursos','rvSupportRetry',{kind:'sec',size:'sm'}):'';
@@ -113,13 +119,15 @@ App.reg('docente','review',{label:'nav.review',icon:'eye',nav:1,order:7,mount(){
  const remediation=selected?App.store.server.get(remediationKey(selected.studentId)):null;
  const recovery=selected?App.store.server.get(recoveryKey(selected.sessionId)):null;
  const detailPanel=selected?renderEvaluation(selected,remediation,recovery):selectedId?(detailRequests.has(selectedId)?UI.card('Detalle de evaluación',UI.loading('Consultando una evaluación…')):UI.card('Detalle de evaluación',UI.callout(e(detailErrors.get(selectedId)||'No fue posible consultar esta evaluación.'),'warn','alert')+UI.btn('Reintentar','rvDetailRetry',{kind:'sec',data:{id:selectedId}}))):'';
- return UI.page('Revisión docente',Q.secName(sec),inbox+mathTraceCard+mathTraceDetail+'<div class="split" style="margin-top:16px">'+list+detailPanel+'</div>',App.secSelector()+UI.btn('Actualizar bandeja','rvRefresh',{kind:'sec'}));
+ const back=fromDiagnosis?UI.btn('Volver al diagnóstico','goGroup',{kind:'sec',size:'sm'}):'';
+ const body=fromDiagnosis?detailPanel+inbox+mathTraceCard+mathTraceDetail+list:inbox+mathTraceCard+mathTraceDetail+'<div class="split" style="margin-top:16px">'+list+detailPanel+'</div>';
+ return UI.page('Revisión docente',Q.secName(sec),body,back+App.secSelector()+UI.btn('Actualizar bandeja','rvRefresh',{kind:'sec'}));
 }});
 function renderEvaluation(row,remediationState,recoveryState){
  const proposal=row.proposal,qhelp=row.scoringPolicy==='QUESTION_HELP_V1',suggested=proposal?.publishedGradeExact??proposal?.suggestedScore??row.aiSuggestedScore;
  const official=row.publishedGrade?.score??row.publishedGrade?.finalScore??row.publishedGrade??(row.status==='PUBLISHED'?row.finalScore:null),base=row.baseScore;
  const items=row.itemResults||proposal?.items||[],reviewed=['APPROVED','MODIFIED','CONFIRMED'].includes(row.status),note=App.ui.reviewNotes?.[row.id]||'';
- let body='<div data-testid="review-detail" data-evaluation-id="'+e(row.id)+'"><p>'+UI.tag(e(labels[row.status]||row.status),row.status==='PUBLISHED'?'ok':'warn')+' · Revisión '+(row.revision??'—')+'</p><dl class="kv"><dt>Propuesta</dt><dd>'+(suggested==null?'Sin propuesta numérica':point(suggested)+' / 5')+'</dd><dt>Confianza registrada</dt><dd>'+(row.aiConfidence==null?'Sin dato':e(String(row.aiConfidence))+' %')+'</dd><dt>Nota oficial</dt><dd data-testid="review-official-grade">'+(official==null?'Sin publicación':point(official)+' / 5')+'</dd>'+(base!=null&&String(base)!==String(official)?'<dt>Nota base</dt><dd data-testid="review-base-grade">'+point(base)+' / 5</dd>':'')+(row.calibration?.adjusted?'<dt>Ajuste de cohorte</dt><dd data-testid="review-cohort-adjustment">'+e(String(row.calibration.activeAdjustmentCount))+' ajuste(s) vigentes · +'+e(String(row.calibration.activeDeltaExact))+' puntos</dd>':'')+'</dl>';
+ let body='<div data-testid="review-detail" data-evaluation-id="'+e(row.id)+'"><p><b>'+e(row.studentName||'Estudiante')+'</b></p><p>'+UI.tag(e(labels[row.status]||row.status),row.status==='PUBLISHED'?'ok':'warn')+' · Revisión '+(row.revision??'—')+'</p><dl class="kv"><dt>Propuesta</dt><dd>'+(suggested==null?'Sin propuesta numérica':point(suggested)+' / 5')+'</dd><dt>Confianza registrada</dt><dd>'+(row.aiConfidence==null?'Sin dato':e(String(row.aiConfidence))+' %')+'</dd><dt>Nota oficial</dt><dd data-testid="review-official-grade">'+(official==null?'Sin publicación':point(official)+' / 5')+'</dd>'+(base!=null&&String(base)!==String(official)?'<dt>Nota base</dt><dd data-testid="review-base-grade">'+point(base)+' / 5</dd>':'')+(row.calibration?.adjusted?'<dt>Ajuste de cohorte</dt><dd data-testid="review-cohort-adjustment">'+e(String(row.calibration.activeAdjustmentCount))+' ajuste(s) vigentes · +'+e(String(row.calibration.activeDeltaExact))+' puntos</dd>':'')+'</dl>';
  if(row.reasons?.length)body+='<p class="mut">'+e(row.reasons.join(' · '))+'</p>';
  if(row.aiRationale)body+='<p>'+e(row.aiRationale)+'</p>';
  if(qhelp)body+='<div class="tbl"><table><thead><tr><th>Ítem</th><th>Estado</th><th>Ayudas</th><th>Puntos</th><th>Detalle</th><th></th></tr></thead><tbody>'+items.map(item=>'<tr data-item-id="'+e(item.itemId)+'"><td>'+e(item.itemId)+'</td><td>'+e(item.status)+'</td><td>'+(item.highestDeliveredLevel??'—')+'</td><td>'+point(item.points??item.exactPoints)+' / '+point(item.maxPoints)+'</td><td>'+(item.componentScoring?.components?.length?'<details><summary>Componentes</summary><ul>'+item.componentScoring.components.map(c=>'<li>'+e(c.label)+': '+e(c.earnedPoints)+' / '+e(c.maxPoints)+' · '+Math.round(c.achievementBps/100)+' % logrado · factor '+Math.round(c.helpFactorBps/100)+' %</li>').join('')+'</ul></details>':'—')+'</td><td>'+(row.revision!=null&&item.revision!=null?UI.btn('Corregir resultado','rvReviseItem',{kind:'sec',size:'sm',data:{id:row.id,item:item.itemId,testid:'review-correct-item'}}):'')+'</td></tr>').join('')+'</tbody></table></div>';
@@ -132,14 +140,14 @@ function renderEvaluation(row,remediationState,recoveryState){
  return UI.card(e(row.workshopTitle||'Evaluación'),body+'</div><small class="mut">Aprobar y publicar son acciones distintas. Las correcciones conservan la publicación anterior hasta publicar la nueva revisión.</small></div>');
 }
 function renderRemediation(row,state,recoveryState){
- const plans=state?.data?.plans||[],plan=plans.find(item=>item.sourceSessionId===row.sessionId);
+ const plans=state?.data?.plans||[],plan=plans.find(item=>item.sourceSessionId===row.sessionId&&item.status!=='SUPERSEDED'&&(row.reviewedSessionRevision==null||Number(item.sourceRevision)===Number(row.reviewedSessionRevision)));
  let content;
  if(state?.status==='error')content='<div role="alert">No fue posible consultar el plan de refuerzo. '+UI.btn('Reintentar','rvLoadRemediation',{kind:'sec',size:'sm',data:{student:row.studentId}})+'</div>';
  else if(!state||state.status==='loading'||state.status==='idle')content='<span role="status">Consultando diagnóstico y plan de refuerzo…</span>';
  else if(!plan)content='<p class="mut">No hay diagnóstico registrado para este cierre. El plan se deriva de los resultados determinísticos y puede incluir ítems pendientes de revisión.</p>'+UI.btn('Actualizar diagnóstico','rvDiagnose',{kind:'sec',size:'sm',data:{session:row.sessionId,student:row.studentId,testid:'remediation-diagnose'}});
  else{
   const status={WAITING_REVIEW:'Pendiente de revisión docente',ACTIVE:'Activo',AWAITING_APPROVAL:'Taller pendiente de aprobación',COMPLETED:'Completado',SUPERSEDED:'Reemplazado'}[plan.status]||plan.status;
-  const gaps=(plan.gaps||[]).map(g=>e(g.sourceItemId)+': '+e(g.reason||g.diagnosis)).join(' · ')||'Sin brechas confirmadas';
+  const gaps=(plan.gaps||[]).map(g=>e(g.sourceItemId)+' · '+e(g.diagnosis==='ACHIEVED_ASSISTED'?'Logro con ayuda. Comprobar autonomía en una tarea nueva.':g.gapType==='PARTIAL'?'Logro parcial. Revisar el componente pendiente.':g.reason||g.diagnosis)).join(' · ')||'Sin brechas confirmadas';
   content='<div data-testid="teacher-remediation-plan" data-plan-id="'+e(plan.id)+'" data-plan-status="'+e(plan.status)+'"><b>'+e(status)+'</b><p class="mut">'+gaps+'</p>';
   if(plan.status==='WAITING_REVIEW')content+='<small class="mut">Los resultados no confirmados no generan brechas hasta que termine la revisión.</small>';
   if(plan.status==='ACTIVE')content+=UI.btn('Preparar taller de refuerzo','rvPrepareRemediation',{kind:'pri',size:'sm',disabled:App.ui.remediationBusyPlan===plan.id,data:{id:plan.id,testid:'remediation-prepare-workshop'}});
@@ -163,7 +171,7 @@ function renderRemediation(row,state,recoveryState){
 }
 async function postReview(row,action,payload){
  if(App.ui.reviewBusy)return false;App.ui.reviewBusy=true;
- try{await App.api.post('/api/v1/evaluator/reviews/'+encodeURIComponent(row.id)+'/'+action,{...payload,expectedRevision:row.revision});await loadReviews(true);UI.toast(action==='publish'?'Nota publicada.':'Decisión guardada.');}
+ try{await App.api.post('/api/v1/evaluator/reviews/'+encodeURIComponent(row.id)+'/'+action,{...payload,expectedRevision:row.revision});App.invalidateDiagnosisReview(row.id,row.studentId);await loadReviews(true);UI.toast(action==='publish'?'Nota publicada.':'Decisión guardada.');}
  catch(error){UI.toast(error.message||'No se pudo guardar la decisión.','err');if(error.status===409)await loadReviews(true);return false}
  finally{App.ui.reviewBusy=false}
 }
@@ -223,6 +231,7 @@ App.act('rvPrepareRemediation',async el=>{
  try{
   const result=await App.api.post('/api/v1/remediation/plans/'+encodeURIComponent(el.dataset.id)+'/workshop',{idempotencyKey:U.uid('rem_ui')});
   if(!result?.draft?.id)throw new Error('El servicio no devolvió un borrador para revisión.');
+  const learner=App.ui.f.diagnosisReview?.student;if(learner)App.store.server.invalidate(remediationKey(learner));
   await App.openAuthoringDraft(result.draft.id);
   UI.toast('El taller quedó en el editor con sus brechas y blueprint de recuperación preservados.','ok');
  }catch(error){UI.toast(error.message||'No fue posible preparar el taller de refuerzo.','err')}
