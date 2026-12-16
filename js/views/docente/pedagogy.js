@@ -248,10 +248,11 @@ App.reg('docente','pedagogy',{label:'nav.pedagogy',icon:'book',nav:1,order:5,mou
  const concepts=(s.concepts||[]).filter(c=>c.subjectId===sub.id&&curriculumScopeMatches(c,scope));
  const objs=(s.learningObjectives||[]).filter(o=>o.subjectId===sub.id&&curriculumScopeMatches(o,scope));
  const crits=(s.curriculumCriteria||[]).filter(a=>a.subjectId===sub.id&&curriculumScopeMatches(a,scope));
- const libraryReady=!!(App.ui.f.workshopLibraryLoaded&&library&&library.tenantId===tenantId&&library.teacherId===teacherId&&library.subjectId===sub.id);
- const libraryError=App.ui.f.workshopLibraryOwner===`${tenantId}:${teacherId}:${sub.id}`?App.ui.f.workshopLibraryError:'';
+ const currentLibrary=App.ui.f.workshopLibraryOwner===App.workshopLibraryContextKey();
+ const libraryReady=!!(currentLibrary&&App.ui.f.workshopLibraryLoaded&&library&&library.tenantId===tenantId&&library.teacherId===teacherId&&library.subjectId===sub.id);
+ const libraryError=currentLibrary?App.ui.f.workshopLibraryError:'';
  const wss=libraryReady?(library.workshops||[]).filter(w=>w.subjectId===sub.id&&(w.status==='PUBLISHED'||w.status==='Publicado')):[];
- const competencyDiagnostics=wss.map(w=>({workshop:w,selection:App.workshopCompetencySelection(w.config)}));
+ const competencyDiagnostics=wss.map(w=>({workshop:w,selection:App.workshopPresentation.publishedCurriculum(w.config).selection}));
  const hasCompetencyConflict=competencyDiagnostics.some(({selection})=>selection.conflict||selection.invalidCanonical||selection.invalidLegacy);
  const unresolvedCompetencies=competencyDiagnostics.flatMap(({workshop,selection})=>selection.ids.filter(id=>!comps.some(comp=>comp.id===id)).map(id=>({title:workshop.title,id})));
  const libraryStatus=!libraryReady?(libraryError?UI.callout(`No fue posible verificar las asociaciones de talleres: ${e(libraryError)}. La tabla no interpreta este error como ausencia de vínculos.`,'warn','alert')+UI.btn('Reintentar carga de talleres','reloadWorkshopLibrary',{size:'sm',kind:'sec'}):UI.callout('Cargando las versiones publicadas de la asignatura para verificar sus asociaciones…','info','info')):'';
@@ -262,7 +263,7 @@ App.reg('docente','pedagogy',{label:'nav.pedagogy',icon:'book',nav:1,order:5,mou
 
  const compTab=`${libraryStatus}${associationDiagnostics}<div class="card"><div class="chead"><h3>Competencias (<code>Competency</code>)</h3><span class="sub">Habilidades observables evaluadas en niveles 0–3</span><span class="sp"></span>${UI.btn('Nueva competencia','pedAddComp',{size:'sm',icon:'plus'})}</div>
   <div class="tbl"><table><thead><tr><th>ID</th><th>Competencia</th><th>Conceptos asociados</th><th>Talleres que la trabajan</th><th></th></tr></thead><tbody>
-  ${comps.map(c=>{const linked=wss.filter(w=>App.workshopCompetencySelection(w.config).ids.includes(c.id));const associationLabel=libraryReady?(linked.map(w=>UI.tag(e(w.title),'gr')).join(' ')||'—'):libraryError?'No se pudo verificar':'Cargando…';return `<tr><td><code>${e(c.id)}</code></td><td><b>${e(c.name)}</b>${c.description?`<br><small>${e(c.description)}</small>`:''}</td><td>${concepts.filter(x=>(x.competencyIds||[]).includes(c.id)).length}</td><td>${associationLabel}</td><td>${editCurriculumButton('competencies',c.id)}${UI.btn('','pedDelComp',{size:'sm',kind:'ghost',icon:'trash',title:'Retirar competencia',data:{id:c.id}})}</td></tr>`}).join('')}
+  ${comps.map(c=>{const linked=competencyDiagnostics.filter(row=>row.selection.ids.includes(c.id)).map(row=>row.workshop);const associationLabel=libraryReady?(linked.map(w=>UI.tag(e(w.title),'gr')).join(' ')||'—'):libraryError?'No se pudo verificar':'Cargando…';return `<tr><td><code>${e(c.id)}</code></td><td><b>${e(c.name)}</b>${c.description?`<br><small>${e(c.description)}</small>`:''}</td><td>${concepts.filter(x=>(x.competencyIds||[]).includes(c.id)).length}</td><td>${associationLabel}</td><td>${editCurriculumButton('competencies',c.id)}${UI.btn('','pedDelComp',{size:'sm',kind:'ghost',icon:'trash',title:'Retirar competencia',data:{id:c.id}})}</td></tr>`}).join('')}
   </tbody></table></div></div>`;
 
  const conceptTab=`<div class="card"><div class="chead"><h3>Conceptos (<code>Concept</code>)</h3><span class="sub">Nociones teóricas vinculadas a cada competencia</span><span class="sp"></span>${UI.btn('Nuevo concepto','pedAddConcept',{size:'sm',icon:'plus'})}</div>

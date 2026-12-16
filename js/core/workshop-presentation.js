@@ -19,6 +19,30 @@
    invalidCanonical:hasCanonical&&!canonical,invalidLegacy:hasLegacy&&!legacy};
  }
 
+ // A published workshop may declare its curriculum only on individual questions.
+ // Resolve those references against its own snapshot, never the active editor.
+ function publishedCurriculum(config){
+  const list=value=>Array.isArray(value)?value:[];
+  const items=list(config?.phases).flatMap(phase=>list(phase?.items));
+  const refs=key=>[...new Set(items.flatMap(item=>idsOf(item?.curriculum?.[key])||[]))];
+  const catalog=config?.contextSnapshot?.curriculum;
+  const labels=(collection,ids,field,separator,keepId=false)=>{
+   const byId=new Map(list(catalog?.[collection]).map(row=>[row?.id,row?.[field]]));
+   return ids.map(id=>byId.get(id)||(keepId?id:'')).filter(Boolean).join(separator);
+  };
+  const selection=competencySelection(config);
+  if(selection.source==='none'){
+   selection.ids=refs('competencyIds');
+   if(selection.ids.length)selection.source='items';
+  }
+  return {selection,
+   competencies:labels('competencies',selection.ids,'name',', ',true),
+   objective:labels('learningObjectives',refs('learningObjectiveIds'),'text',' '),
+   concepts:labels('concepts',refs('conceptIds'),'name',', '),
+   achievement:labels('curriculumCriteria',refs('curriculumCriterionIds'),'text',' ')
+  };
+ }
+
  function contexts(entries,options={}){
   const rows=Array.isArray(entries)?entries:[];
   const complete=options.completed===true;
@@ -65,5 +89,5 @@
   return {row,index,group,reference};
  }
 
- return {competencySelection,contexts,contextForQuestion};
+ return {competencySelection,publishedCurriculum,contexts,contextForQuestion};
 });

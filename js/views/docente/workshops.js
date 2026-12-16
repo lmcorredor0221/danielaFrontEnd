@@ -2,8 +2,9 @@
 (()=>{
 const e=U.esc,S=()=>App.S(),Q=App.q;
 const FLOW=['Borrador','En revisión','Publicado','Archivado'];
+const statusLabel=status=>({DRAFT:'Borrador',IN_REVIEW:'En revisión',APPROVED:'Aprobado',PUBLISHED:'Publicado',ARCHIVED:'Archivado'}[status]||status);
 const CFGROWS=[['objective','Objetivo'],['compIds','Competencias'],['concepts','Conceptos'],['prereq','Requisitos previos'],['outOfScope','Fuera de alcance'],['interaction','Interacción del tutor'],['explainWhen','Cuándo explicar'],['hintsPolicy','Pistas'],['maxHints','Máx. pistas'],['visualStyle','Apoyos visuales (tablas/gráficos)'],['feedback','Retroalimentación'],['adapt','Adaptación'],['evidences','Evidencias'],['recheck','Nueva comprobación'],['achievement','Criterio de logro'],['sources','Fuentes'],['lang','Idioma']];
-const fmt=(k,v)=>k==='compIds'?(v||[]).map(id=>Q.comp(id)?Q.comp(id).name:id).join(', '):k==='lang'?({es:'Español',en:'English',fr:'Français',pt:'Português'})[v]:v;
+const fmt=(k,v,names)=>k==='compIds'?names||(v||[]).map(id=>Q.comp(id)?Q.comp(id).name:id).join(', '):k==='lang'?({es:'Español',en:'English',fr:'Français',pt:'Português'})[v]:v;
 
 /* ---- helpers de dominio compartidos ---- */
 const ws=App.ws={
@@ -53,7 +54,7 @@ const ws=App.ws={
 };
 
 const libraryContext=()=>{const section=Q.sectionOfTeacher(),session=S().session||{};return {tenantId:session.tenantId,userId:App.me('docente')?.id||'',subjectId:section?.subjectId||'',periodId:section?.periodId||null,offeringId:section?.offeringId||null,sectionId:section?.id||''}};
-const libraryContextKey=()=>{const {tenantId,userId,subjectId,periodId,offeringId}=libraryContext();return App.store.scopedKey('workshop-library',{tenantId,userId,subjectId,periodId,offeringId});};
+const libraryContextKey=App.workshopLibraryContextKey=()=>App.store.scopedKey('workshop-library',libraryContext());
 App.loadWorkshopsData = async (force=false) => {
  if(!App.api||typeof App.api.get!=='function')return false;
  const f=App.ui.f,s=S(),scope=libraryContext(),tenantId=s.session.tenantId,teacherId=App.me('docente')?.id||'',subjectId=scope.subjectId,offeringId=scope.offeringId,ownerKey=libraryContextKey();
@@ -118,8 +119,8 @@ App.reg('docente','workshops',{
  const drafts=(library?.drafts||[]).filter(row=>row.subjectId===sec.subjectId);
  const deletedDrafts=(library?.deletedDrafts||[]).filter(row=>row.subjectId===sec.subjectId);
  const rows=[
-  ...workshops.map(w=>({...w,libraryKind:'WORKSHOP'})),
-  ...drafts.map(d=>({...d,libraryKind:'DRAFT',publishedV:d.basePublishedVersion||null,statusLabel:({DRAFT:'Borrador',IN_REVIEW:'En revisión',APPROVED:'Aprobado'}[d.status]||d.status)})),
+  ...workshops.map(w=>({...w,libraryKind:'WORKSHOP',statusLabel:statusLabel(w.status)})),
+  ...drafts.map(d=>({...d,libraryKind:'DRAFT',publishedV:d.basePublishedVersion||null,statusLabel:statusLabel(d.status)})),
   ...deletedDrafts.map(d=>({...d,libraryKind:'DELETED',publishedV:d.basePublishedVersion||null,statusLabel:'Eliminado'}))
  ];
  const list=rows.filter(w=>!f||(f==='Eliminados'?w.libraryKind==='DELETED':(w.statusLabel||w.status)===f));
@@ -133,18 +134,21 @@ App.reg('docente','workshops',{
   if(!group.length)return '';
   const heading={DRAFT:'Continuar un taller',WORKSHOP:'Talleres y resultados',DELETED:'Borradores eliminados'}[kind];
   return `<section><h2>${heading} <small>· ${group.length}</small></h2><div class="d7-collection" role="region" aria-label="${heading}">${group.map(w=>{
-  const isDraft=w.libraryKind==='DRAFT',isDeleted=w.libraryKind==='DELETED',assignmentId=isDraft?(w.sourceWorkshopId||w.id):w.id;
-  const n=s.assignments.filter(a=>a.workshopId===assignmentId&&a.status!=='Archivado').length;
+  const isDraft=w.libraryKind==='DRAFT',isDeleted=w.libraryKind==='DELETED';
+  const sections=w.config?.contextSnapshot?.sections;
+  const inGroup=Array.isArray(sections)&&sections.some(row=>row?.id===sec.id);
+  const objective=w.config?.objective||App.workshopPresentation.publishedCurriculum(w.config).objective;
   const subject=Q.subject(w.subjectId),subjectName=subject?.name||w.subjectId||'Asignatura';
   const label=w.statusLabel||w.status||'Borrador',tag=label==='Publicado'?'ok':['Borrador','Eliminado'].includes(label)?'warn':['En revisión','Aprobado'].includes(label)?'info':'gr';
-  const detail=isDraft?`Borrador · revisión ${Number(w.revision)||1}`:isDeleted?`Eliminado · revisión ${Number(w.revision)||1}`:`${e(subjectName)} · ${e((w.config?.objective||'').slice(0,60))}${(w.config?.objective||'').length>60?'…':''}`;
+  const detail=isDraft?`Borrador · revisión ${Number(w.revision)||1}`:isDeleted?`Eliminado · revisión ${Number(w.revision)||1}`:
+   [subjectName,inGroup&&sec.group,objective].filter(Boolean).map(e).join(' · ');
   const action=isDeleted?UI.btn('Restaurar','restoreDraft',{size:'sm',kind:'sec',data:{id:w.id,revision:w.revision,title:w.title}}):isDraft?
    UI.btn('Abrir borrador','openLibraryDraft',{size:'sm',kind:'sec',data:{id:w.id}})+UI.btn('Eliminar','deleteDraft',{size:'sm',kind:'danger',data:{id:w.id,revision:w.revision,title:w.title,previews:w.previewCount}}):
    UI.btn(w.publishedV?'Seguimiento y resultados':'Abrir','goWs',{size:'sm',kind:'sec',data:{id:w.id}})+
    (w.publishedV?UI.btn('Versiones','goWs',{size:'sm',kind:'sec',data:{id:w.id,tab:'ver'}})+UI.btn('Crear nueva versión','wsEdit',{size:'sm',data:{id:w.id}}):'');
   return `<article data-testid="library-row" data-kind="${w.libraryKind}" data-id="${e(w.id)}">
    <div class="grow"><b>${e(w.title||'Taller sin título')}</b> ${UI.tag(e(label),tag)}
-    <div>${detail}${w.publishedV?' · v'+Number(w.publishedV):''}${isDraft||isDeleted?'':' · '+n+' secciones'}</div></div>
+    <div>${detail}${w.publishedV?' · v'+Number(w.publishedV):''}</div></div>
    <div class="d7-row">${action}</div></article>`;
  }).join('')}</div></section>`;
  }).join('')}${!list.length?UI.empty(f==='Eliminados'?'No hay borradores eliminados en esta asignatura':'No hay talleres ni borradores para esta asignatura y filtro','layers'):''}</div>`:''}</div>`,'',{banner:false});
@@ -198,7 +202,7 @@ App.loadWorkshopDetail=async(id,force=false)=>{
   const result=await App.api.get('/api/v1/authoring/workshops/'+encodeURIComponent(id));
   if(!active())return;
   const raw=result?.workshop;if(!raw?.id)throw new Error('El servidor no devolvió el detalle del taller.');
-  const workshop={id:raw.id,subjectId:raw.subjectId,title:raw.title,status:({DRAFT:'Borrador',IN_REVIEW:'En revisión',APPROVED:'Aprobado',PUBLISHED:'Publicado',ARCHIVED:'Archivado'}[raw.status]||raw.status),
+  const workshop={id:raw.id,subjectId:raw.subjectId,title:raw.title,status:statusLabel(raw.status),
    publishedV:raw.publishedVersionNumber||null,config:raw.config||{},versions:(raw.versions||[]).map(row=>({...row,v:Number(row.version),at:Number(row.at)})),
    sessionCount:Number(raw.sessionCount||0),completedSessionCount:Number(raw.completedSessionCount||0)};
   if(!result.subject?.id||result.subject.id!==workshop.subjectId)throw new Error('No se pudo vincular la asignatura del taller. Recarga e inténtalo de nuevo.');
@@ -211,7 +215,10 @@ App.loadWorkshopDetail=async(id,force=false)=>{
    state.assignments=[...state.assignments.filter(row=>row.workshopId!==workshop.id),...(result.assignments||[])];
   },true);
   if(App.store?.server)App.store.server.set('workshops',S().workshops);
-  if(App.ui.f.workshopLibrary)App.ui.f.workshopLibrary.workshops=[...App.ui.f.workshopLibrary.workshops.filter(row=>row.id!==workshop.id),Q.ws(workshop.id)];
+  const library=App.ui.f.workshopLibrary;
+  if(library?.subjectId===workshop.subjectId&&App.ui.f.workshopLibraryOwner===libraryContextKey()){
+   library.workshops=library.workshops.map(row=>row.id===workshop.id?Q.ws(workshop.id):row);
+  }
   const detail=App.ui.f.workshopDetail={owner,id,status:'success',error:null};
   const published=activeAssignments(id);
   if(published.length&&workshop.publishedV)loadProgress(detail,published[0]);
@@ -286,11 +293,13 @@ App.reg('docente','workshop',{label:'nav.workshops',icon:'layers',smoke:['w7'],m
  const w=Q.ws(id);if(!w)return UI.page('Taller no disponible','',UI.callout('No fue posible preparar los datos del taller. Vuelve a cargarlo.','warn','alert')+UI.btn('Reintentar','reloadWorkshopDetail',{size:'sm',kind:'sec',data:{id}}));
  const published=activeAssignments(id),initial=w.publishedV&&published.length?'progress':'cfg';
  const s=S(),tab=UI.tabOf('wt',initial),c=App.authoringConfigForDisplay(w.config||{}),versions=w.versions||[],subject=Q.subject(w.subjectId);
+ const curriculum=App.workshopPresentation.publishedCurriculum(w.config);
+ for(const field of ['objective','concepts','achievement'])if(!c[field])c[field]=curriculum[field];
  if(!subject)return UI.page('Contexto incompleto','',UI.callout('El servidor no devolvió la asignatura asociada al taller. Recarga el detalle.','warn','alert')+UI.btn('Reintentar','reloadWorkshopDetail',{size:'sm',kind:'sec',data:{id}}));
  const stepIdx=FLOW.indexOf(w.status);
  const flow=`<div class="stepper d7-lifecycle" role="group" tabindex="0" aria-label="Etapas del taller">${FLOW.map((x,i)=>`<span class="step ${i<stepIdx?'done':i===stepIdx?'on':''}"><i>${i<stepIdx?'✓':i+1}</i>${x}</span>`).join('')}</div>`;
  const actions={Borrador:UI.btn('Enviar a revisión','wsTo',{data:{id,to:'En revisión'}}),'En revisión':UI.btn('Publicar versión','wsTo',{kind:'ok',data:{id,to:'Publicado'}})+UI.btn('Devolver a borrador','wsTo',{kind:'sec',data:{id,to:'Borrador'}}),Publicado:UI.btn('Archivar','wsTo',{kind:'sec',data:{id,to:'Archivado'}}),Archivado:UI.btn('Restaurar como borrador','wsTo',{kind:'sec',data:{id,to:'Borrador'}})}[w.status];
- const cfg=`<div class="card"><div class="chead"><h3>Configuración pedagógica</h3><span class="sp"></span>${UI.btn('📊 Gestionar tablas y gráficos','wsGoVis',{size:'sm',kind:'sec',data:{id}})} ${UI.btn('Abrir editor completo','wsEdit',{size:'sm',kind:'sec',icon:'edit',data:{id}})}</div>${CFGROWS.map(([k,l])=>{const value=k==='compIds'?App.workshopCompetencySelection(c).ids:c[k];return `<div class="cfgrow"><div class="k">${l}</div><div class="v ${value===''||value==null?'empty-v':''}">${e(fmt(k,value)||'Sin definir')}</div></div>`}).join('')}
+ const cfg=`<div class="card"><div class="chead"><h3>Configuración pedagógica</h3><span class="sp"></span>${UI.btn('📊 Gestionar tablas y gráficos','wsGoVis',{size:'sm',kind:'sec',data:{id}})} ${UI.btn('Abrir editor completo','wsEdit',{size:'sm',kind:'sec',icon:'edit',data:{id}})}</div>${CFGROWS.map(([k,l])=>{const value=k==='compIds'?curriculum.selection.ids:c[k];return `<div class="cfgrow"><div class="k">${l}</div><div class="v ${value===''||value==null?'empty-v':''}">${e(fmt(k,value,w.config?.contextSnapshot?.curriculum&&curriculum.competencies)||'Sin definir')}</div></div>`}).join('')}
   <div class="cfgrow"><div class="k">Ejercicio ejemplo</div><div class="v">${e(c.exampleQ||'—')} <b>→ ${e(c.exampleA||'—')}</b></div></div>
   <div class="cfgrow"><div class="k">Fases</div><div class="v">${(c.phases||[]).map(p=>UI.tag(p.name,'gr')).join(' ')||'<span class="empty-v">Se generan al enviar a revisión</span>'}</div></div></div>`;
  const vis=UI.card('Apoyos visuales publicados',`<p>Abre el editor completo para configurar los apoyos de cada pregunta en un borrador.</p>${UI.btn('Editar apoyos en borrador','wsEdit',{data:{id,tab:'visuals'}})}${(c.phases||[]).map(ph=>`<h3>${e(ph.name)}</h3>${(ph.items||[]).map(it=>`<div class="card"><p>${e(it.question||it.q||it.prompt||'')}</p>${App.visualSupportForItem(ph,it)?.type==='FUNCTION_GRAPH'?UI.graph.inline(it,App.visualSupportForItem(ph,it),c.language||c.lang):App.visualSupportForItem(ph,it)?UI.questionSupport({plan:App.visualSupportForItem(ph,it),language:c.language}):it.visual?U.renderVisualSafe(it.visual):'<span class="mut">Sin visual guardado en esta pregunta.</span>'}</div>`).join('')}`).join('')}`);
