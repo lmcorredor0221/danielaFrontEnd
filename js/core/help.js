@@ -168,7 +168,7 @@ const PAGES={
  },
  'docente/group':{
   title:'Diagnóstico pedagógico del grupo',
-  what:'Identifica qué reforzar por competencia, concepto u objetivo y consulta la evidencia de cada estudiante.',
+  what:'Selecciona una competencia, concepto, objetivo o criterio en el mapa para ver quién necesita apoyo y cómo intervenir.',
   why:'Distingue comprensión, autonomía y actividades aún en curso.',
   when:'Semanalmente para monitorear el progreso de la clase y decidir intervenciones.',
   effect:'Abre el perfil o la revisión para decidir el refuerzo. Las notas siguen en Resultados.'
@@ -686,7 +686,7 @@ const ONBOARDING={
    {sel:'#ctx-banner',go:'docente/sections',title:'2/5 · Brújula pedagógica y siguiente acción sugerida',what:'Te indica qué hace la pantalla actual y detecta automáticamente qué tarea requiere tu atención (ej. pesos incompletos o evidencias pendientes).',why:'Evita que olvides pasos críticos como completar el 100 % de ponderación o confirmar revisiones de IA.',when:'Al inicio de cada pantalla.',effect:'Haz clic en el botón de «Siguiente paso recomendado» para ir directo a la tarea prioritaria.'},
    {sel:'#view .card',go:'docente/create',title:'3/6 · Crear talleres',what:'En 4 pasos (Diseño → Propuesta → Prueba → Publicación) preparas el contenido y la evaluación del taller.',why:'La prueba de sandbox valida el recorrido sin convertirlo en un tutor de consulta abierta.',when:'Cuando quieras crear una actividad para el grupo.',effect:'Los tutores de asignatura se configuran en su espacio independiente.'},
    {sel:'#view .card',go:'docente/review',title:'4/5 · Revisión docente (Humano en el bucle)',what:'Presenta cada evidencia generada por tus estudiantes junto con el nivel propuesto por la IA (0 a 3) y su porcentaje de confianza.',why:'Ninguna interpretación de la IA es definitiva hasta que tú la confirmas o la corriges con tu nota pedagógica.',when:'A medida que los estudiantes avanzan en los talleres.',effect:'Al confirmar o modificar, se actualiza de inmediato el perfil de competencias del estudiante.'},
-   {sel:'#view .card',go:'docente/group',title:'5/5 · Diagnóstico pedagógico del grupo',what:'Relaciona competencias, conceptos y objetivos con las evidencias de aprendizaje.',why:'Permite decidir qué reforzar, con quién y cómo verificarlo.',when:'Para el seguimiento continuo de tu sección.',effect:'Recuerda que puedes pasar el cursor sobre cualquier botón o etiqueta para ver su ayuda en 4 dimensiones.'}
+   {sel:'#view .card',go:'docente/group',title:'5/5 · Diagnóstico pedagógico del grupo',what:'Elige una fila del mapa para consultar las brechas y las evidencias de cada estudiante.',why:'Permite decidir qué reforzar, con quién y cómo verificarlo.',when:'Para el seguimiento continuo de tu sección.',effect:'Recuerda que puedes pasar el cursor sobre cualquier botón o etiqueta para ver su ayuda en 4 dimensiones.'}
   ]
  },
  estudiante:{
