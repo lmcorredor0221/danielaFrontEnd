@@ -826,3 +826,87 @@
 .cr-continuity.cr-later .btn{background:white;color:#284489;border:1px solid #c7d1e5;box-shadow:none}
 .cr-continuity .cr-notice-head .btn.btn-ghost{border-color:transparent;text-decoration:underline;text-underline-offset:3px}
 .cr-continuity :is(.cr-notice-head,.cr-chips) .btn:not(.btn-pri):hover,.cr-continuity.cr-later .btn:hover{background:#edf3ff}
+
+/* Preparación inicial y planificación de una propuesta completa */
+.d7 .r9-start,.plan-grid{display:grid;align-items:start}
+.d7 .r9-start{grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:16px;margin:24px 0 14px;align-items:end}
+.d7 :is(.r9-start,.r9-base) .field{margin:0;min-width:0}
+.d7 .r9-start .in,.d7 .r9-base .in{max-width:100%;min-width:0}
+.d7 .r9-base{border:1px solid #e2e7f5;border-radius:12px;padding:12px 16px;background:#f6f8fe;margin-bottom:18px}
+.d7 :is(.r9-base,.r9-start),.r9-planning .plan-grid{font-family:"Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif}
+.d7 :is(.r9-base,.r9-start) :is(input,select),.d7.r9-planning .plan-grid :is(input,textarea,select){
+ font:400 16px/1.42 "Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif;color:#18243e;padding:11px 13px;border:1px solid #a5b3ca;border-radius:9px;background-color:white;width:100%;min-width:0;margin:0
+}
+.d7 :is(.r9-base,.r9-start,.plan-grid) :is(input,select,textarea):focus-visible{outline:3px solid #0a6d99;outline-offset:3px;box-shadow:none}
+.d7 :is(.r9-base,.r9-start) .field{display:grid;gap:6px;align-items:start;font-weight:650}
+.d7 .r9-base .field{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.d7 :is(.r9-base,.r9-start) .field label{font-size:16px;font-weight:650;margin:0}
+.d7 .r9-base[open] summary{margin-bottom:16px}
+.d7 .r9-base .d7-threshold{margin-top:9px;padding:0;font-size:13px;line-height:1.5;color:#53637b;background:transparent}
+.r9-base summary{padding:6px 0;cursor:pointer;font-weight:650;overflow-wrap:anywhere;line-height:1.5;color:#24316d}
+.r9-base summary>span{font-weight:500;font-size:13px;color:#4b5973;margin-inline-start:12px}
+.d7 .r9-base .grid{display:grid;grid-template-columns:1fr;gap:22px;margin-block:22px 16px}
+.plan-head,.plan-orient{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin:16px 0 12px}
+.plan-head h1,.plan-context h3{margin:0;letter-spacing:-.025em}
+.plan-head p,.plan-context p{margin:5px 0;color:var(--mut);line-height:1.5}
+.plan-head>b,.plan-brief{color:var(--brand-600);background:var(--brand-50);border-radius:10px;padding:10px 14px}
+.plan-brief{margin-bottom:10px;line-height:1.5}
+.plan-brief>div{color:var(--ink-2);font-size:14px}
+.plan-context{border-radius:16px;border:1px solid #e0e6f3;background:#f6f8fd}
+.plan-context>div{border-top:1px solid #dfe4f2;padding-top:10px}
+.plan-context .btn-link{padding-inline:0;text-align:left;color:var(--brand-600)}
+.plan-grid :is(.btn,small){max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.plan-grid :is(div,aside,.in,.field){min-width:0}
+.plan-grid #plan-hint{font-size:14px;margin:2px 0 12px}
+.plan-grid [data-plan-feedback]{color:var(--danger,#ae2214);font-weight:600}
+.plan-grid [data-plan-review][hidden],.plan-grid [data-plan-feedback]:empty{display:none}
+.plan-grid .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+.d7 .r9-start select{min-height:44px}
+.d7.r9-planning .plan-grid :is(input,textarea){font-size:14px;color:#16233e}
+.d7.r9-planning .plan-grid select{font-size:14.5px;color:#2b3b5c;min-height:46px}
+.d7.r9-planning .plan-grid textarea{line-height:1.5;min-height:67px;resize:vertical}
+.d7.r9-planning .plan-grid #cr-ai-inst{min-height:72px;height:72px}
+.r9-planning .plan-tip{color:#465878;font-size:13px;margin:0 0 8px;line-height:1.45}
+.r9-planning .plan-grid .field>span:not(.sr-only){display:block;margin-bottom:6px}
+.r9-planning .plan-brief{padding:10px 14px;margin:8px 0;background:#eff3ff;color:#253876;border-radius:12px;font-size:14px;line-height:1.55}
+.r9-planning .plan-head{margin:0 0 14px}
+.r9-planning .plan-head h1{font-size:26px}
+.r9-planning .plan-head>b{font-size:13px;padding:6px 10px}
+.r9-planning .ai-prep-tabs{gap:6px;margin:0 0 8px}
+.r9-planning .ai-prep-tabs [role=tab]{min-height:34px;padding:5px 10px;font-size:13px;justify-content:center}
+.r9-planning .ai-prep-tabs [role=tab]>span{display:none}
+.r9-planning .ai-prep-panel{display:flex;flex-direction:column;padding:22px 24px;box-shadow:none}
+.r9-planning .plan-scope{order:1;margin-block:18px 0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;align-items:center}
+.r9-planning .plan-scope small{grid-column:2}
+.r9-planning .plan-context{padding:16px;font-size:14px}
+.r9-planning .plan-context>div{margin-top:10px}
+.r9-planning .plan-context h3{font-size:17px}
+.r9-planning .plan-grid{gap:24px;grid-template-columns:minmax(0,1.9fr) minmax(255px,1fr)}
+.r9-planning .plan-grid>.plan-context p{color:var(--sub);margin:3px 0}
+.r9-planning :is(.plan-context,.ai-prep-savebar) .btn-link{background:transparent;color:var(--brand-600);border:0;box-shadow:none;min-height:32px;padding:4px 0}
+.r9-planning .btn-link:hover{text-decoration:underline}
+.r9-planning :is(.plan-orient,.ai-prep-savebar) .btn-sec,.r9-planning .plan-orient .btn{background:var(--surface);border:1px solid var(--line);color:var(--brand-600)}
+.r9-planning .ai-prep-savebar{position:static;margin-top:8px;box-shadow:none}
+.r9-planning :is(.field>span,.field>label){font-weight:650}
+.r9-planning .plan-grid .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;max-width:440px}
+.r9-planning .plan-grid input{min-height:44px}
+@container studio (max-width:680px){
+ .d7 .r9-start,.d7 .r9-base .grid,.r9-planning .plan-grid,.r9-planning .plan-scope{grid-template-columns:1fr;gap:10px}
+ .r9-planning .plan-scope small{grid-column:1}
+ .r9-planning .ai-prep-panel{padding:16px 12px}
+ .r9-planning .plan-head h1{font-size:22px}
+ .d7 .r9-base .field{grid-template-columns:minmax(0,1fr);gap:8px}
+ .r9-base summary>span{display:block;margin:4px 0 0 16px}
+ .r9-planning .plan-grid .grid{gap:10px}
+ .r9-planning .plan-context{padding:12px}
+}
+@container studio (max-width:880px){
+ .r9-planning .plan-grid{grid-template-columns:minmax(0,1fr)}
+ .d7.r9-planning .plan-grid #cr-ai-inst{min-height:88px}
+}
+@container studio (max-width:340px){
+ .r9-planning .plan-grid .grid{align-items:end}
+ .r9-planning .plan-grid input{padding-inline:8px}
+}
+#app.role-docente:has(.d7,.authoring-ai-prep-page) #side .ctxbox small{color:var(--ink-2)}

@@ -42,7 +42,7 @@ function creatorWorkspaceContextIsCurrent(owner){
 }
 function rememberCreatorSection(c=CR()){
  if(!c?.sectionId)return;
- creatorContextsBySection.set(creatorContextScope(c),{creator:U.clone(c),ui:{dirty:!!App.ui.f.crDirty,input:String(App.ui.f.crInput||'')},preparation:U.clone(App.ui.f.aiPreparation||null)});
+ creatorContextsBySection.set(creatorContextScope(c),{creator:U.clone(c),ui:{started:App.ui.f.crStarted,title:App.ui.f.crStartTitle,dirty:!!App.ui.f.crDirty,input:String(App.ui.f.crInput||'')},preparation:U.clone(App.ui.f.aiPreparation||null)});
 }
 function rememberSavedCreatorDraft(candidate,saved){
  const scope=creatorContextScope(candidate),snapshot=creatorContextsBySection.get(scope),cached=snapshot?.creator;
@@ -53,7 +53,7 @@ function rememberSavedCreatorDraft(candidate,saved){
  return true;
 }
 function newCreatorWorkspace(sectionId=null){
- return {workspaceId:creatorWorkspaceId(),step:'proposal',qi:0,log:[],cfg:{creationMode:'MANUAL',evalMode:'Híbrida',minConfidence:75,lang:S()?.brand?.workshopLang||'es'},title:'',sectionId,workshopId:null,sandbox:null,previewError:null,previewSession:null,done:null};
+ return {workspaceId:creatorWorkspaceId(),step:'proposal',qi:0,log:[],cfg:{creationMode:'MANUAL',evalMode:'Híbrida',minConfidence:75,lang:defaultLanguage()},title:'',sectionId,workshopId:null,sandbox:null,previewError:null,previewSession:null,done:null};
 }
 let confirmedDraftBase=null;
 function clearCreatorUiContext(){
@@ -76,9 +76,16 @@ function switchCreatorSection(sectionId){
  const snapshot=creatorContextsBySection.get(scope),next=U.clone(snapshot?.creator||newCreatorWorkspace(nextSectionId));
  next.sectionId=nextSectionId;if(!next.workspaceId)next.workspaceId=creatorWorkspaceId();
  clearCreatorUiContext();
- if(snapshot?.ui){App.ui.f.crDirty=snapshot.ui.dirty;if(snapshot.ui.input)App.ui.f.crInput=snapshot.ui.input}
- if(snapshot?.preparation?.key===aiPrepContextKey(next))App.ui.f.aiPreparation=U.clone(snapshot.preparation);
+ if(snapshot?.ui){App.ui.f.crStarted=snapshot.ui.started;App.ui.f.crStartTitle=snapshot.ui.title;App.ui.f.crDirty=snapshot.ui.dirty;if(snapshot.ui.input)App.ui.f.crInput=snapshot.ui.input}
+ if(snapshot?.preparation?.key===aiPrepContextKey(next)){
+  const prep=App.ui.f.aiPreparation=U.clone(snapshot.preparation);
+  prep.composing=false;prep.generating=false;
+  if(next.pendingGenerationOperationId)App.ui.f.crPollLost=next.pendingGenerationOperationId;
+  delete prep.progress;
+ }
  App.mutate(state=>{state.ctx.sectionId=nextSectionId;state.creator=next},true);
+ // A workspace swap is not a teacher edit. Restore its own dirty flag after App.mutate.
+ App.ui.f.crDirty=!!snapshot?.ui?.dirty;
  if(App.ui.modal&&/autor[ií]a|borrador|generaci[oó]n|candidato/i.test(String(App.ui.modal.title||'')))UI.close(true);
  App.refresh();return true;
 }
@@ -126,7 +133,7 @@ const contextualFields=['objective','prerequisites','outOfScope','interactionPol
 const configAliases={prereq:'prerequisites',interaction:'interactionPolicy',feedback:'feedbackPolicy',adapt:'adaptationPolicy',evidences:'evidencesToCollect',recheck:'recheckExercise',achievement:'achievementCriterion'};
 function editorConfigFromApi(config){
  const result=U.clone(config||{});
- if(result.lang===undefined&&result.language!==undefined)result.lang=result.language;
+ if(result.language!==undefined)result.lang=result.language;
  Object.entries(configAliases).forEach(([alias,canonical])=>{if(result[canonical]!==undefined&&result[alias]===undefined)result[alias]=result[canonical]});
  if(!Array.isArray(result.compIds)&&Array.isArray(result.competencyIds))result.compIds=[...result.competencyIds];
  return result;
@@ -274,18 +281,21 @@ function contextualSummary(c){
   else if(key==='curriculumFocus'&&value&&typeof value==='object')config[key]={competencyIds:(value.competencyIds||[]).slice(0,12),learningObjectiveIds:(value.learningObjectiveIds||[]).slice(0,16),conceptIds:(value.conceptIds||[]).slice(0,16),curriculumCriterionIds:(value.curriculumCriterionIds||[]).slice(0,16)};
   else if(key==='phases'&&Array.isArray(value))config[key]=value.slice(0,8).map(phase=>({name:String(phase.name||'').slice(0,60),learningGoal:String(phase.learningGoal||'').slice(0,100),difficultyBand:phase.difficultyBand||'',items:(Array.isArray(phase.items)?phase.items:[]).slice(0,5).map(item=>({id:item.id,question:String(item.question||item.prompt||item.text||'').slice(0,140),scenario:String(item.scenario||'').slice(0,120),learningPurpose:String(item.learningPurpose||item.activityPlan?.purpose||'').slice(0,50),expectedEvidence:String(item.expectedEvidence||item.activityPlan?.evidenceUnits?.[0]?.description||'').slice(0,60),activityPlan:item.activityPlan?{activityId:item.activityPlan.activityId,role:item.activityPlan.role,cognitiveOperation:String(item.activityPlan.cognitiveOperation||'').slice(0,55),criterionIds:(item.activityPlan.criterionIds||[]).slice(0,5),evidenceIds:(item.activityPlan.evidenceUnits||[]).slice(0,3).map(unit=>unit.id)}:null,curriculum:item.curriculum||{},visualSupport:item.visualSupport||null,hints:(Array.isArray(item.hints)?item.hints:[]).slice(0,1).map(h=>String(h).slice(0,45))}))}));
  }
+ config.language=contentLanguage(c.cfg);
  return {title:String(c.title||'').slice(0,180),config};
 }
 async function askContextual(action,message){
  const c=CR(),q=QS[c.qi];if(!q||!sectionSubject())return;
+ if(!validSettings(c)||!validSources({knowledgeMode:workshopMode(c.cfg),knowledgeSourceIds:c.cfg.knowledgeSourceIds},authorizedSources(c)))return;
  const subjectId=sectionSubject(),draftId=c.draftId||null,revision=c.revision||null,questionId=q.id;
  const owner=captureCreatorContext(),active=conversationQuestion(c);
- const contextStamp=JSON.stringify([contextualSummary(c),active?.item.id,active?.number,active?.item.question]);
+ const contextStamp=JSON.stringify([contextualSummary(c),planLine(planFor(c)),active?.item.id,active?.number,active?.item.question]);
  // Give the existing turn endpoint the visible question, even beyond its compact phase limit.
  // Only the public statement is used. Keep the teacher's original message for retry.
  const focus=active?`P${active.number} · ${String(active.item.question||active.item.q||active.item.prompt||'').slice(0,300)}`:'';
  const recent=c.log.slice(focus?-5:-6).map(item=>({role:item.r==='me'?'teacher':'daniela',content:String(item.t||'').replace(/<[^>]*>/g,' ').slice(0,500)}));
  if(focus)recent.push({role:'teacher',content:'Pregunta activa del taller · '+focus});
+ const plan=planFor(c);if(plan?.count||plan?.minutes){if(recent.length===6)recent.shift();recent.unshift({role:'teacher',content:planLine(plan)})}
  const request={subjectId,questionId,action,message:String(message||'').slice(0,1200),requestId:globalThis.crypto?.randomUUID?.()||`authoring-${Date.now()}-${Math.random().toString(36).slice(2)}`,
   currentDraft:contextualSummary(c),recentMessages:recent,
   knowledgeSourceIds:Array.isArray(c.cfg.knowledgeSourceIds)?c.cfg.knowledgeSourceIds.slice(0,12):[]};
@@ -298,7 +308,7 @@ async function askContextual(action,message){
   if(!now||now.qi>=QS.length||QS[now.qi]?.id!==questionId||sectionSubject()!==subjectId||(now.draftId||null)!==draftId||(now.revision||null)!==revision)return;
   if(!creatorContextIsCurrent(owner))return;
   const current=conversationQuestion(now);
-  if(JSON.stringify([contextualSummary(now),current?.item.id,current?.number,current?.item.question])!==contextStamp){App.mutate(state=>{state.creator.log.push({r:'ai',t:'El contenido del taller cambió mientras preparaba la orientación. Vuelve a pedirla para usar el contexto actualizado.',safeText:true})});return}
+  if(JSON.stringify([contextualSummary(now),planLine(planFor(now)),current?.item.id,current?.number,current?.item.question])!==contextStamp){App.mutate(state=>{state.creator.log.push({r:'ai',t:'El contenido del taller cambió mientras preparaba la orientación. Vuelve a pedirla para usar el contexto actualizado.',safeText:true})});return}
   App.mutate(state=>{state.creator.log.push({r:'ai',t:result.reply||'No pude preparar una orientación.',safeText:true,contextual:true,
    questionId, suggestedValue:result.suggestedValue||null,source:result.source||'catalog_fallback',intent:result.intent})});
  }catch(error){
@@ -371,6 +381,7 @@ function init(){
  let c=CR(),activeSection=Q.sectionOfTeacher();
  if(activeSection&&c.sectionId!==activeSection.id){switchCreatorSection(activeSection.id);c=CR()}
  if(!c.workspaceId)c.workspaceId=creatorWorkspaceId();
+ if(!c.draftId&&!c.cfg.lang&&!c.cfg.language)c.cfg.lang=defaultLanguage();
   if(c.draftId===undefined)c.draftId=null;
  if(!c.cfg.creationMode)c.cfg.creationMode='MANUAL';
  if(!QS.length)return;
@@ -894,6 +905,8 @@ function continuityView(c,d){
   canReview:!!(review?.available&&d.resumeAvailable&&d.status==='FAILED'&&d.operationId&&c.draftId&&Number(d.baseRevision)===Number(c.revision))};
 }
 function generationDiagnosticPanel(c){
+ if(c.pendingGenerationOperationId&&App.ui.f.crPollLost===c.pendingGenerationOperationId)
+  return `<section class="callout warn" role="status">Daniela recibió la solicitud. Se interrumpió la consulta del progreso. <button type="button" class="btn btn-sec" data-act="crCheckGeneration">Consultar estado</button></section>`;
  const d=c.generationDiagnostic;if(!d)return '';
  const artifact=d.artifactState==='CANDIDATE_SAVED'?'Hay un candidato guardado, pero esta operación no lo marcó como listo para aplicar.':
   d.recoverable?'Se conservaron respuestas de etapas completadas para diagnóstico y recuperación.':
@@ -1065,12 +1078,14 @@ App.act('crStopFailedGeneration',async el=>{
   {title:'Cancelar generación',ok:'Cancelar generación',danger:true});
 });
 
-async function recoverLatestAuthoringOperation(draftId){
+async function recoverLatestAuthoringOperation(draftId,operationId=null){
  if(!App.api||!draftId)return;
  const owner=captureCreatorContext();if(CR()?.draftId!==draftId)return;
  const stillOwnsDraft=()=>CR()?.draftId===draftId&&creatorContextIsCurrent(owner);
  try{
-  let operation=(await App.api.get(`/api/v1/authoring/drafts/${encodeURIComponent(draftId)}/generation/latest`,{timeout:45000}))?.operation;
+  const lookup=operationId?`/api/v1/authoring/operations/${encodeURIComponent(operationId)}`:`/api/v1/authoring/drafts/${encodeURIComponent(draftId)}/generation/latest`;
+  let operation=(await App.api.get(lookup,{timeout:45000}))?.operation;
+  if(operationId&&(!operation||operation.id!==operationId||operation.draftId&&operation.draftId!==draftId))throw new Error('La operación no corresponde al borrador.');
   if(!operation){
    const history=await App.api.get(`/api/v1/authoring/drafts/${encodeURIComponent(draftId)}/generation/history?limit=20`,{timeout:45000});
    const newestRelevant=history?.items?.find(row=>['FAILED','CANCELLED','COMPLETED'].includes(row.status));
@@ -1310,6 +1325,7 @@ function recordDraftBase(c){
 }
 async function saveAuthoringDraft(){
  const base=CR();if(!base||App.ui.f.crSending)return false;
+ if(!validSettings(base))return false;
  const owner=captureCreatorContext();
  const workspaceOwner=captureCreatorWorkspaceContext(base);
  const baseDraftId=base.draftId||null,baseRevision=Number(base.revision||0),baseStep=base.step,baseQi=base.qi,subjectId=sectionSubject();
@@ -1349,6 +1365,7 @@ async function saveAuthoringDraft(){
    if(active)bookmarkQuestion(candidate,active);
   }
   candidate.generationDiagnostic=current.generationDiagnostic;
+  const prep=App.ui.f.aiPreparation;if(prep?.key===aiPrepContextKey(base))prep.key=aiPrepContextKey(candidate);
   App.mutate(state=>{state.creator=candidate});App.ui.f.crDirty=false;App.store.save();
   await loadAuthoringDrafts(false,true);
   UI.toast('Borrador guardado. Puedes retomarlo desde «Borradores guardados».','ok');return true;
@@ -1386,6 +1403,9 @@ function ensureImportInput(){
 const freshItemId=()=>'q_'+crypto.randomUUID();
 App.act('crChooseClass',async el=>{
  const allowed=Q.mySections(App.me('docente')?.id).find(s=>s.id===el.value);
+ const c=CR();
+ if(allowed&&allowed.id!==c.sectionId&&(App.ui.f.crDirty||App.ui.f.crStartTitle||temporaryPlan()||coverage.keysOf(coverage.focus(c.cfg)).length)&&
+   !window.confirm('¿Cambiar de clase? La selección actual quedará en esta sesión, separada de la otra clase.')){el.value=c.sectionId;return}
  if(!allowed||App.ui.f.crSending||!r7Fresh(CR())||!switchCreatorSection(allowed.id))return;
  const owner=captureCreatorContext();
  const results=await Promise.allSettled([App.loadTeacherCurriculumContext(false,allowed.id),loadAuthoringDrafts(),loadWorkshopSources()]);
@@ -1403,7 +1423,7 @@ function modeSelectorBar(c){
  const m=c.step==='chat'?'AI':App.ui.f.crImport===true||App.ui.f.crImport==null&&c.cfg.creationMode==='DOCUMENT'?'DOCUMENT':'MANUAL',pdfBusy=App.ui.typing==='pdf',start=r7Fresh(c);
  const section=Q.section(c.sectionId)||Q.sectionOfTeacher(),subject=Q.subject(section?.subjectId);
  const options=[['MANUAL','edit','Escribir desde cero','Redacta las preguntas a tu ritmo. Puedes terminar sin usar IA.'],
-  ['AI','spark','Conversar con Daniela','Explica tu idea y elige qué incluir de su propuesta.'],
+  ['AI','spark',start?'Planificar con Daniela':'Conversar con Daniela',start?'Decide cuántas preguntas quieres o pide una recomendación.':'Explica tu idea y elige qué incluir de su propuesta.'],
   ['DOCUMENT','file','Importar archivo con IA','Compara la guía con lo que Daniela interpreta antes de añadirlo.']];
  const modes=(start?options:[options[0],options[2],options[1]]).map(([mode,icon,label,desc])=>`<button type="button" ${!start&&mode==='AI'?'data-act="crStep" data-k="chat"':'data-act="crSetMode"'} data-m="${mode}" class="${start?'d7-option':mode==='AI'?'step btn btn-sm btn-sec':'btn btn-sm btn-sec'}" ${!start&&m===mode?'aria-pressed="true"':''}>
   ${start?`<span class="d7-row"><span class="d7-icon">${UI.i(icon,20)}</span><span aria-hidden="true">→</span></span><strong>${label}</strong><span>${desc}</span>`:mode==='MANUAL'?'Manual':mode==='AI'?UI.i('spark',16)+' '+label:UI.i('file',15)+' Importar'}</button>`).join('');
@@ -1414,9 +1434,14 @@ function modeSelectorBar(c){
  const course=`${e(subject?.name||'Clase')} · ${e(section?.name||section?.group||'Sección actual')}${Q.period(section?.periodId)?.name?' · '+e(Q.period(section.periodId).name):''}`;
  const back=UI.btn('← Mis talleres','goWsList',{kind:'sec',size:'sm'});
  if(start)return `<div class="d7-row"><h1>Crear un taller</h1>${back}</div>
-  <div class="d7-course d7-row"><label for="studio-class">Clase</label>
+  <div class="r9-start"><div class="field"><label for="studio-class">Clase</label>
    ${UI.sel('studioClass',Q.mySections(App.me('docente')?.id).map(s=>[s.id,[Q.secName(s),Q.period(s.periodId)?.name].filter(Boolean).join(' · ')]),section?.id,{chg:'crChooseClass',id:'studio-class',dis:App.ui.f.crSending||pdfBusy})}
-   <span class="sp"></span></div>
+   </div>${languageField(c.cfg)}</div>
+   <details class="r9-base" data-start-settings ${App.ui.f.crBaseOpen?'open':''}>
+    <summary>Configuración del taller <span>${settingsSummary(c.cfg)}<span data-start-title>${App.ui.f.crStartTitle?' · '+e(App.ui.f.crStartTitle):''}</span></span></summary>
+    <label class="field"><span>Título del taller (opcional)</span><input class="in" name="title" data-in="crStartTitle" value="${e(App.ui.f.crStartTitle||'')}"></label>
+    ${rulesFields(c.cfg,false)}
+   </details>
   <section class="d7-program d7-row"><span class="d7-icon">${UI.i('book',21)}</span><div class="grow"><h2>Programa y aprendizajes</h2>
    <p>Elige qué trabajar ahora o defínelo después.</p>
    <div class="d7-counts">${['Competencias','Conceptos','Objetivos','Logros'].map((label,i)=>`<span>${label} <b>${Object.values(selected)[i].length}</b></span>`).join('')}</div></div>
@@ -1608,6 +1633,7 @@ function syncSourcePreparation(c){
  if(!prep||prep.key!==aiPrepContextKey(c))return;
  prep.values.knowledgeMode=workshopMode(c.cfg);
  prep.values.knowledgeSourceIds=[...(c.cfg.knowledgeSourceIds||[])];
+ if(prep.general){prep.general.knowledgeMode=prep.values.knowledgeMode;prep.general.knowledgeSourceIds=[...prep.values.knowledgeSourceIds]}
 }
 App.act('crPolicyMode',el=>{
  App.ui.f.crDirty=true;
@@ -1617,14 +1643,20 @@ App.act('crPolicyMode',el=>{
  });
 });
 App.act('crWorkshopLanguage',el=>{
+ if(el.closest('form')===authoringPrepForm())captureAiPreparation(authoringPrepForm());
  App.ui.f.crDirty=true;
- App.mutate(({creator:c})=>{c.cfg.lang=el.value;c.cfg.language=el.value});
+ App.mutate(({creator:c})=>{if(c.cfg.phases?.some(p=>p.items?.length))c.previousContentLanguage??=contentLanguage(c.cfg);c.cfg.lang=el.value;c.cfg.language=el.value});
 });
 App.act('crSourcesApply',el=>{
  const prep=App.ui.f.aiPreparation;if(!prep||prep.generating||prep.key!==aiPrepContextKey(CR()))return;
  captureAiPreparation(el.closest('form'));
  const {knowledgeSourceIds,knowledgeMode}=prep.values;
- if(!prep.sourcesOnly||!validSources(prep.values,authorizedSources(CR())))return;
+ if(!validSources(prep.values,authorizedSources(CR())))return;
+ if(!prep.sourcesOnly){
+  prep.tab='generate';App.ui.f.crDirty=true;
+  App.mutate(({creator:c})=>setSourcePolicy(c.cfg,knowledgeMode,knowledgeSourceIds));
+  authoringPrepForm()?.elements.instruction?.focus();return;
+ }
  App.ui.f.aiPreparation=prep.previous;
  App.ui.f.crDirty=true;
  App.mutate(({creator:c})=>{setSourcePolicy(c.cfg,knowledgeMode,knowledgeSourceIds);syncSourcePreparation(c)});
@@ -1669,16 +1701,17 @@ function studioConversation(c){
   <aside class="drawer-talk" aria-label="Conversar con Daniela"><header class="d7-scope d7-row"><div class="grow"><small>Daniela · ${e(Q.subject(sectionSubject())?.name||'Curso')}</small><strong>Conversar con Daniela</strong>
    </div>${UI.btn('Cerrar ×','crCloseChat',{kind:'sec',size:'sm'})}
    <div class="d7-row d7-session"><span>${active?`Trabajando en P${position} de ${questions.length}`:'Preparando el taller'}</span>
-    <span>${e(({es:'Español',en:'English',pt:'Português',fr:'Français'})[c.cfg.lang||c.cfg.language||'es'])} · Programa ${coverage.keysOf(coverage.focus(c.cfg)).length||'por definir'}</span></div>
+    <span>${e(({es:'Español',en:'English',pt:'Português',fr:'Français'})[contentLanguage(c.cfg)])} · Programa ${coverage.keysOf(coverage.focus(c.cfg)).length||'por definir'}</span></div>
   </header>
    ${chatStep(c)}
    <footer class="d7-drawer-footer">
-    ${UI.btn('Volver al editor','crChatReturn',{kind:'sec',size:'sm'})}
+    ${UI.btn(App.ui.f.aiPreparation?.returnFrom==='chat'?'Volver al plan':'Volver al editor','crChatReturn',{kind:'sec',size:'sm'})}
     ${active&&QS[c.qi]?UI.btn('Pista de P'+position,'crChatHint',{kind:'sec',size:'sm',dis:App.ui.f.crSending,title:'Preparar una consulta sobre esta pregunta'}):''}
     ${UI.btn('Proponer taller','crChatGenerate',{kind:'pri',size:'sm',dis:App.ui.f.crSending})}
    </footer></aside></div>`;
 }
 App.act('crCloseChat',()=>{
+ if(App.ui.f.aiPreparation?.returnFrom==='chat'){CR().step='proposal';return openFullPlan()}
  const q=conversationQuestion(CR());
  if(q)locateQuestion(q);
  else{CR().step='proposal';App.refresh();document.querySelector('.wsbar [data-m="AI"]')?.focus()}
@@ -1688,7 +1721,7 @@ document.addEventListener('keydown',event=>{
  event.preventDefault();document.querySelector('.drawer-talk [data-act="crCloseChat"]')?.click();
 });
 App.act('crChatReturn',()=>App.acts.crCloseChat());
-App.act('crChatGenerate',()=>App.acts.crOpenAiModal({dataset:{scope:'FULL'}}));
+App.act('crChatGenerate',openFullPlan);
 App.act('crChatHint',()=>{
  const active=conversationQuestion(CR()),input=document.getElementById('cr-in');
  if(!input||!active||App.ui.f.crSending)return;
@@ -1722,30 +1755,307 @@ App.act('crKeepAnswer',()=>{
  if(!text.trim()&&!['comp','sources','rubric'].includes(q.kind))return UI.toast('Escribe primero tu respuesta.','warn');
  return commitAuthoringAnswer(q,text);
 });
-App.act('crPlanSize',()=>{
- const c=CR(),model=coverage.getModel(),owner=captureCreatorContext();
- const previous=App.ui.f.aiPreparation;
- const active=previous?.key===aiPrepContextKey(c)&&previous.values?.scope==='FULL'?previous:null;
- const lines=String(active?.values.instruction||'').split('\n');
- const target=active?.sizeLine && lines.includes(active.sizeLine)?active.sizeCount:'';
- UI.modal({title:'Planificar preguntas',submit:'Preparar orientación',body:`<p>Hay ${model.questions.length} preguntas en ${(c.cfg.phases||[]).length} fases. Puedes añadir o quitar preguntas directamente en el editor.</p>
-  ${UI.field('Cantidad deseada para la propuesta de IA',UI.input('targetCount',target,{type:'number',min:1,step:1}))}
-  <p>Deja el campo vacío para pedir una recomendación según el programa. Podrás revisar la orientación antes de generar.</p>`,onSubmit:data=>{
-   if(!creatorContextIsCurrent(owner))return false;
-   const n=Number(data.targetCount);
-   if(data.targetCount!==''&&(!Number.isSafeInteger(n)||n<1)){UI.toast('Usa una cantidad entera positiva.','warn');return false}
-   const prep=ensureAiPreparation(c,'FULL');prep.tab='generate';
-   const instruction=n?`Propón un total de ${n} preguntas para cubrir los aprendizajes seleccionados.`:'Recomienda una cantidad de preguntas adecuada al objetivo y los aprendizajes seleccionados. Distribúyelas por fases.';
-   // El docente puede editar la orientación. Sustituir únicamente la línea que sigue intacta.
-   const original=String(prep.values.instruction||'').split('\n');
-   const index=prep.sizeLine?original.lastIndexOf(prep.sizeLine):-1;
-   if(index>=0)original[index]=instruction;
-   else original.push(instruction);
-   prep.sizeLine=instruction;prep.sizeCount=n||'';
-   prep.values.instruction=original.filter((line,i)=>line||i>0).join('\n');
-   App.refresh();return true;
-  }});
+const workshopLanguages={es:'Español',en:'English',fr:'Français',pt:'Português'};
+function enabledWorkshopLanguages(){
+ const list=S()?.brand?.workshopLanguages;
+ const codes=Object.keys(workshopLanguages).filter(code=>!Array.isArray(list)||list.includes(code));
+ return codes.length?codes:['es'];
+}
+function defaultLanguage(){
+ const enabled=enabledWorkshopLanguages();
+ return [S()?.brand?.workshopLang,S()?.brand?.defaultWorkshopLang,'es'].find(k=>enabled.includes(k))||enabled[0];
+}
+function contentLanguage(cfg){return cfg.language||cfg.lang||defaultLanguage()}
+function authoringField(label,control){
+ return `<label class="field"><span>${e(label)}</span>${control}</label>`;
+}
+function languageField(cfg){
+ const code=contentLanguage(cfg),options=enabledWorkshopLanguages().map(k=>[k,workshopLanguages[k]]);
+ if(!options.some(([k])=>k===code))options.unshift([code,(workshopLanguages[code]||code)+' · No disponible']);
+ return authoringField('Idioma del taller',UI.sel('lang',options,code,{chg:'crWorkshopLanguage'}));
+}
+function settingsSummary(cfg){
+ const mode=cfg.evalMode||'Híbrida';
+ return e(mode)+(mode==='Automática'?' · '+e(cfg.minConfidence??75)+' %':'')+' · '+(({FORMATIVE:'Formativo',RIGOROUS:'Riguroso'})[cfg.rigorLevel]||'Estándar');
+}
+function rulesFields(cfg,includeLanguage){
+ return `<div class="grid g2">
+   ${authoringField('Modo de evaluación',UI.sel('evalMode',[['Híbrida','Híbrida (IA propone + Docente firma)'],['Automática','Automática (si supera confianza mín.)'],['Manual','Manual (100 % docente)']],cfg.evalMode||'Híbrida',{chg:'crEvaluationMode'}))}
+   ${authoringField('Exigencia y tolerancia pedagógica',UI.sel('rigorLevel',[['FORMATIVE','Formativo (Tolerancia Alta · Lenguaje cotidiano y crédito parcial)'],['STANDARD','Estándar (Tolerancia Media · Exige conceptos nucleares)'],['RIGOROUS','Riguroso / Certificación (Tolerancia Baja · Precisión técnica estricta)']],cfg.rigorLevel||'STANDARD',{bind:'creator.cfg.rigorLevel'}))}
+   ${authoringField('Confianza mínima IA (%)',includeLanguage?UI.input('minConfidence',cfg.minConfidence??75,{type:'number',min:50,max:99,bind:'creator.cfg.minConfidence'}):`<input type="number" name="minConfidence" value="${e(cfg.minConfidence??75)}" min="50" max="99" data-in="crStartLimit">`)}
+   ${includeLanguage?languageField(cfg):''}
+  </div>
+  <div class="d7-threshold">${cfg.evalMode==='Manual'?'Revisarás las respuestas personalmente.':`Umbral elegido · ${e(cfg.minConfidence??75)} %. La política institucional también puede exigir revisión.`}</div>`;
+}
+function validSettings(c){
+ const code=contentLanguage(c.cfg),limit=Number(c.cfg.minConfidence??75);
+ const selector=!enabledWorkshopLanguages().includes(code)?'lang':!Number.isInteger(limit)||limit<50||limit>99?'minConfidence':'';
+ if(!selector)return true;
+ const field=document.querySelector(`[name="${selector}"]`);
+ if(field){
+  const details=field.closest('details');if(details)details.open=true;
+  if(field.closest('#d7-settings[hidden]'))App.acts.crSettings();
+  document.querySelector(`[name="${selector}"]`)?.focus();
+ }
+ UI.toast(selector==='lang'?'Elige un idioma habilitado en la institución.':'La confianza debe ser un entero entre 50 y 99 %.','warn');
+ return false;
+}
+function languageNotice(c){
+ const prev=c.previousContentLanguage;
+ if(!prev||prev===contentLanguage(c.cfg))return '';
+ return UI.callout(`Cambiaste el idioma de ${e(workshopLanguages[prev]||prev)} a ${e(workshopLanguages[contentLanguage(c.cfg)])}. Los textos anteriores se conservan. Revisa enunciados, pistas, rúbrica y apoyos antes de publicar.`,'warn','status');
+}
+App.act('crStartLimit',el=>{
+ App.ui.f.crDirty=true;
+ App.mutate(({creator:c})=>{c.cfg.minConfidence=el.value===''?'':Number(el.value)},true);
+ const summary=el.closest('details')?.querySelector('summary>span');
+ if(summary)summary.firstChild.nodeValue=settingsSummary(CR().cfg);
+ const threshold=el.closest('details')?.querySelector('.d7-threshold');
+ if(threshold&&CR().cfg.evalMode!=='Manual')threshold.textContent=el.value&&el.validity.valid?'Umbral elegido · '+el.value+' %. La política institucional también puede exigir revisión.':'Elige un umbral entre 50 y 99 %.';
 });
+App.act('crStartTitle',el=>{
+ App.ui.f.crStartTitle=el.value;
+ const title=document.querySelector('[data-start-title]');
+ if(title)title.textContent=el.value.trim()?' · '+el.value.trim():'';
+});
+document.addEventListener('toggle',ev=>{if(ev.target.matches?.('[data-start-settings]'))App.ui.f.crBaseOpen=ev.target.open},true);
+App.act('crEvaluationMode',el=>{
+ const prep=App.ui.f.aiPreparation;
+ if(prep?.open)captureAiPreparation(authoringPrepForm());
+ App.mutate(({creator:c})=>{
+  const previous=c.cfg.evalMode||'Híbrida';
+  App.ui.f.crDirty=true;c.cfg.evalMode=el.value;
+  if(c.pub&&(!c.pub.evalMode||c.pub.evalMode===previous))c.pub.evalMode=el.value;
+  if(c.publication&&(!c.publication.evalMode||c.publication.evalMode===previous))c.publication.evalMode=el.value;
+ });
+});
+// Until the first content exists the teacher can still change the entry path.
+function chooseEmptyEntry(c,mode){
+ if(!c.draftId&&!c.title&&!c.cfg.phases?.length&&!c.qi&&!c.sourceWorkshopId)c.cfg.creationMode=mode;
+}
+function beginAuthoring(c,mode){
+ if(!validSettings(c))return false;
+ if(r7Fresh(c)){
+  c.title=String(App.ui.f.crStartTitle||'').trim();delete App.ui.f.crStartTitle;
+  c.cfg.creationMode=mode;
+  if(c.title)App.ui.f.crDirty=true;
+ }
+ App.ui.f.crStarted=true;App.ui.f.crReview=false;
+ return true;
+}
+const fullPlan=values=>!values.target&&values.scope==='FULL';
+function planLine(plan){
+ if(!plan)return '';
+ const quantity=plan.count?`Propón un total de ${Number(plan.count)} preguntas para cubrir los aprendizajes seleccionados.`:'Recomienda una cantidad de preguntas adecuada al objetivo y los aprendizajes seleccionados.';
+ return quantity+(plan.minutes?` Tiempo disponible: ${Number(plan.minutes)} minutos.`:'');
+}
+function planFor(c){
+ const prep=App.ui.f.aiPreparation;
+ return prep?.key===aiPrepContextKey(c)?prep.plan:null;
+}
+function preparedInstruction(notes,plan){
+ const text=String(notes||'').trim(),line=planLine(plan);
+ if(!line)return text;
+ // Recognize only exact lines emitted by this editor, never infer a count from free prose.
+ return [text.split('\n').filter(row=>!managedLine(row.trim())).join('\n').trim(),line].filter(Boolean).join('\n');
+}
+function managedLine(row){
+ return /^(?:Propón un total de \d+ preguntas para cubrir los aprendizajes seleccionados\.|Recomienda una cantidad de preguntas adecuada al objetivo y los aprendizajes seleccionados\.)(?: Tiempo disponible: \d+ minutos\.)?$/.test(row);
+}
+function conflictingLine(prep){
+ return String(prep.values.instruction||'').split('\n').some(row=>managedLine(row.trim())&&row.trim()!==planLine(prep.plan));
+}
+function planNeedsReview(c,prep){
+ const signature=planSignature(c,prep),p=prep.plan;
+ return !!((p.reviewed&&p.reviewed!==signature)||(conflictingLine(prep)&&p.confirmedNotes!==stableJson([signature,prep.values.instruction])));
+}
+function temporaryPlan(){
+ const prep=App.ui.f.aiPreparation;
+ return prep?.plan&&prep.key===aiPrepContextKey(CR())&&
+   (prep.plan.count||prep.plan.minutes||prep.scopeNotes?.FULL||(prep.general||prep.values).instruction);
+}
+window.addEventListener('beforeunload',ev=>{
+ if(App.parse().key==='create'&&(App.ui.f.crStartTitle||temporaryPlan())){
+  ev.preventDefault();ev.returnValue=true;
+ }
+});
+function planSignature(c,prep){
+ const v=prep.values;
+ return stableJson([c.draftId,c.revision,c.title,contentLanguage(c.cfg),c.cfg.evalMode,c.cfg.rigorLevel,c.cfg.minConfidence,c.cfg.objective,
+  v.curriculumFocus,v.knowledgeMode,v.knowledgeSourceIds,v.lockedFields,prep.plan?.count,prep.plan?.minutes]);
+}
+function planError(prep,form){
+ if(!fullPlan(prep.values))return '';
+ const {count,minutes}=prep.plan;
+ if(form.elements.targetCount?.validity.badInput||count!==''&&(!Number.isSafeInteger(+count)||+count<1||+count>40))
+  return 'La propuesta completa admite entre 1 y 40 preguntas. También puedes dejar la cantidad en blanco.';
+ if(form.elements.planMinutes?.validity.badInput||minutes!==''&&(!Number.isSafeInteger(+minutes)||+minutes<1))
+  return 'Indica un número entero positivo de minutos o deja el campo vacío.';
+ return '';
+}
+function refreshPlan(form,prep){
+ if(!form||prep.sourcesOnly||!prep.plan)return;
+ const v=prep.values,p=prep.plan,full=fullPlan(v),error=planError(prep,form);
+ const area=form.querySelector('[data-plan-feedback]');if(!area)return;
+ const stale=full&&planNeedsReview(CR(),prep);
+ const summary=form.querySelector('[data-plan-brief]');
+ if(summary)summary.textContent=error?'Comprueba la cantidad y la duración.':planSummary(CR(),p);
+ area.textContent=error;
+ form.querySelector('[data-plan-review]').hidden=!stale;
+ const button=form.querySelector('[data-act="crAiPrepGenerate"]');
+ if(button)button.textContent=full&&!p.count?'Delegar cantidad y generar':'Generar propuesta para revisar';
+}
+function planSummary(c,p){
+ const label=workshopLanguages[contentLanguage(c.cfg)]||contentLanguage(c.cfg);
+ return label+' · '+(p.count?Number(p.count)+(Number(p.count)===1?' pregunta':' preguntas')+' en total':'Cantidad por recomendar')+(p.minutes?' · '+p.minutes+' min':'');
+}
+function planReady(c,prep,form,composing=false){
+ if(!validSettings(c)||!prep||prep.key!==aiPrepContextKey(c))return false;
+ const v=prep.values,plan=fullPlan(v)?prep.plan:null;
+ if(!v.target&&!validSources(v,authorizedSources(c)))return false;
+ const message=planError(prep,form);
+ if(message){
+  refreshPlan(form,prep);form.querySelector('[data-plan-feedback]')?.focus();return false;
+ }
+ if(preparedInstruction(v.instruction,plan).length>30000){
+  UI.toast('La orientación completa supera 30 000 caracteres. Acorta tus notas antes de continuar.','warn');return false;
+ }
+ if(!plan)return true;
+ if(!composing&&planNeedsReview(c,prep)){
+  refreshPlan(form,prep);form.querySelector('[data-act="crConfirmOrientation"]')?.focus();return false;
+ }
+ if(!c.title?.trim()&&!c.cfg.objective?.trim()&&!coverage.keysOf(v.curriculumFocus).length&&!v.instruction?.trim()){
+  UI.toast('Indica el tema u objetivo o elige aprendizajes del programa antes de solicitar la propuesta.','warn');
+  form.elements.planObjective?.focus();return false;
+ }
+ return true;
+}
+function planFields(c,prep,focus,phases,questionCount,modeLabel,sourceCount){
+ const p=prep.plan,v=prep.values,chosen=coverage.keysOf(focus).length;
+ modeLabel=sourceModes.find(([id])=>id===v.knowledgeMode)?.[2]||modeLabel;
+ const existing=phases.reduce((n,f)=>n+(f.items||[]).filter(x=>String(x.question||x.q||x.prompt||'').trim()).length,0);
+ const goal=selectedPlanObjective(focus);
+ const stale=planNeedsReview(c,prep);
+ const go=(tab,label)=>`<button type="button" data-act="crAiPrepTab" data-tab="${tab}" class="btn btn-link btn-sm">${label}</button>`;
+ return `<div class="plan-head"><div><h1>Planificar preguntas</h1>
+  <p>Revisa la orientación antes de generar. Puedes escribirla tú o pedir ayuda a Daniela.</p></div>
+  <b>${questionCount?`${existing} ${existing===1?'pregunta redactada':'preguntas redactadas'} en ${phases.length} ${phases.length===1?'fase':'fases'}${questionCount>existing?' · '+(questionCount-existing)+' por completar':''}`:'Taller nuevo'}</b></div>
+  ${languageNotice(c)}
+  <div class="plan-grid"><div>
+  <div class="grid"><label class="field"><span>Preguntas deseadas</span><input class="in" type="number" name="targetCount" min="1" max="40" step="1" placeholder="Recomiéndame" aria-describedby="plan-hint plan-message" value="${e(p.count)}" data-in="crAiPrepCapture"></label>
+  <label class="field"><span>Minutos disponibles</span><input class="in" name="planMinutes" type="number" min="1" step="1" placeholder="Opcional" value="${e(p.minutes)}" data-in="crAiPrepCapture"></label></div>
+  <p id="plan-hint" class="mut">Indica de 1 a 40 o deja la cantidad vacía para delegarla. ${questionCount?'La meta es el total del taller. Tus preguntas se conservan.':''}</p>
+  <p role="alert" id="plan-message" tabindex="-1" data-plan-feedback></p>
+  <label class="field"><span>Objetivo del taller</span><textarea class="in" rows="2" name="planObjective" data-in="crPlanObjective" placeholder="¿Qué quieres que aprendan?">${e(c.cfg.objective||'')}</textarea></label>
+  <div class="plan-orient"><b>Orientación para Daniela</b>
+   <button class="btn btn-sm btn-sec" type="button" data-act="crComposeInstruction" ${prep.composing?'disabled':''}>${UI.i('spark',15)} Sugerir orientación</button></div>
+   ${chosen?'':'<p class="plan-tip">Para pedir una orientación, elige un aprendizaje del programa. Con tu objetivo puedes generar directamente.</p>'}
+  <div class="plan-brief"><b data-plan-brief>${e(planSummary(c,p))}</b><div>${e(modeLabel)} · ${sourceCount} documentos · ${chosen} vínculos del programa</div></div>
+  <label class="field"><span class="sr-only">Orientaciones para Daniela</span><textarea class="in" id="cr-ai-inst" name="instruction" rows="3" data-in="crAiPrepCapture" data-testid="textarea-instruction" placeholder="Añade el contexto, el producto esperado o una indicación especial.">${e(v.instruction||'')}</textarea></label>
+  <small>El idioma y la cantidad se incluyen al enviar. Evita repetirlos en las notas.</small>
+  <div role="status" class="callout warn" data-plan-review ${stale?'':'hidden'}>Revisa las notas y la meta. Al enviar se usará la cantidad indicada arriba en lugar de cualquier línea automática anterior.
+   <button type="button" class="btn btn-sm" data-act="crConfirmOrientation">He revisado las notas</button></div>
+  <div id="cr-compose-response" data-testid="instruction-composer-response" aria-live="polite"></div>
+  </div><aside class="plan-context" aria-label="Contexto del taller"><h3>Punto de partida</h3><div>${languageField(c.cfg)}
+   <p>${e(c.title||'Título por definir')}</p><p>${settingsSummary(c.cfg)}</p>
+   <button type="button" class="btn btn-link btn-sm" data-act="crPlanSettings">Editar configuración</button></div>
+   <div><b>Programa</b><p>${e(goal||(!chosen?'Elige los aprendizajes o describe tu propósito.':chosen+' seleccionados'))}</p>${go('purpose',chosen?'Revisar selección · '+chosen:'Elegir aprendizajes')}</div>
+   <div><b>Fuentes</b><p>${e(modeLabel)} · ${sourceCount} documentos</p>${go('sources','Elegir o subir fuentes')}</div>
+   <div><b>Diseño y evaluación</b><p>${c.cfg.rubricCriteria?.length||0} criterios · ${v.lockedFields?.length||0} campos protegidos</p>${go('design','Revisar restricciones')}</div>
+  </aside></div>`;
+}
+App.act('crPlanObjective',el=>{
+ const prep=App.ui.f.aiPreparation;
+ App.ui.f.crDirty=true;App.mutate(({creator:c})=>{c.cfg.objective=el.value},true);
+ if(prep?.plan){prep.plan.customObjective=true;refreshPlan(el.form,prep)}
+});
+App.act('crConfirmOrientation',el=>{
+ const prep=App.ui.f.aiPreparation;
+ prep.plan.reviewed=planSignature(CR(),prep);prep.plan.confirmedNotes=stableJson([prep.plan.reviewed,prep.values.instruction]);refreshPlan(el.form,prep);
+ el.form.querySelector('[data-act="crAiPrepGenerate"]')?.focus();
+});
+function selectedPlanObjective(focus){
+ return (App.authoringCurriculumCatalog()?.objectives||[]).find(x=>x.subjectId===sectionSubject()&&focus?.learningObjectiveIds?.includes(x.id))?.text||'';
+}
+function syncPlanObjective(c,prep){
+ if(prep.sourcesOnly||!fullPlan(prep.values)||!prep.plan||prep.plan.customObjective)return;
+ const text=selectedPlanObjective(prep.values.curriculumFocus);
+ if(!text||text===c.cfg.objective||(c.cfg.objective&&c.cfg.objective!==prep.plan.suggestedObjective))return;
+ prep.plan.suggestedObjective=text;
+ App.mutate(({creator})=>{creator.cfg.objective=text},true);
+}
+function openFullPlan(){
+ const c=CR();if(!beginAuthoring(c,'AI'))return;
+ const prep=ensureAiPreparation(c,'FULL');prep.tab='generate';delete prep.returnFrom;
+ syncPlanObjective(c,prep);
+ App.refresh();restoreAiPreparationResponse(c);
+ document.querySelector('[name="targetCount"]')?.focus({preventScroll:true});
+}
+App.act('crPlanSize',openFullPlan);
+function leavePlan(el,action){
+ const prep=App.ui.f.aiPreparation;
+ if(!prep||prep.generating||prep.key!==aiPrepContextKey(CR()))return;
+ captureAiPreparation(el.form);
+ if(action==='chat'){
+  if(!validSettings(CR())||!validSources(prep.values,authorizedSources(CR())))return;
+  applyPlanContext(prep.values);
+  // The first turn of a new conversation must not request a title or objective already supplied in the plan.
+  const c=CR();
+  if(!c.qi&&c.title?.trim()&&!App.ui.f.crInput&&QS[0]?.id==='title'&&c.log.at(-1)?.t===QS[0].q){
+   c.qi=1;
+   if(QS[c.qi]?.id==='objective'&&c.cfg.objective?.trim())c.qi++;
+   if(QS[c.qi]?.id==='compIds'&&c.cfg.compIds?.length)c.qi++;
+   if(QS[c.qi])c.log[c.log.length-1]={r:'ai',t:QS[c.qi].q};
+  }
+ }
+ prep.open=false;
+ prep.returnFrom=action;
+ App.ui.f.crSettings=action==='settings';
+ App.acts.crStep({dataset:{k:action==='chat'?'chat':'proposal'}});
+ if(action==='settings')document.querySelector('#d7-settings input[name="title"]')?.focus();
+}
+App.act('crPlanSettings',el=>leavePlan(el,'settings'));
+App.act('crPlanChat',el=>leavePlan(el,'chat'));
+App.act('crPlanNavigate',async el=>{
+ const prep=App.ui.f.aiPreparation,dest=el.dataset.dest;
+ if(!prep?.open||prep.generating||App.ui.f.crSending||prep.key!==aiPrepContextKey(CR()))return;
+ captureAiPreparation(authoringPrepForm());
+ if(['save','exit'].includes(dest)){
+  if(dest==='exit'&&temporaryPlan()&&!window.confirm('El taller se guardará. La cantidad, el tiempo y las notas son temporales. ¿Guardar y salir?'))return;
+  if(!validSettings(CR())||!validSources(prep.values,authorizedSources(CR())))return;
+  applyPlanContext(prep.values);
+  if(dest==='save')return saveAuthoringDraft();
+  return App.acts.crSaveExit();
+ }
+ prep.open=false;
+ if(dest==='review')return App.acts.crCoverage();
+ App.acts.crStep({dataset:{k:dest==='publish'?'publish':'proposal'}});
+});
+App.act('crPlanManual',el=>{
+ const prep=App.ui.f.aiPreparation,c=CR();
+ if(!prep?.open||prep.generating||App.ui.f.crSending||prep.key!==aiPrepContextKey(c))return;
+ captureAiPreparation(el.form);
+ if(!validSources(prep.values,authorizedSources(c)))return;
+ applyPlanContext(prep.values);
+ if(!c.draftId&&!c.cfg.phases?.length&&!c.sourceWorkshopId&&!c.qi)c.cfg.creationMode='MANUAL';
+ prep.open=false;
+ App.acts.crStep({dataset:{k:'proposal'}});
+});
+function applyPlanContext(values){
+ const selection=values.curriculumFocus||{};
+ App.mutate(({creator:c})=>{
+  c.cfg.curriculumFocus=U.clone(selection);
+  c.cfg.compIds=[...(selection.competencyIds||[])];c.cfg.competencyIds=[...c.cfg.compIds];
+  setSourcePolicy(c.cfg,values.knowledgeMode||workshopMode(c.cfg),values.knowledgeSourceIds);
+ },true);
+}
+function proposalSize(op,phases){
+ const receipt=App.ui.f.crPlanReceipt;
+ const requested=receipt?.id===op.id&&receipt.key===aiPrepContextKey(CR())?receipt.count:null;
+ const received=phases.reduce((sum,f)=>sum+(f.items||[]).length,0);
+ const mismatch=!!requested&&received!==Number(requested);
+ return `<div data-testid="plan-result" class="callout ${mismatch?'warn':'info'}">${requested?'Meta · '+e(requested)+' · ':''}Propuesta · ${received} preguntas en ${phases.length} fases. ${mismatch?'La cantidad difiere de la solicitada. Revisa la propuesta antes de decidir. ':''}El borrador sigue intacto.</div>`;
+}
 App.act('crSourceUpload',el=>{
  captureAiPreparation(el.closest('form'));
  UI.confirm('El archivo se guardará en el repositorio de la asignatura. Podrá reutilizarse en el curso. Después elige si quieres vincularlo al taller.',()=>{
@@ -1799,7 +2109,7 @@ App.reg('docente','create',{label:'nav.createWorkshop',icon:'spark',nav:1,order:
  const other=start?draftsPanel:`<div class="d7-row d7-tools">${generationHistoryAction}<span class="sp"></span>${UI.btn('Empezar de nuevo','crReset',{kind:'sec',size:'sm',icon:'refresh'})}</div>${draftsPanel}`;
  const stage=review?'Revisar el taller':({chat:'Conversar con Daniela',proposal:'Construir el taller',test:'Probar el taller',publish:'Publicar el taller'})[c.step];
  const heading=start?'':`<h1 class="sr-only">${stage}${c.title?' · '+e(c.title):''}</h1>`;
- return `<div class="d7 ${start?'d7-start':''}">${heading}${modeBar}${start?'':nav}${notices}
+ return `<div class="d7 ${start?'d7-start':''}">${heading}${modeBar}${start?'':nav}${notices}${languageNotice(c)}
   <nav class="d7-compact" aria-label="Herramientas de la primera pregunta">
    <button type="button" class="btn btn-pri" data-act="crFocusFirst">Ir al enunciado ↓</button>
    <button type="button" class="btn btn-sec" data-act="crMoreTools" aria-expanded="false">Más opciones</button>
@@ -2183,7 +2493,7 @@ function proposalStep(c){
  </div>`;
 
  const title=`<label class="d7-title"><span class="${c.title&&!App.ui.f.crSettings?'sr-only':''}">Título del taller</span>${UI.input('title',c.title,{bind:'creator.title',live:1,ph:'Puedes escribir el título después'})}</label>`;
- const language=cfg.lang||cfg.language||S()?.brand?.workshopLang||'es';
+ const language=contentLanguage(cfg);
  const editor=UI.card('',`<div class="d7-row d7-titlebar">${c.title&&!App.ui.f.crSettings?title:c.title?`<h2>${e(c.title)}</h2>`:'<h2>Taller sin título</h2>'}
    ${App.authoringPanels.header('editor')}
    <button class="btn btn-sm btn-pri" data-act="crCoverage">Revisar taller →</button></div>
@@ -2196,18 +2506,10 @@ function proposalStep(c){
   <div class="creator-tabs">${UI.tabs('crpt',[{k:'phases',l:'Fases y Preguntas'},{k:'grading',l:'Puntajes y ayudas'},{k:'rubric',l:'Rúbrica Analítica'},{k:'visuals',l:'Apoyos Visuales'},{k:'tutor',l:'Tutor'},{k:'eval',l:'Evaluador'}],'phases')}</div>
   <div id="d7-settings" ${App.ui.f.crSettings?'':'hidden'}>
    <div class="d7-row"><h2>Configuración del taller</h2>
-    <button class="btn btn-sec btn-sm" type="button" data-act="crCloseSettings">Volver al contenido</button></div>
+    <button class="btn btn-sec btn-sm" type="button" data-act="crCloseSettings">${App.ui.f.aiPreparation?.returnFrom==='settings'?'Volver al plan':'Volver al contenido'}</button></div>
    <p>Los cambios afectan a este borrador. Puedes seguir escribiendo y ajustar las reglas después.</p>
    ${App.ui.f.crSettings?title:''}
-  <div class="grid g2">
-   ${UI.field('Modo de evaluación',UI.sel('evalMode',[['Híbrida','Híbrida (IA propone + Docente firma)'],['Automática','Automática (si supera confianza mín.)'],['Manual','Manual (100 % docente)']],cfg.evalMode||'Híbrida',{bind:'creator.cfg.evalMode'}))}
-   ${UI.field('Exigencia y tolerancia pedagógica',UI.sel('rigorLevel',[['FORMATIVE','Formativo (Tolerancia Alta · Lenguaje cotidiano y crédito parcial)'],['STANDARD','Estándar (Tolerancia Media · Exige conceptos nucleares)'],['RIGOROUS','Riguroso / Certificación (Tolerancia Baja · Precisión técnica estricta)']],cfg.rigorLevel||'STANDARD',{bind:'creator.cfg.rigorLevel'}))}
-  </div>
-  <div class="grid g2">
-   ${UI.field('Confianza mínima IA (%)',UI.input('minConfidence',cfg.minConfidence||75,{type:'number',min:50,max:99,bind:'creator.cfg.minConfidence'}))}
-   ${UI.field('Idioma del taller',UI.sel('lang',[['es','Español'],['en','English'],['fr','Français'],['pt','Português']].filter(([code])=>(S()?.brand?.workshopLanguages||['es','en','fr','pt']).includes(code)),cfg.lang||cfg.language||S()?.brand?.workshopLang||'es',{chg:'crWorkshopLanguage'}))}
-  </div>
-  <div class="d7-threshold">${cfg.evalMode==='Manual'?'Revisarás las respuestas personalmente.':`Umbral elegido · ${e(cfg.minConfidence||75)} %. La política institucional también puede exigir revisión.`}</div>
+  ${rulesFields(cfg,true)}
   <div class="d7-policy">
    ${UI.field('Fuentes del taller',UI.sel('knowledgeMode',App.knowledge.MODES,workshopMode(cfg),{chg:'crPolicyMode'}))}
    <div>${(cfg.knowledgeSourceIds||[]).length} documentos seleccionados</div>
@@ -2382,6 +2684,7 @@ function publishStep(c){
   <ol aria-label="Estado de publicación">${['Revisar','Preparar','Aprobar','Publicar'].map((label,i)=>`<li ${i===stage?'aria-current="step"':''} class="${i<stage?'done':''}">${i<stage?'✓':i+1} · ${label}</li>`).join('')}</ol></div>${compact?decision:`<div class="d7-delivery">
   <div class="grid g2">${UI.field('Destino',UI.sel('sec',my.map(x=>[x.id,Q.secName(x)]),p.sectionId,{bind:'creator.pub.sectionId'}))}
   ${UI.field('Modo de evaluación',UI.sel('evalMode',[['Híbrida','Híbrida'],['Automática','Automática'],['Manual','Manual']],p.evalMode||'Híbrida',{bind:'creator.pub.evalMode'}))}</div>
+  ${(p.evalMode||'Híbrida')!==(cfg.evalMode||'Híbrida')?UI.callout('La entrega usa evaluación '+e(p.evalMode||'Híbrida')+' y el taller '+e(cfg.evalMode||'Híbrida')+'. Confirma el modo de entrega antes de publicar.','warn','status'):''}
   <div class="grid g2">${UI.field('Tipo',UI.sel('type',[['Calificable','Calificable'],['Formativo','Formativo (peso 0 %)']],p.type,{bind:'creator.pub.type'}))}${UI.field('Peso %',UI.input('weight',p.type==='Formativo'?0:p.weight,{type:'number',min:0,max:100,bind:'creator.pub.weight',dis:p.type==='Formativo'}))}</div>
   <div class="grid g2">${UI.field('Fecha límite',UI.input('due',p.due,{type:'date',bind:'creator.pub.due'}))}
    ${UI.field('Hora de Bogotá',UI.input('dueTime',p.dueTime??'19:00',{type:'time',bind:'creator.pub.dueTime'}),'UTC−05:00')}</div>
@@ -2429,7 +2732,7 @@ function done(c){
 }
 
 /* ---- Acciones ---- */
-App.act('crReset',()=>{if(App.ui.f.crSending)return;if(CR()?.pendingGenerationOperationId){UI.toast('Cancela la generación activa antes de empezar de nuevo. El borrador y los avances se conservan.','warn');return}reset();App.store.save();App.refresh()});
+App.act('crReset',()=>{if(App.ui.f.crSending)return;if(temporaryPlan()&&!window.confirm('Las notas y la cantidad del plan son temporales. ¿Empezar de nuevo?'))return;if(CR()?.pendingGenerationOperationId){UI.toast('Cancela la generación activa antes de empezar de nuevo. El borrador y los avances se conservan.','warn');return}reset();App.store.save();App.refresh()});
 App.act('crSaveDraft',()=>saveAuthoringDraft());
 App.act('crWelcomeEdit',el=>App.mutate(state=>{
  const artifact=state.creator?.cfg?.pedagogicalWelcome;if(!artifact)return;
@@ -2478,13 +2781,13 @@ App.act('crSettings',()=>{
  App.refresh();
  document.querySelector(App.ui.f.crSettings?'#d7-settings input[name="title"]':'[data-act="crSettings"]')?.focus({preventScroll:true});
 });
-App.act('crCloseSettings',()=>{if(App.ui.f.crSettings)App.acts.crSettings()});
+App.act('crCloseSettings',()=>{if(App.ui.f.aiPreparation?.returnFrom==='settings'){App.ui.f.crSettings=false;return openFullPlan()}if(App.ui.f.crSettings)App.acts.crSettings()});
 App.act('crStep',el=>{if(App.ui.f.crSending)return;App.ui.f.crReview=false;App.ui.f.crStarted=true;App.mutate(({creator:c})=>{
   c.step=el.dataset.k;
   if(c.step==='proposal')App.ui.f.crImport=false;
   if(c.step==='chat'){
    App.ui.f.crImport=false;
-   if(!c.draftId&&!c.title&&!c.cfg.phases?.length&&!c.qi)c.cfg.creationMode='AI';
+   if(el.dataset.m==='AI')chooseEmptyEntry(c,'AI');
   }
  });
  if(el.dataset.k==='chat'){
@@ -2603,12 +2906,13 @@ App.act('crSetMode', el => {
  if(App.ui.f.crSending)return;
  const m=el.dataset.m;
  if(!['MANUAL','AI','DOCUMENT'].includes(m))return;
- App.ui.f.crStarted=true;App.ui.f.crReview=false;
+ const start=r7Fresh(CR());if(!beginAuthoring(CR(),m))return;
  App.mutate(({creator:c})=>{
-  if(!c.draftId&&!c.title&&!c.cfg.phases?.length&&!c.qi)c.cfg.creationMode=m;
-  c.step=m==='AI'?'chat':'proposal';
+  if(!start)chooseEmptyEntry(c,m);
+  c.step=m==='AI'&&!start?'chat':'proposal';
   App.ui.f.crImport=m==='DOCUMENT';
  });
+ if(m==='AI'&&start)return openFullPlan();
  if(m==='DOCUMENT')openImportDialog();
  if(m==='MANUAL'&&innerWidth<900)requestAnimationFrame(()=>{
   const field=document.getElementById('d7-first-text');
@@ -2724,6 +3028,7 @@ function showCandidateReviewModal(op) {
   <div style="display:flex;flex-direction:column;gap:12px" data-testid="ai-candidate-modal">
    ${full?`<div class="d7-row d7-session"><span>${e(Q.subject(sectionSubject())?.name||'Clase actual')}</span>
     <span>${e(({es:'Español',en:'English',pt:'Português',fr:'Français'})[current.cfg.lang||current.cfg.language||'es'])} · Programa ${coverage.keysOf(coverage.focus(current.cfg)).length||'por definir'}</span></div>
+   ${proposalSize(op,phases)}
    <div class="d7-proposal-lead"><b>Comparar antes de aplicar</b><p>Marca lo que quieras incorporar. Tus campos con contenido quedan sin marcar.</p></div>`:''}
    <div class="row" style="gap:8px;align-items:center;background:#eff6ff;padding:8px 12px;border-radius:6px;border:1px solid #bfdbfe;flex-wrap:wrap">
     <span class="tag info" data-testid="candidate-scope">Ámbito: <b>${e(op.scope)}</b></span>
@@ -2863,6 +3168,7 @@ async function executeAiGeneration({ scope, instruction, lockedFields = [], targ
   const node=progressNode();if(node){node.hidden=false;node.querySelector('[data-role="message"]').textContent=message;node.dataset.stage=stage;node.setAttribute('aria-busy',String(busy));node.classList.toggle('warn',stage==='FAILED');node.querySelector('.authoring-generation-spinner')?.toggleAttribute('hidden',!busy)}
  };
 
+ const requestedCount=scope==='FULL'?planFor(CR())?.count:null;
  let draftId = c.draftId || null;
  let baseRevision = Number(c.revision || 0);
 
@@ -2871,7 +3177,11 @@ async function executeAiGeneration({ scope, instruction, lockedFields = [], targ
    c.sectionId=sec.id;
    const editorSnapshot=()=>stableJson([CR().title,CR().cfg,CR().publication]);
    const beforeSave=editorSnapshot();
-   const saved=await persistAuthoringDraft(c);
+   // After an unconfirmed POST the backend requires the original revision as well as its key.
+   const retry=App.ui.f.crUnconfirmedGeneration;
+   const intentOf=state=>stableJson([aiPrepContextKey(state),state.revision,scope,selectedTarget,instruction,lockedFields,state.title,state.cfg,state.publication]);
+   const repeated=retry&&retry.intent===intentOf(c);
+   const saved=repeated?retry.saved:await persistAuthoringDraft(c);
    if(!creatorContextIsCurrent(owner)){
     rememberSavedCreatorDraft(c,saved);
     return false;
@@ -2883,6 +3193,8 @@ async function executeAiGeneration({ scope, instruction, lockedFields = [], targ
        || selectedTarget&&JSON.stringify(stableValue(live.cfg))!==JSON.stringify(stableValue(c.cfg))) {
     throw new Error('El contexto del editor cambió mientras se guardaba. El borrador quedó guardado en su contexto original; vuelve a seleccionarlo antes de generar.');
    }
+   if((saved.config?.language||saved.config?.lang||'es')!==contentLanguage(c.cfg))
+    throw new Error('El idioma guardado difiere del elegido. Revisa la configuración antes de generar.');
    if(selectedTarget){
     const savedPhase=saved.config?.phases?.[Number(selectedTarget.targetPhaseIndex)];
     if(!savedPhase)throw new Error('El destino ya no existe en el borrador guardado. No se inició la generación.');
@@ -2908,12 +3220,18 @@ async function executeAiGeneration({ scope, instruction, lockedFields = [], targ
    setProgress('QUEUED','Guardando la solicitud de forma segura…');
    UI.toast('Preparando la generación…', 'info');
     const requestStorageKey=`authoring-generation:${draftId}`;
-    let requestKey=App.ui.f.authoringGenerationRequestKey;
-    if(!requestKey)try{requestKey=sessionStorage.getItem(requestStorageKey)||''}catch{}
+    const intent=intentOf(CR());
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(intent));
+    if(!creatorContextIsCurrent(owner))return false;
+    if(intentOf(CR())!==intent||!validSettings(CR()))throw new Error('La configuración cambió antes de confirmar la generación.');
+    const signature=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('');
+    let requestKey=repeated?retry.key:'';
+    try{if(!requestKey&&sessionStorage.getItem(requestStorageKey+'.intent')===signature)requestKey=sessionStorage.getItem(requestStorageKey)||''}catch{}
     requestKey=requestKey||globalThis.crypto?.randomUUID?.()||`authoring-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    try{sessionStorage.setItem(requestStorageKey,requestKey)}catch{}
+    try{sessionStorage.setItem(requestStorageKey,requestKey);sessionStorage.setItem(requestStorageKey+'.intent',signature)}catch{}
    App.mutate(s=>{s.ui=s.ui||{};s.ui.f=s.ui.f||{};s.ui.f.authoringGenerationRequestKey=requestKey});
 
+   App.ui.f.crUnconfirmedGeneration={intent,key:requestKey,saved};
    const genRes = await App.api.post(`/api/v1/authoring/drafts/${encodeURIComponent(draftId)}/generate`, {
     scope:selectedTarget?.scope||scope,
     instruction,
@@ -2928,7 +3246,9 @@ async function executeAiGeneration({ scope, instruction, lockedFields = [], targ
     throw new Error('Respuesta inválida del servicio de generación');
    }
 
+   delete App.ui.f.crUnconfirmedGeneration;
    let op = genRes.operation;
+   if(scope==='FULL')App.ui.f.crPlanReceipt={key:aiPrepContextKey(CR()),count:requestedCount,id:op.id};
    if(op.status==='PENDING'){
     activeOperationId=op.id;
     App.mutate(s=>{s.creator.pendingGenerationOperationId=op.id});
@@ -2971,6 +3291,11 @@ async function executeAiGeneration({ scope, instruction, lockedFields = [], targ
   }
  } catch (err) {
   if(!creatorContextIsCurrent(owner))return false;
+   if(activeOperationId&&CR().pendingGenerationOperationId===activeOperationId){
+    App.ui.f.crPollLost=activeOperationId;
+    setProgress('FAILED','Se perdió la conexión. Consulta el estado de la solicitud ya recibida.');
+    App.refresh();return false;
+   }
   console.error('Error al generar con IA:', err);
   rememberGenerationFailure({status:'FAILED',stage:'FAILED',progress:{errorCode:'GENERATION_REQUEST_UNCONFIRMED',artifactState:'NO_COMPLETE_CANDIDATE',recoverable:false,resumeAvailable:false}});
   UI.toast('No se confirmó el resultado. El borrador quedó guardado; revisa el diagnóstico antes de intentar otra generación.', 'warn');
@@ -2987,13 +3312,33 @@ function ensureAiPreparation(c,scope='FULL',target=null){
  const key=aiPrepContextKey(c);let prep=App.ui.f.aiPreparation;
  const fixedTarget=target?U.clone(target):null;
  if(!prep||prep.key!==key){prep={key,open:true,tab:'purpose',values:{scope:fixedTarget?.scope||scope,target:fixedTarget,instruction:fixedTarget?.instruction||'',knowledgeSourceIds:[...(c.cfg.knowledgeSourceIds||[])],knowledgeMode:workshopMode(c.cfg),curriculumFocus:aiPrepInitialSelection(c),lockedFields:[]}};App.ui.f.aiPreparation=prep}
- else {prep.open=true;prep.values.target=fixedTarget;prep.values.scope=fixedTarget?.scope||scope||prep.values.scope||'FULL';prep.values.lockedFields=fixedTarget?[]:(prep.values.lockedFields||[]);if(fixedTarget)prep.values.instruction=fixedTarget.instruction||''}
+ else {
+  prep.open=true;
+  if(fixedTarget){
+   if(!prep.values.target)prep.general=prep.values;
+   prep.values={...prep.values,target:fixedTarget,scope:fixedTarget.scope,lockedFields:[],instruction:fixedTarget.instruction||''};
+  }else{
+   if(prep.values.target){prep.values=prep.general||{curriculumFocus:aiPrepInitialSelection(c),knowledgeMode:workshopMode(c.cfg),knowledgeSourceIds:c.cfg.knowledgeSourceIds||[]};delete prep.general}
+   switchPlanScope(prep,scope);
+  }
+ }
+ prep.plan??={count:'',minutes:''};
  prep.sourcesOnly=false;return prep;
+}
+function switchPlanScope(prep,scope){
+ const v=prep.values;
+ if(scope===v.scope)return;
+ prep.scopeNotes??={};if(v.scope)prep.scopeNotes[v.scope]=v.instruction;
+ v.scope=scope;v.instruction=prep.scopeNotes[scope]||'';
 }
 function captureAiPreparation(form){
  const prep=App.ui.f.aiPreparation;if(!form||!prep)return;
  const d=UI.formData(form),focusKeys=['competencyIds','conceptIds','learningObjectiveIds','curriculumCriterionIds'];
  const target=prep.values.target||null;
+ if(!target&&!prep.sourcesOnly){
+  if(form.elements.targetCount){prep.plan.count=form.elements.targetCount.value;prep.plan.minutes=form.elements.planMinutes.value}
+  if(d.scope&&d.scope!==prep.values.scope){prep.values.instruction=d.instruction;switchPlanScope(prep,d.scope);d.instruction=prep.values.instruction}
+ }
  prep.values={...prep.values,scope:target?.scope||d.scope||'FULL',target,instruction:String(d.instruction||''),knowledgeMode:target?prep.values.knowledgeMode||'HYBRID':d.knowledgeMode||'HYBRID',
   knowledgeSourceIds:target?[...(prep.values.knowledgeSourceIds||[])]:readSelectedSources(form,d.knowledgeMode),
   curriculumFocus:target?prep.values.curriculumFocus||aiPrepInitialSelection(CR()):Object.fromEntries(focusKeys.map(key=>[key,Object.keys(d).filter(field=>field.startsWith(`focus_${key}_`)&&d[field]===true).map(field=>field.slice(`focus_${key}_`.length))])),
@@ -3048,7 +3393,8 @@ App.act('crSourceMode',el=>{
 });
 function renderAiPreparation(c,prep){
  const sec=Q.section(c.sectionId)||Q.sectionOfTeacher(),subj=sec?Q.subject(sec.subjectId):null,state=S(),values=prep.values||{},focus=values.curriculumFocus||aiPrepInitialSelection(c),target=values.target||null;
- const sections=[['purpose','Propósito y currículo'],['sources','Fuentes'],['design','Diseño y evaluación'],['generate','Revisar y generar']],activeIndex=Math.max(0,sections.findIndex(([key])=>key===prep.tab));
+ const planning=!prep.sourcesOnly&&fullPlan(values);
+ const sections=[['purpose','Propósito y currículo'],['sources','Fuentes'],['design','Diseño y evaluación'],['generate',planning?'Planificar preguntas':'Revisar y generar']],activeIndex=Math.max(0,sections.findIndex(([key])=>key===prep.tab));
  const scope=App.authoringCurriculumCatalog()||{};
  const catalogs=[['competencyIds','Competencias',scope.competencies||[],row=>row.name],['conceptIds','Conceptos',scope.concepts||[],row=>row.name||row.text],
   ['learningObjectiveIds','Objetivos de aprendizaje',scope.objectives||[],row=>row.text],['curriculumCriterionIds','Criterios de logro curriculares',scope.criteria||[],row=>row.text]];
@@ -3087,18 +3433,33 @@ function renderAiPreparation(c,prep){
    <div class="row">${UI.btn('Abrir editor completo del taller','crAiPrepEditWorkshop',{kind:'sec',icon:'edit'})}<small class="mut">Volver al editor no guarda ni publica cambios.</small></div>
   </section>
   <section id="ai-prep-panel-generate" class="ai-prep-panel" role="tabpanel" aria-labelledby="ai-prep-tab-generate" ${prep.tab==='generate'?'':'hidden'}>
-   <div class="ai-prep-intro"><h2>Define la orientación de Daniela</h2><p>La selección curricular ya indica qué evaluar. Aquí puedes añadir preferencias sobre el contexto, el enfoque o la forma de acompañar; no tienes que volver a escribir los objetivos seleccionados.</p></div>
-   ${target?renderTargetSummary(c.cfg,target,{testId:'authoring-target-summary'}):`<label class="field"><span>Alcance de esta propuesta</span><select class="in" name="scope" id="cr-ai-scope" data-chg="crAiPrepCapture" data-testid="select-scope"><option value="FULL" ${values.scope==='FULL'?'selected':''}>Taller completo · título, actividades, pistas y rúbrica</option><option value="PHASES" ${values.scope==='PHASES'?'selected':''}>Fases y preguntas · conserva título y rúbrica</option><option value="HINTS" ${values.scope==='HINTS'?'selected':''}>Pistas · conserva preguntas y rúbrica</option><option value="RUBRIC" ${values.scope==='RUBRIC'?'selected':''}>Rúbrica · conserva título y actividades</option></select><small>Generar crea una propuesta para revisar; no aplica cambios ni publica el taller.</small></label>`}
+   ${target?renderTargetSummary(c.cfg,target,{testId:'authoring-target-summary'}):`<label class="field plan-scope"><span>Alcance de esta propuesta</span><select class="in" name="scope" id="cr-ai-scope" data-chg="crAiPrepCapture" data-testid="select-scope"><option value="FULL" ${values.scope==='FULL'?'selected':''}>Taller completo · título, actividades, pistas y rúbrica</option><option value="PHASES" ${values.scope==='PHASES'?'selected':''}>Fases y preguntas · conserva título y rúbrica</option><option value="HINTS" ${values.scope==='HINTS'?'selected':''}>Pistas · conserva preguntas y rúbrica</option><option value="RUBRIC" ${values.scope==='RUBRIC'?'selected':''}>Rúbrica · conserva título y actividades</option></select><small>Generar crea una propuesta para revisar; no aplica cambios ni publica el taller.</small></label>`}
+   ${planning?planFields(c,prep,focus,phases,questionCount,modeLabel,selectedSources.size):`   <div class="ai-prep-intro"><h2>Define la orientación de Daniela</h2><p>La selección curricular ya indica qué evaluar. Aquí puedes añadir preferencias sobre el contexto, el enfoque o la forma de acompañar; no tienes que volver a escribir los objetivos seleccionados.</p></div>
    <label class="field"><span>Orientaciones para Daniela</span><textarea class="in" name="instruction" id="cr-ai-inst" rows="5" data-in="crAiPrepCapture" data-testid="textarea-instruction" placeholder="Ej.: Usa un caso cercano al curso. Empieza con una actividad de identificación y avanza gradualmente hacia la aplicación.">${e(values.instruction||'')}</textarea><small>Explica preferencias que no estén ya en los campos curriculares. Puedes dejarlo vacío si la selección basta.</small></label>
    <div class="row ai-prep-compose"><button type="button" class="btn btn-sec" data-act="crComposeInstruction" ${prep.composing?'disabled':''}>✍ Redactar una orientación con lo seleccionado</button><small class="mut">Daniela redacta un texto editable a partir del currículo, fuentes y configuración actuales.</small></div>
    <div id="cr-compose-response" data-testid="instruction-composer-response" aria-live="polite"></div>
    <div class="row ai-prep-context"><span><b>Curso:</b> ${e(subj?.name||'Materia')}</span><span><b>Nivel:</b> ${e(subj?.gradeLevel||'Sin configurar en el catálogo académico')}</span><span><b>Protección de consumo:</b> se verifica antes de generar</span></div>
+   `}
   </section>`;
  const progress=prep.progress||null,progressBusy=!!prep.generating,progressTone=!progressBusy&&progress?.stage==='FAILED'?'warn':'info';
- const page=`<form id="cr-ai-preparation" data-ai-preparation="true" data-testid="ai-generate-modal" novalidate>${prep.sourcesOnly?`<div hidden>${tabNav}</div>`:tabNav}<div class="callout ${progressTone} ai-prep-progress" data-testid="authoring-generation-progress" role="status" aria-live="polite" aria-busy="${progressBusy}" ${progress?`data-stage="${e(progress.stage)}"`:''} ${progress?'':'hidden'}>${progressBusy?'<span class="authoring-generation-spinner" aria-hidden="true"></span>':''}<span data-role="message">${e(progress?.message||'Daniela está lista para procesar la solicitud.')}</span></div><div class="ai-prep-content">${panels}</div><footer class="ai-prep-savebar">${prep.sourcesOnly?`<button type="button" class="btn btn-sec" data-act="crAiPrepClose">Cancelar</button>
-   <span class="sp"></span><button type="button" class="btn btn-pri" data-act="crSourcesApply">Aplicar al borrador</button>`:`<button type="button" class="btn btn-sec" data-act="crAiPrepPrev" ${activeIndex===0?'disabled':''}>Anterior</button><span class="ai-prep-step-label">Paso ${activeIndex+1} de ${sections.length} · ${e(sections[activeIndex][1])}</span><span class="sp"></span>${!target&&prep.tab==='sources'?'<button class="btn btn-sec" type="button" data-act="crSourcesApply">Aplicar fuentes al borrador</button>':''}${activeIndex<sections.length-1?`<button type="button" class="btn btn-pri" data-act="crAiPrepNext">Siguiente</button>`:`<button type="button" class="btn btn-pri" data-act="crAiPrepGenerate" data-testid="ai-prep-generate" ${prep.generating?'disabled':''}>⚡ Generar propuesta para revisar</button>`}`}</footer></form>`;
+ const page=`<form id="cr-ai-preparation" data-ai-preparation="true" data-testid="ai-generate-modal" novalidate>${prep.sourcesOnly?`<div hidden>${tabNav}</div>`:tabNav}<div class="callout ${progressTone} ai-prep-progress" data-testid="authoring-generation-progress" role="status" aria-live="polite" aria-busy="${progressBusy}" ${progress?`data-stage="${e(progress.stage)}"`:''} ${progress?'':'hidden'}>${progressBusy?'<span class="authoring-generation-spinner" aria-hidden="true"></span>':''}<span data-role="message">${e(progress?.message||'Daniela está lista para procesar la solicitud.')}</span></div><div class="ai-prep-content" ${progressBusy?'inert':''}>${panels}</div><footer class="ai-prep-savebar">${prep.sourcesOnly?`<button type="button" class="btn btn-sec" data-act="crAiPrepClose">Cancelar</button>
+   <span class="sp"></span><button type="button" class="btn btn-pri" data-act="crSourcesApply">Aplicar al borrador</button>`:`${planning&&prep.tab==='generate'?'<button type="button" class="btn btn-link" data-act="crPlanManual">Escribir a mano</button><span class="sp"></span><button type="button" class="btn btn-sec" data-act="crPlanChat">Conversar con Daniela</button>':`<button type="button" class="btn btn-sec" data-act="crAiPrepPrev"  ${activeIndex===0?'disabled':''}>Anterior</button><span class="ai-prep-step-label">Paso ${activeIndex+1} de ${sections.length} · ${e(sections[activeIndex][1])}</span><span class="sp"></span>`}${!target&&prep.tab==='sources'?'<button class="btn btn-sec" type="button" data-act="crSourcesApply">Aplicar fuentes al borrador</button>':''}${activeIndex<sections.length-1?`<button type="button" class="btn btn-pri" data-act="crAiPrepNext">Siguiente</button>`:`<button type="button" class="btn btn-pri" data-act="crAiPrepGenerate" data-testid="ai-prep-generate" ${prep.generating?'disabled':''}>${planning&&!prep.plan.count?'Delegar cantidad y generar':'Generar propuesta para revisar'}</button>`}`}</footer></form>`;
  if(prep.sourcesOnly)return UI.page('Fuentes del taller','Puedes escribir a mano en los tres modos. Esta elección orienta la asistencia y las consultas del tutor.',page,'',{className:'authoring-ai-prep-page d7-library',banner:false});
- return UI.page('Asistente de autoría IA','Prepara el taller en cuatro pasos. Los valores se conservan al cambiar de sección y generar no aplica ni publica cambios.',generationDiagnosticPanel(c)+page+creatorActionProgress(),UI.btn('Volver al editor','crAiPrepClose',{kind:'sec'}),{className:'authoring-ai-prep-page',banner:false});
+ if(planning&&prep.tab==='generate'){
+  const locked=prep.generating||App.ui.f.crSending;
+  const route=(dest,label,disabled=false)=>`<button type="button" class="${['editor','review','publish'].includes(dest)?'step':'btn btn-sm btn-sec'}" data-act="crPlanNavigate" data-dest="${dest}" ${locked||disabled?'disabled':''}>${label}</button>`;
+  return `<div class="d7 authoring-ai-prep-page r9-planning">
+    <header class="d7-bar d7-row"><strong class="grow">${e(sec?Q.secName(sec):subj?.name||'Taller')}</strong>
+     <small role="status">${c.draftId?'Borrador · r'+Number(c.revision):'Taller nuevo'}${App.ui.f.crDirty?' · Sin guardar':''}</small>
+     ${route('save','Guardar')}${route('exit','Guardar y salir')}
+     ${UI.btn('Volver al editor','crAiPrepClose',{kind:'sec',size:'sm'})}</header>
+    <nav class="stepper d7-steps" aria-label="Ciclo del taller"><span class="step on" aria-current="step"><i>1</i>Preparar</span>
+     ${route('editor','<i>2</i>Construir')}${route('review','<i>3</i>Revisar')}${route('publish','<i>4</i>Publicar',!ready())}</nav>
+    ${generationDiagnosticPanel(c)}${page}${creatorActionProgress()}
+    <small>Plan temporal de esta sesión. Guardar conserva el taller. Solo se genera una propuesta cuando la solicitas.</small>
+   </div>`;
+ }
+ return UI.page('Asistente de autoría IA','Puedes cambiar de sección sin perder tus notas. El plan es temporal. Generar guarda el borrador y deja la propuesta para revisión.',generationDiagnosticPanel(c)+page+creatorActionProgress(),UI.btn('Volver al editor','crAiPrepClose',{kind:'sec'}),{className:'authoring-ai-prep-page',banner:false});
 }
 function authoringPrepForm(){return document.querySelector('#cr-ai-preparation')}
 function filterAiPreparation(form){
@@ -3109,25 +3470,27 @@ function filterAiPreparation(form){
 function restoreAiPreparationResponse(c){
  if(App.ui.f.aiPreparation?.tab!=='generate')return;
  const sec=Q.section(c.sectionId)||Q.sectionOfTeacher(),form=authoringPrepForm(),request=instructionComposeRequest(form,sec?.subjectId,c);
+ const owner=captureCreatorWorkspaceContext(c),prep=App.ui.f.aiPreparation;
+ if(prep.composing)return;
  if(!request)return;const storageKey=instructionComposeStorageKey(request),restore=result=>requestAnimationFrame(()=>{
-  if(!result?.content)return;const activeForm=authoringPrepForm();if(!activeForm)return;
-  const current=instructionComposeRequest(activeForm,sec?.subjectId,c),currentStamp=current?instructionComposeStamp(current):'',savedStamp=result.requestStamp||sessionStorage.getItem(`${storageKey}.stamp`);
+  if(!creatorWorkspaceContextIsCurrent(owner)||App.ui.f.aiPreparation!==prep||prep.composing||!result?.content)return;const activeForm=authoringPrepForm();if(!activeForm)return;
+  const current=instructionComposeRequest(activeForm,sec?.subjectId,CR()),currentStamp=current?instructionComposeStamp(current):'',savedStamp=result.requestStamp||sessionStorage.getItem(`${storageKey}.stamp`);
   const targetBound=!!current&&instructionComposeTargetMatches(result.composeTarget,current);
   const instruction=activeForm.querySelector('#cr-ai-inst');
-  if(targetBound&&savedStamp===currentStamp&&instruction&&!instruction.value&&result.currentInstruction){instruction.value=result.currentInstruction;instruction.dispatchEvent(new Event('input',{bubbles:true}))}
-  showInstructionComposeResult(activeForm,result,result.currentInstruction,{stale:!targetBound||!savedStamp||savedStamp!==currentStamp,unverifiedTarget:!result.composeTarget});
+  if(targetBound&&savedStamp===currentStamp&&instruction&&!instruction.value&&result.currentInstruction){instruction.value=result.currentInstruction.split('\n').filter(line=>line!==planLine(prep?.plan)).join('\n');instruction.dispatchEvent(new Event('input',{bubbles:true}))}
+  showInstructionComposeResult(activeForm,result,instruction?.value,{stale:!targetBound||!savedStamp||savedStamp!==currentStamp,unverifiedTarget:!result.composeTarget});
  });
  const legacyStorageKey=`andina.authoring.instruction.${request.subjectId}.${request.draftId||'new'}`;
  try{
-  const unsaved=sessionStorage.getItem(`${storageKey}.unsaved`)||sessionStorage.getItem(`${legacyStorageKey}.unsaved`);
+  const unsaved=sessionStorage.getItem(`${storageKey}.unsaved`);
   if(unsaved)restore(JSON.parse(unsaved));
-  const artifactId=sessionStorage.getItem(storageKey)||sessionStorage.getItem(legacyStorageKey);
+  const artifactId=sessionStorage.getItem(storageKey)||(request.draftId&&sessionStorage.getItem(legacyStorageKey));
   if(artifactId)App.api.get(`/api/v1/authoring/instruction-responses/${encodeURIComponent(artifactId)}`).then(restore).catch(()=>{
    sessionStorage.removeItem(storageKey);if(legacyStorageKey!==storageKey)sessionStorage.removeItem(legacyStorageKey);
   });
  }catch{}
 }
-App.act('crOpenAiModal',el=>{init();const prep=ensureAiPreparation(CR(),(el&&el.dataset&&el.dataset.scope)||'FULL');App.refresh();restoreAiPreparationResponse(CR());requestAnimationFrame(()=>document.querySelector(`#ai-prep-tab-${CSS.escape(prep.tab)}`)?.focus())});
+App.act('crOpenAiModal',el=>{init();if(!beginAuthoring(CR(),"AI"))return;const prep=ensureAiPreparation(CR(),(el&&el.dataset&&el.dataset.scope)||'FULL');if(prep.returnFrom==='chat'){prep.tab='purpose';delete prep.returnFrom}App.refresh();restoreAiPreparationResponse(CR());requestAnimationFrame(()=>document.querySelector(`#ai-prep-tab-${CSS.escape(prep.tab)}`)?.focus())});
 function openTargetedGeneration(target){
  const c=CR(),phase=targetPhase(c.cfg,target);if(!phase){UI.toast('La fase seleccionada ya no existe. Recarga el taller y vuelve a elegir el destino.','warn');return}
  if(target.scope==='ITEM'&&target.itemAction==='REPLACE'&&!targetItem(c.cfg,target)){UI.toast('La pregunta seleccionada ya no existe en esta fase. Recarga el taller y vuelve a elegirla.','warn');return}
@@ -3145,6 +3508,8 @@ App.act('crAiPrepCapture',el=>{
  const form=el.closest('form');captureAiPreparation(form);
  const prep=App.ui.f.aiPreparation;
  if(!prep?.open||!form||prep.values.target)return;
+ if(el.name==='scope'){App.refresh();authoringPrepForm()?.elements.scope?.focus();return}
+ refreshPlan(form,prep);
  if(el.name==='knowledgeMode'){
   if(prep.sourcesOnly)App.refresh();
   else{
@@ -3160,9 +3525,21 @@ App.act('crAiPrepCapture',el=>{
  }
 });
 App.act('crAiPrepFilter',el=>{captureAiPreparation(el.closest('form'));filterAiPreparation(el.closest('form'))});
-App.act('crAiPrepTab',el=>{const form=el.closest('form');captureAiPreparation(form);const prep=App.ui.f.aiPreparation;prep.tab=el.dataset.tab;App.refresh();if(prep.tab==='generate')restoreAiPreparationResponse(CR());requestAnimationFrame(()=>document.querySelector(`#ai-prep-tab-${CSS.escape(prep.tab)}`)?.focus())});
-App.act('crAiPrepNext',el=>{const form=el.closest('form');captureAiPreparation(form);const prep=App.ui.f.aiPreparation,index=['purpose','sources','design','generate'].indexOf(prep.tab);prep.tab=['purpose','sources','design','generate'][Math.min(3,index+1)];App.refresh();if(prep.tab==='generate')restoreAiPreparationResponse(CR());requestAnimationFrame(()=>document.querySelector(`#ai-prep-tab-${CSS.escape(prep.tab)}`)?.focus())});
-App.act('crAiPrepPrev',el=>{const form=el.closest('form');captureAiPreparation(form);const prep=App.ui.f.aiPreparation,index=['purpose','sources','design','generate'].indexOf(prep.tab);prep.tab=['purpose','sources','design','generate'][Math.max(0,index-1)];App.refresh();requestAnimationFrame(()=>document.querySelector(`#ai-prep-tab-${CSS.escape(prep.tab)}`)?.focus())});
+function changePreparationTab(el,offset=0){
+ const tabs=['purpose','sources','design','generate'],prep=App.ui.f.aiPreparation;
+ if(!prep?.open||prep.generating||prep.key!==aiPrepContextKey(CR()))return;
+ captureAiPreparation(el.closest('form'));
+ const next=offset?tabs[tabs.indexOf(prep.tab)+offset]:el.dataset.tab;
+ if(!tabs.includes(next))return;
+ prep.tab=next;
+ if(next==='generate')syncPlanObjective(CR(),prep);
+ App.refresh();
+ if(next==='generate')restoreAiPreparationResponse(CR());
+ requestAnimationFrame(()=>document.getElementById('ai-prep-tab-'+next)?.focus());
+}
+App.act('crAiPrepTab',el=>changePreparationTab(el));
+App.act('crAiPrepNext',el=>changePreparationTab(el,1));
+App.act('crAiPrepPrev',el=>changePreparationTab(el,-1));
 App.act('crAiPrepClose',el=>{
  const form=el.closest('form')||authoringPrepForm(),prep=App.ui.f.aiPreparation;
  captureAiPreparation(form);
@@ -3174,13 +3551,32 @@ App.act('crAiPrepClose',el=>{
 });
 App.act('crAiPrepEditWorkshop',el=>{captureAiPreparation(el.closest('form'));if(App.ui.f.aiPreparation)App.ui.f.aiPreparation.open=false;CR().step='proposal';App.refresh()});
 App.act('crAiPrepReloadSources',async el=>{captureAiPreparation(el?.closest('form')||authoringPrepForm());await loadWorkshopSources(true,CR().draftId||null);App.refresh()});
+App.act('crCheckGeneration',async()=>{
+ const c=CR(),id=c.pendingGenerationOperationId,owner=captureCreatorContext();
+ if(!id||App.ui.f.crCheckingOperation||App.ui.f.crPollLost!==id)return;
+ App.ui.f.crCheckingOperation=true;
+ try{await recoverLatestAuthoringOperation(c.draftId,id)}
+ finally{
+  if(creatorContextIsCurrent(owner)){
+   delete App.ui.f.crCheckingOperation;
+   if(!CR().pendingGenerationOperationId){
+    delete App.ui.f.crPollLost;
+    if(App.ui.f.aiPreparation)delete App.ui.f.aiPreparation.progress;
+   }
+   if(!App.ui.modal)App.refresh();
+  }
+ }
+});
 App.act('crAiPrepGenerate',async el=>{
- const form=el.closest('form'),c=CR(),prep=App.ui.f.aiPreparation;if(!form||!prep||prep.generating)return;captureAiPreparation(form);
- const values=prep.values,selection=values.curriculumFocus||{},instruction=(values.instruction||'').trim()||'Genera una propuesta curricular estructurada y desafiante';
- if(!values.target&&!validSources(values,authorizedSources(c)))return;
+ const form=el.closest('form'),c=CR(),prep=App.ui.f.aiPreparation;if(!form||!prep||prep.generating||prep.composing||App.ui.f.crSending)return;captureAiPreparation(form);
+ if(c.pendingGenerationOperationId){
+  if(App.ui.f.crPollLost===c.pendingGenerationOperationId)return App.acts.crCheckGeneration();
+  UI.toast('Ya hay una generación en curso. Consulta su progreso antes de iniciar otra.','info');return;
+ }
+ const values=prep.values,instruction=preparedInstruction(values.instruction,fullPlan(values)?prep.plan:null)||'Genera una propuesta curricular estructurada y desafiante';
+ if(!planReady(c,prep,form))return;
  const lockedFields=values.lockedFields||[];prep.generating=true;prep.progress={stage:'QUEUED',message:'Guardando el borrador y preparando la solicitud…'};el.disabled=true;const progress=document.querySelector('[data-testid="authoring-generation-progress"]');if(progress){progress.hidden=false;progress.querySelector('[data-role="message"]').textContent=prep.progress.message;progress.dataset.stage='QUEUED'}
- if(!values.target)App.mutate(state=>{state.creator.cfg.curriculumFocus=selection;state.creator.cfg.compIds=[...(selection.competencyIds||[])];state.creator.cfg.competencyIds=[...(selection.competencyIds||[])];
-  setSourcePolicy(state.creator.cfg,values.knowledgeMode||workshopMode(state.creator.cfg),values.knowledgeSourceIds);},true);
+ if(!values.target)applyPlanContext(values);
  try{await executeAiGeneration({scope:values.scope||'FULL',instruction,lockedFields,target:values.target||null})}
  finally{
   prep.generating=false;
@@ -3188,9 +3584,9 @@ App.act('crAiPrepGenerate',async el=>{
   else if(App.ui.f.aiPreparation===prep&&prep.open&&document.querySelector('#cr-ai-preparation'))App.refresh();
  }
 });
-document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&!App.ui.modal&&document.querySelector('#cr-ai-preparation')){ev.preventDefault();App.acts.crAiPrepClose?.(document.querySelector('#cr-ai-preparation'))}});
+document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&!ev.defaultPrevented&&!App.ui.modal&&document.querySelector('#cr-ai-preparation')){ev.preventDefault();App.acts.crAiPrepClose?.(document.querySelector('#cr-ai-preparation'))}});
 
-function instructionComposeStorageKey(request){const boundary={subjectId:request.subjectId,draftId:request.draftId||null,revision:request.expectedRevision||null,
+function instructionComposeStorageKey(request){const boundary={context:creatorContextKey(CR()),subjectId:request.subjectId,draftId:request.draftId||null,revision:request.expectedRevision||null,
  scope:request.scope||'FULL',phaseIndex:request.targetPhaseIndex??null,itemAction:request.itemAction||null,itemId:request.targetItemId||null};
  return `andina.authoring.instruction.${encodeURIComponent(JSON.stringify(boundary))}`}
 function instructionComposeTargetMatches(target,request){
@@ -3215,7 +3611,7 @@ function instructionComposeRequest(form,subjectId,creator=CR()){
  const config=apiConfigFromEditor({...U.clone(creator.cfg),knowledgeSourceIds,knowledgeMode:d.knowledgeMode||creator.cfg.knowledgeMode||'HYBRID',curriculumFocus:selection});
  const configFields=['objective','prerequisites','outOfScope','interactionPolicy','explainWhen','hintsPolicy','feedbackPolicy','adaptationPolicy','evidencesToCollect','recheckExercise','achievementCriterion','evalMode','rubricCriteria','knowledgeSourceIds','knowledgeMode'];
  const currentConfig=Object.fromEntries(configFields.filter(key=>config[key]!==undefined).map(key=>[key,config[key]]));
- const request={subjectId,currentInstruction:String(d.instruction||''),currentConfig:{title:creator.title||'',...currentConfig},scope,lockedFields,curriculumSelection:selection};
+ const request={subjectId,currentInstruction:preparedInstruction(d.instruction,scope==='FULL'&&!target?planFor(creator):null),currentConfig:{title:creator.title||'',...currentConfig,language:contentLanguage(creator.cfg)},scope,lockedFields,curriculumSelection:selection};
  if(creator.draftId){request.draftId=creator.draftId;request.expectedRevision=creator.revision}
  if(target){request.targetPhaseIndex=Number(target.targetPhaseIndex);if(target.scope==='ITEM'){request.itemAction=target.itemAction;if(target.itemAction==='REPLACE')request.targetItemId=target.targetItemId}}
  return request;
@@ -3230,10 +3626,19 @@ function showInstructionComposeResult(form,result,baseline,{stale=false,unverifi
   const output=document.createElement('textarea');output.readOnly=true;output.rows=12;output.setAttribute('aria-label','Respuesta original de DeepSeek');output.dataset.testid='textarea-llm-original';output.style.cssText='width:100%;min-height:220px;max-height:42vh;resize:vertical;white-space:pre-wrap;margin-top:8px';output.value=result.content;panel.append(output);
   const actions=document.createElement('div');actions.className='row';actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin-top:8px';
   const use=document.createElement('button');use.type='button';use.className='btn btn-sm btn-pri';use.textContent=result.contentState==='PARTIAL'?'Usar el fragmento recibido':stale?'Usar respuesta anterior':'Usar respuesta en la instrucción';
-  use.addEventListener('click',()=>{const textarea=form.querySelector('#cr-ai-inst');if(!textarea)return;const apply=()=>{textarea.value=result.content;textarea.dispatchEvent(new Event('input',{bubbles:true}));textarea.focus()};
+  const prep=App.ui.f.aiPreparation,full=prep&&fullPlan(prep.values),signature=full?planSignature(CR(),prep):null;
+  use.addEventListener('click',()=>{const textarea=form.querySelector('#cr-ai-inst');if(!textarea||!form.isConnected)return;
+   if(full&&(stale||signature!==planSignature(CR(),prep))){UI.toast('El plan cambió. Puedes copiar la sugerencia o pedir otra.','warn');return}
+   const apply=()=>{textarea.value=result.content;textarea.dispatchEvent(new Event('input',{bubbles:true}));if(full){prep.plan.reviewed=signature;refreshPlan(form,prep)}textarea.focus()};
    if(stale)UI.confirm('Esta respuesta se generó con otra selección o instrucción. ¿Quieres aplicarla de todos modos?',apply,{title:'Usar respuesta anterior',ok:'Usar respuesta'});
    else if(textarea.value!==baseline)UI.confirm('La instrucción cambió mientras se generaba la respuesta. ¿Quieres reemplazar la versión editada por el texto recibido de DeepSeek?',apply,{title:'Reemplazar la instrucción',ok:'Reemplazar'});else apply()});actions.append(use);
   const copy=document.createElement('button');copy.type='button';copy.className='btn btn-sm btn-sec';copy.textContent='Copiar respuesta';copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(result.content);UI.toast('Respuesta copiada.','ok')}catch{output.focus();output.select();UI.toast('Seleccioné el texto para que puedas copiarlo.','warn')}});actions.append(copy);
+  if(full){
+   if(stale)use.remove();
+   const discard=document.createElement('button');discard.className='btn btn-sm btn-sec';discard.type='button';discard.textContent='Descartar sugerencia';
+   discard.onclick=()=>{panel.replaceChildren();form.querySelector('#cr-ai-inst')?.focus();const key=instructionComposeStorageKey(instructionComposeRequest(form,sectionSubject(),CR()));try{for(const suffix of ['','.stamp','.unsaved'])sessionStorage.removeItem(key+suffix)}catch{}};
+   actions.append(discard);
+  }
   if(result.contentState==='PARTIAL'||stale){const again=document.createElement('button');again.type='button';again.className='btn btn-sm btn-sec';again.textContent=stale?'Redactar con el contexto actual':'Generar una versión nueva';again.addEventListener('click',()=>{delete form.dataset.composeRequestId;delete form.dataset.composeStamp;form.querySelector('[data-act="crComposeInstruction"]')?.click()});actions.append(again)}
   panel.append(actions);
   if(stale){const warning=document.createElement('p');warning.className='callout warn';warning.textContent=unverifiedTarget
@@ -3244,15 +3649,18 @@ function showInstructionComposeResult(form,result,baseline,{stale=false,unverifi
 App.act('crComposeInstruction',async el=>{
  const form=el.closest('form'),c=CR(),subj=sectionSubject();if(!form||!subj)return;
  const prep=App.ui.f.aiPreparation;if(prep?.composing)return;captureAiPreparation(form);
+ if(!planReady(c,prep,form,true))return;
+ const owner=captureCreatorWorkspaceContext(c);
  const request=instructionComposeRequest(form,subj,c);if(!request)return;if(prep)prep.composing=true;
  const currentInstruction=request.currentInstruction,stamp=instructionComposeStamp(request);
  if(form.dataset.composeStamp!==stamp){form.dataset.composeStamp=stamp;form.dataset.composeRequestId=globalThis.crypto?.randomUUID?.()||`instruction-${Date.now()}`}
- request.requestId=form.dataset.composeRequestId;const baseline=currentInstruction;el.disabled=true;
+ request.requestId=prep.requestId=form.dataset.composeRequestId;const baseline=form.elements.instruction.value;el.disabled=true;
  setCreatorActionProgress('INSTRUCTION_COMPOSE','Redactando una orientación con el currículo y las fuentes seleccionadas…','Daniela está preparando tu orientación');
  try{
   const result=await App.api.post('/api/v1/authoring/compose-instruction',request,{timeout:150000});
+  if(!creatorWorkspaceContextIsCurrent(owner)||App.ui.f.aiPreparation!==prep||prep.requestId!==request.requestId)return;
   const currentForm=authoringPrepForm();
-   if(currentForm){captureAiPreparation(currentForm);const current=instructionComposeRequest(currentForm,subj,c),targetBound=!!current&&instructionComposeTargetMatches(result.composeTarget,current);
+   if(currentForm){captureAiPreparation(currentForm);const current=instructionComposeRequest(currentForm,subj,CR()),targetBound=!!current&&instructionComposeTargetMatches(result.composeTarget,current);
     showInstructionComposeResult(currentForm,result,baseline,{stale:!targetBound||instructionComposeStamp(current)!==stamp,unverifiedTarget:!result.composeTarget});
    // A confirmed terminal failure has no saved artifact; a manual retry needs a new quota reservation.
    // Transport failures stay in catch and retain the request ID for safe recovery.
@@ -3261,7 +3669,7 @@ App.act('crComposeInstruction',async el=>{
   }
   try{const storageKey=instructionComposeStorageKey(request);if(result.artifactId){sessionStorage.setItem(storageKey,result.artifactId);sessionStorage.setItem(`${storageKey}.stamp`,stamp);sessionStorage.removeItem(`${storageKey}.unsaved`)}else if(result.content){sessionStorage.setItem(`${storageKey}.unsaved`,JSON.stringify({...result,requestStamp:stamp}))}}catch{}
  }catch(error){UI.toast(error.message||'No se recibió una respuesta. Conservé la instrucción anterior; puedes reintentar.','err')}
- finally{if(prep)prep.composing=false;clearCreatorActionProgress();const currentButton=authoringPrepForm()?.querySelector('[data-act="crComposeInstruction"]');if(currentButton)currentButton.disabled=false;else if(el.isConnected)el.disabled=false}
+ finally{if(prep)prep.composing=false;if(!creatorWorkspaceContextIsCurrent(owner)||App.ui.f.aiPreparation!==prep||prep.requestId!==request.requestId)return;clearCreatorActionProgress();const currentButton=authoringPrepForm()?.querySelector('[data-act="crComposeInstruction"]');if(currentButton)currentButton.disabled=false;else if(el.isConnected)el.disabled=false}
 });
 
 function selectedCandidateSelection(){
@@ -3300,6 +3708,9 @@ async function applyCandidateToDraft(editTarget=null,acceptDependencyImpact=fals
  }
 
  const target=targetFromOperation(op,CR()?.cfg||{}),dependencyImpact=op.progress?.dependencyImpact;
+ if(op.scope==='FULL'&&CR().draftId&&(App.ui.f.crDirty||Number(CR().revision)!==Number(op.baseRevision))){
+  UI.toast('La propuesta corresponde a una revisión anterior. Guarda o revisa los cambios antes de continuar.','warn');return false;
+ }
  if(selection===null&&op.scope==='FULL')selection=selectedCandidateSelection();
  if(selection===null&&op.scope==='HINTS'&&CR().draftId){
   if(App.ui.f.crDirty||Number(CR().revision)!==Number(op.baseRevision)){
@@ -4846,6 +5257,9 @@ App.act('crPub',async el=>{
  if(App.ui.f.crSending)return;
  const c=CR(),p=c.pub,m=el.dataset.m,sec=Q.section(p.sectionId);let cfg=c.cfg;
  if(pendingReceipt(c))return App.acts.crCheckPublication();
+ if(!validSettings(c))return;
+ if(m!=='draft'&&p.evalMode&&cfg.evalMode&&p.evalMode!==cfg.evalMode&&
+    !window.confirm(`El taller usa evaluación ${cfg.evalMode}. ¿Continuar con ${p.evalMode} como modo de entrega?`))return;
  const isManual = cfg.creationMode === 'MANUAL';
  const miss=[];
  if(!c.title)miss.push('título');
@@ -5372,7 +5786,7 @@ function openImportDialog(file){
  const c=CR(),importOwner=captureCreatorWorkspaceContext();
  const scope=({HYBRID:'Mixto',AI_ONLY:'Solo IA',STRICT_DOCS:'Mis fuentes'})[workshopMode(c.cfg)];
  UI.modal({title:'Importar archivo con IA',className:'d7-dialog d7-import',importOwner,submit:'Leer archivo',cancelLabel:'Después',
-  body:`<p class="d7-sub">Guía de trabajo · ${scope} · ${coverage.keysOf(coverage.focus(c.cfg)).length} selecciones del programa</p>
+  body:`<p class="d7-sub">Guía de trabajo · ${e(workshopLanguages[contentLanguage(c.cfg)]||contentLanguage(c.cfg))} · ${scope} · ${coverage.keysOf(coverage.focus(c.cfg)).length} selecciones del programa</p>
    <p>Compara los enunciados del archivo con las sugerencias de Daniela. Tú eliges qué añadir al borrador.</p>
    <div class="d7-drop"><b>PDF o DOCX hasta 10 MiB · TXT o MD hasta 2 MiB</b>
     <button class="btn btn-sec" type="button" data-act="crChooseFile">Elegir archivo</button>
@@ -5390,7 +5804,7 @@ function openImportDialog(file){
 }
 App.act('crChooseFile',()=>ensureImportInput().click());
 async function handleCurriculumFile(file){
- if(!file||App.ui.typing==='pdf'||App.ui.f.crSending)return;
+ if(!file||App.ui.typing==='pdf'||App.ui.f.crSending||!validSettings(CR()))return;
  const name=file.name||'guia.pdf';
  if(!/\.(pdf|docx|txt|md)$/i.test(name)){UI.toast('Formato no admitido o documento ilegible. Sube PDF, DOCX, TXT o MD.','err');return}
  let initial=CR();

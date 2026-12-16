@@ -210,6 +210,7 @@
        const prep=App.ui.f.aiPreparation;
        App.ui.f.crSelectedCompIds=null;
        if(prep?.values)prep.values.curriculumFocus=U.clone(next);
+       if(prep?.general)prep.general.curriculumFocus=U.clone(next);
        delete App.ui.f.crCoverageFilter;
       });
      }else{
