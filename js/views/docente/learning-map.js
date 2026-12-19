@@ -23,7 +23,6 @@ function model(data,p){
  const rank=f=>Math.max(0,...assessment(f).map(r=>r.state==='Brecha prioritaria'?4:r.state==='Brecha focal'?3:r.action!=='review'?2:r.state==='En seguimiento'?0:1));
  const priority=data.focuses.filter(active).sort((a,b)=>rank(b)-rank(a)||byPriority(a,b))[0];
  const signals=priority?assessment(priority):[];
- const proposed=signals.filter(r=>r.action!=='review').length;
  const provisional=signals.length>0&&signals.every(r=>r.state==='Provisional');
  const rows=[];
  map.rows.forEach((row,index)=>{
@@ -53,7 +52,7 @@ function model(data,p){
  const ongoing=selected?data.focuses.filter(f=>f.state==='progress'&&matches(f,selected,map.questions)):[];
  const pending=new Set(ongoing.flatMap(f=>f.refs.map(r=>r.studentId)));
  const waiting=data.students.filter(s=>pending.has(s.id)).map(s=>s.name);
- return {axis,levels,labels,rows,proposed,provisional,first,interventions:data.interventions||[],focusIndex:data.focuses.indexOf(priority),priority,strong,selected,waiting,questions:map.questions};
+ return {axis,levels,labels,rows,data,signals,provisional,first,interventions:data.interventions||[],focusIndex:data.focuses.indexOf(priority),priority,strong,selected,waiting,questions:map.questions};
 }
 function chip(r){
  if(r.common)return `<span class="lm-chip lm-group">${r.groupCount>1?r.groupCount+' focos grupales':'Grupal · '+r.grouped}</span>${r.single?'<small>+ individual</small>':''}`;
@@ -76,6 +75,15 @@ function drawRow(r,m){
    <span class="lm-rate"><span>${top} </span>${pct}<small>${r.base?r.distribution[0]+' de '+r.base:'Sin evidencia'}</small></span>
    <span>${chip(r)}${r.resolved?`<small class="lm-resolved">${r.resolved} ${r.resolved===1?'brecha cerrada':'brechas cerradas'}</small>`:''}</span></button>`;
 }
+function supportSummary(m){
+ if(m.provisional)return 'Falta evidencia para confirmar una brecha. Comprueba el criterio en otro taller.';
+ const counts=new Map();
+ for(const r of m.signals){
+  const label=r.state==='En seguimiento'?'En seguimiento':App.masteryAction(r.action);
+  counts.set(label,(counts.get(label)||0)+1);
+ }
+ return [...counts].map(([label,n])=>e(label)+' ('+n+')').join(' · ');
+}
 function draw(m,p){
  const {axis,levels,labels,rows,priority,first,strong}=m;
  const metric=levels?'en nivel 3':'sin ayuda';
@@ -84,15 +92,15 @@ function draw(m,p){
   <div><span>${m.provisional?'Contraste en clase':priority.common?'Refuerzo grupal':'Seguimiento individual'} · ${priority.count} de ${priority.denominator} evaluados</span>
    <h3>${m.provisional?'Señal provisional':outcome(priority)} · ${e(priority.links.concepts[0].name)}</h3>
    <p lang="${e(priority.sources[0].language)}">${e(priority.links.criteria[0].name)}</p>
-   ${m.provisional?'<small>Una misma pregunta reúne los errores. Comprueba el criterio en otro taller.</small>':m.proposed?`<small>La matriz sugiere apoyo para ${m.proposed} de ${priority.count}. Revisa la selección.</small>`:''}</div>
+   ${m.signals.length?`<small>${supportSummary(m)}</small>`:''}</div>
   <div class="rg-actions">${(priority.common||priority.count===1)?`<button type="button" data-act="rgOpen" data-index="${m.focusIndex}">${m.interventions.some(i=>i.focusId===priority.id)?'Ver refuerzo →':m.provisional?'Revisar apoyo preventivo →':'Crear y asignar refuerzo →'}</button>`:''}
   ${first?`<button type="button" data-act="dgMapPick" data-index="${first.index}" data-priority="1">Ver prioridad ↓</button>`:''}</div></div>`:'';
  return `<section id="dg-map" class="card lm ${levels?'lm-levels':'lm-observed'}" aria-label="Mapa de aprendizaje">
   <div class="dg-flex"><h3>Mapa de aprendizaje</h3><div class="lm-actions">
    ${m.interventions.length?`<button class="dg-link" data-act="rgHistory">Refuerzos (${m.interventions.length})</button>`:''}
-   <button class="dg-link" data-act="dgMapHelp">Cómo se calcula</button>
    <label>Ordenar por ${UI.sel('order',options,p.order||'priority',{id:'lm-order',chg:'dgOrder'})}</label></div></div>
   ${headline}
+  ${help(m,p)}
   <div class="lm-tabs" role="group" aria-label="Nivel del catálogo">${Object.entries(axes).map(([key,label])=>
     `<button type="button" id="dg-${key}" data-act="dgDimension" data-key="${key}" aria-pressed="${axis===key}">${label}</button>`).join('')}</div>
   <div class="lm-key">${labels.map((l,i)=>`<span class="lm-bin-${i}">${l}</span>`).join('')}</div>
@@ -127,13 +135,22 @@ function empty(row){
  const action=row.review?'Revisa la atribución de la pregunta antes de intervenir.':!row.expected?'Comprueba este aprendizaje en el próximo taller.':!row.complete?'Hay evidencia pendiente. Espera el cierre antes de extender la conclusión al grupo.':'Propón un caso nuevo para comprobar que pueden aplicar lo aprendido.';
  return `<div class="card lm-empty"><h4>${title}</h4><p>${action}</p></div>`;
 }
-function help(){
- UI.modal({title:'Cómo interpretar el mapa',cancelLabel:'Cerrar',body:`<div class="dg-proof">
-  <h4>Competencias</h4><p>El porcentaje indica cuántos estudiantes llegan a nivel 3 entre quienes tienen nivel confirmado. Se usa el perfil vigente o el último nivel del corte elegido. El nivel 0 cuenta como evidencia.</p>
-  <h4>Conceptos, objetivos y criterios</h4><p>Se muestra el porcentaje que logró sin ayuda todos los criterios observados. Cuenta el resultado válido más reciente de cada criterio. Si alguno sigue sin lograrse, prevalece ese estado. Después se distingue el logro con ayuda del autónomo.</p>
-  <h4>Cobertura</h4><p>Las barras cuentan personas. La cifra bajo cada nombre compara evidencias cerradas y atribuibles con las previstas para las preguntas asignadas. Quienes carecen de cierre o nivel se muestran aparte y quedan fuera del porcentaje.</p>
-  <h4>Intervención</h4><p>El refuerzo grupal reúne a quienes comparten el mismo criterio y tipo de dificultad según la política de la asignatura. Una pista aislada no crea una brecha. Un estudiante puede aparecer en más de un foco y cuenta una sola vez en el total.</p>
-  <h4>Cierre del refuerzo</h4><p>Una evaluación publicada cierra la brecha cuando el estudiante demuestra el mismo criterio sin ayuda. Si necesitó pistas, comprueba su autonomía con otro ejemplo. Las brechas cerradas quedan en el historial del diagnóstico. El refuerzo pertenece al corte del taller original.</p></div>`});
+function help(m,p){
+ const {data,signals,levels,selected:r}=m;
+ const metric=levels?'en nivel 3':'con logro autónomo';
+ const v=data.mastery?.settings;
+ const title=v?'Cómo se calcula el dominio, por qué hay brechas y qué refuerzo se recomienda':'Cómo interpretar el mapa';
+ return `<details class="mx-help"><summary>${title}</summary>
+  <div class="mx-group"><b>Porcentaje del grupo · ${levels?'Nivel 3':'Autónomo'} · ${e(data.cuts.find(c=>c.id===p.cut)?.name||'Todos los cortes')}</b>
+   ${r?.base?`<p>${e(r.name)} · <strong>${r.distribution[0]} de ${r.base} ${metric} = ${(100*r.rate).toLocaleString('es-CO',{maximumFractionDigits:1})} %</strong></p>`:''}
+   <p>${levels?'Se divide la cantidad de estudiantes en nivel 3 entre quienes tienen nivel confirmado, incluido el nivel 0. Se usa el perfil vigente o el último nivel del corte elegido.':'Se divide la cantidad de estudiantes que lograron sin ayuda todos los criterios observados entre quienes tienen resultados válidos. Cuenta el último resultado válido de cada criterio en la selección.'}
+   Quienes aún no tienen resultado quedan fuera del porcentaje.</p>
+   <details><summary>Cobertura y refuerzo grupal</summary>
+    <p>La cifra bajo cada elemento compara evidencias cerradas y atribuibles con las previstas. Si un criterio sigue sin lograrse, prevalece ese estado sobre el logro con ayuda.</p>
+    <p>El refuerzo grupal reúne a quienes comparten criterio y dificultad según la política de la materia. ${data.mastery?.revision?`Se requieren al menos ${v.group} estudiantes y el ${v.prevalence} % de los evaluados. `:''}Un estudiante puede tener varios focos y cuenta una vez en el total. El docente revisa cada propuesta individual.</p>
+   </details></div>
+  ${v?App.masteryExplanation.guide(data,signals):'<p>La verificación autónoma publicada cierra la brecha. El refuerzo permanece en el historial del corte de origen.</p>'}
+ </details>`;
 }
-App.learningMap={model,draw,summary,questionLinks,empty,matches,related,help};
+App.learningMap={model,draw,summary,questionLinks,empty,matches,related};
 })();

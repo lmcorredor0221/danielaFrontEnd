@@ -46,6 +46,13 @@ async function load(sec,force=false){
   }
   if(!current())return;
   if(data.sectionId!==sec.id||(!data.isSuppressed&&(!Array.isArray(data.focuses)||!Array.isArray(data.students)||!data.counts)))throw new Error('No se recibió el diagnóstico de esta sección.');
+  // La matriz abarca el periodo. Reutilizar solo los títulos y referencias de preguntas
+  // del mismo grupo, sin mezclar sus resultados con los del corte elegido.
+  if(p.cut&&data.mastery&&!data.isSuppressed){
+   const period=cache.get(cacheKey({...p,cut:''}));
+   if(period.status==='success'&&period.data.sectionId===sec.id&&!period.data.isSuppressed)
+    data={...data,periodQuestions:period.data.learningMap?.questions};
+  }
   cache.set(key,data);
  }catch(error){
   if(!current())return;
@@ -229,7 +236,6 @@ App.act('dgDimension',el=>{
  p.dimension=axis;App.refresh();
 });
 App.act('dgOrder',el=>{current().p.order=el.value;App.refresh()});
-App.act('dgMapHelp',()=>App.learningMap.help());
 App.act('dgMapPick',el=>{
  const {p,data}=current(),row=data.learningMap.rows[Number(el.dataset.index)];
  if(!row||row.axis!==p.dimension)return;

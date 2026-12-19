@@ -25,6 +25,7 @@
       "js/views/docente/workshop-grading.js",
       "js/views/docente/creator.js",
       "js/views/docente/weights.js",
+      "js/views/docente/mastery-explanation.js",
       "js/views/docente/learning-map.js",
       "js/views/docente/group-diagnosis.js",
       "js/views/docente/group-reinforcement.js",

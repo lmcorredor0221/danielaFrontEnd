@@ -25,6 +25,7 @@
   prevalence:['Proporción mínima','Sobre estudiantes evaluados en el criterio. Se aplican ambos mínimos.',5,100,'%']
  };
  const score=r=>r.n?(r.points/r.n).toLocaleString('es-CO',{maximumFractionDigits:1}):'—';
+ App.masteryScore=score;
  const pct=(n,d)=>d?Math.round(n*100/d)+' %':'—';
  const rev=n=>n?'Versión '+n:'Referencia inicial';
  const btn=(caption,act,params='',prim=false)=>`<button type="button" class="btn ${prim?'pri':'sec'} sm" data-act="${act}" ${params}>${e(caption)}</button>`;
@@ -248,24 +249,20 @@
   const axis=selection?p.dimension:'criteria',target=selection||f?.links.criteria[0];
   const rows=m.rows.filter(r=>r.axis===axis&&r.id===target?.id);
   const v=m.settings;
-  const cell=(person)=>{
+  const cell=(person,index)=>{
    const r=rows.find(x=>x.studentId===person.id);
    if(!r)return `<tr><th scope="row">${e(person.name)}</th><td colspan="8">Sin evidencia atribuible en el periodo</td></tr>`;
    const focus=data.focuses.findIndex(g=>['understanding','autonomy'].includes(g.state)&&
     g.links.criteria.some(c=>c.id===r.id)&&g.refs.some(x=>x.studentId===person.id));
    const ref=axis==='criteria'&&focus>=0?data.focuses[focus]:null;
-   const evidence=r.evidence.map(x=>{
-    const src=data.focuses.flatMap(g=>g.sources).find(s=>s.assignmentId===x.assignmentId&&s.itemId===x.itemId);
-    return `<li>${new Date(x.at).toLocaleDateString('es-CO')} · ${e(src?.title||'Taller')} · ${tools[x.category]} · ${[100,v.h1,v.h2,v.h3,0][x.category]} puntos</li>`;
-   }).join('');
-   return `<tr><th scope="row">${e(person.name)}<small>${r.n} de ${r.total} en ventana</small></th>
-    ${r.counts.map(c=>`<td>${c}</td>`).join('')}
-    <td><strong>${score(r)}</strong>${r.n?`<meter min="0" max="100" value="${r.points/r.n}"></meter>`:''}</td>
-    <td><details><summary>${e(r.state)} · Por qué</summary><p>${e(r.reason)}</p>
-     <small>${r.points} puntos entre ${r.n} preguntas · ${r.attempts} talleres · ${r.errors} con error en el mismo criterio.
-     Acierto ${pct(r.ok,r.n)} · Autonomía ${pct(r.counts[0],r.ok)} · ${r.retired} evidencias de episodios cerrados.</small><ul>${evidence}</ul></details></td>
+   return `<tr><th scope="row">${e(person.name)}<small>${r.n} de ${r.total} en el cálculo</small></th>
+    ${r.counts.map((c,i)=>`<td data-label="${i===3?'3+ ayudas':tools[i]}">${c}</td>`).join('')}
+    <td class="mx-score"><strong>${score(r)}${r.n?' %':''}</strong>${r.n?`<meter aria-label="Dominio" min="0" max="100" value="${r.points/r.n}"></meter>`:''}</td>
+    <td>${e(r.state)}<br><button type="button" class="dg-link" data-act="mxToggle" data-row="${m.rows.indexOf(r)}"
+     aria-controls="mx-row-${index}" aria-expanded="false" aria-label="Por qué · ${e(person.name)}">¿Por qué?</button></td>
     <td>${r.action!=='review'?`<b>${action(r.action)}</b>`:''}
-     ${ref&&r.n?btn(r.state==='En seguimiento'?'Ver apoyo':'Revisar apoyo','rgOpen','data-index="'+focus+'" data-student="'+e(person.id)+'"'):e(r.reason)}</td></tr>`;
+     ${ref&&r.n?btn(r.state==='En seguimiento'?'Ver apoyo':'Revisar apoyo','rgOpen','data-index="'+focus+'" data-student="'+e(person.id)+'"'):r.action==='review'?e(r.reason):''}</td></tr>
+     <tr class="mx-row" id="mx-row-${index}" hidden><td colspan="9"></td></tr>`;
   };
   const count=rows.filter(r=>r.action!=='review').length;
   const tracking=rows.filter(r=>r.state==='En seguimiento').length;
@@ -279,10 +276,9 @@
     ${contrast?`<p class="md-result">${contrast} ${contrast===1?'estudiante necesita':'estudiantes necesitan'} una pregunta de contraste. Comprueba si se repite el error antes de confirmar una brecha.</p>`:''}
     ${detail}
     <div class="md-scroll" tabindex="0" role="region" aria-label="Resultados por estudiante"><table>
-    <thead><tr><th>Estudiante</th><th>Sin ayuda</th><th>1 ayuda</th><th>2 ayudas</th><th>3 ayudas</th><th>Errores</th><th>Dominio / 100</th><th>Diagnóstico</th><th>Siguiente paso</th></tr></thead>
+    <thead><tr><th>Estudiante</th><th>Sin ayuda</th><th>1 ayuda</th><th>2 ayudas</th><th>3+ ayudas</th><th>Errores</th><th>Dominio</th><th>Diagnóstico</th><th>Siguiente paso</th></tr></thead>
     <tbody>${visible.map(cell).join('')}</tbody></table></div>`:'<p>Selecciona un elemento del mapa para consultar su evidencia.</p>'}
-   <details><summary>Cómo se calcula y qué se tiene en cuenta</summary>
-    <p>Últimas ${v.window} preguntas ordinarias publicadas. Cada acierto aporta 100, ${v.h1}, ${v.h2} o ${v.h3} según las ayudas y cada error, 0. Dividimos la suma por las preguntas válidas. Se excluyen prácticas, casos pendientes y episodios cerrados.</p>
-    <p>Para confirmar una brecha se requieren ${v.minimum} preguntas, errores en ${v.freq} talleres sobre el mismo criterio, un error final y un puntaje menor de ${v.target}. Los cortes filtran el mapa y los focos. La recomendación conserva el periodo completo.</p></details></section>`;
+   <details><summary>Reglas de dominio y refuerzo del periodo</summary>
+    <div class="mx-guide"><div>${App.masteryExplanation.formula(v)}</div>${App.masteryExplanation.rules(m)}</div></details></section>`;
  };
 })();
