@@ -23,8 +23,8 @@
   const open=c.canValidate&&r?.state!=='reversed'&&(!step?.closed||financial&&!step.eligible||r?.state==='insufficient'||op!=='verify');
   const message=r?.message||'Este taller conserva su política original. La verificación en clase sirve para documentar el aprendizaje.';
   return `<div class="cp-info"><div><b>${e(c.name)}</b><p>Pregunta ${e(c.number)} · ${step?.closed?'Criterio verificado':c.originalStatus==='COMPLETED'?'Cierre previo':step?.evidence.length?e(outcomes[history.at(-1).outcome]):'Por verificar'}</p>
-   ${r?`<p>${step?.verified||0} de ${r.minimum} comprobaciones del criterio · ${count} de ${r.steps.length} brechas del taller cerradas</p>`:''}
-   ${c.practice?`<p>Práctica guiada · ${c.practice.correct?'Acierto':'Intento'} con ${e(c.practice.helps)} pistas. No descuenta puntos.</p>`:''}
+   ${r?.steps.length?`<p>Comprobaciones del criterio · ${step?.verified||0} de ${r.minimum}<br>Brechas cerradas del taller · ${count} de ${r.steps.length}</p>`:r?'<p>Sin brechas atribuidas al taller.</p>':''}
+   ${c.practice?`<p>Práctica guiada · ${c.practice.correct?'Acierto':'Intento'} ${c.practice.helps?'con '+e(c.practice.helps)+(c.practice.helps===1?' pista':' pistas'):'sin pistas'}. No descuenta puntos.</p>`:''}
    ${suggestion&&!step?.closed?`<p>${e(actions[suggestion.action])} · ${e(suggestion.reason)}</p>`:''}</div>
    <div><b>Nota vigente ${fmt(c.score)} / 5</b>${financial?`<p>Original ${fmt(r.base)} · Mínimo ${fmt(r.target)} · Contraste ${fmt(r.trial)}</p>`:''}
    <p>${e(message)}</p>${financial?'<small>El contraste conserva los demás puntos del taller y aplica la equivalencia a cada pregunta verificada.</small>':''}</div></div>
@@ -102,8 +102,7 @@
  App.closurePanel={render,button(data,person,axis,id){
   if(axis!=='criteria')return '';
   const list=data.recoveries||[],match=c=>c.student===person&&c.criterion===id&&c.canValidate;
-  const active=list.findIndex(c=>match(c)&&c.originalStatus==='ACTIVE');
-  const i=active>=0?active:list.findIndex(match);
+  const i=list.reduce((best,c,index)=>match(c)&&(best<0||Number(c.at)>Number(list[best].at))?index:best,-1);
   return i>=0?`<button class="dg-link" type="button" data-act="cpOpen" data-index="${i}">${data.recoveries[i].originalStatus==='COMPLETED'?'Ver cierre':'Validar en clase'}</button> `:'';
  }};
 })();

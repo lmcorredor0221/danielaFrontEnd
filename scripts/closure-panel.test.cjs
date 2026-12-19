@@ -20,12 +20,21 @@ test('Solo ofrece validación para el criterio visible y conserva el régimen de
  assert.equal(App.closurePanel.render({}, {},group),'');
  assert.equal(App.closurePanel.button({recoveries:[source]},'s','criteria','otro'),'');
  assert.match(App.closurePanel.button({recoveries:[source]},'s','criteria','k'),/Validar en clase/);
+ const closed={...source,originalStatus:'COMPLETED',at:30};
+ const old={...source,at:10};
+ assert.match(App.closurePanel.button({recoveries:[old,closed]},'s','criteria','k'),/data-index="1">Ver cierre/);
+ assert.match(App.closurePanel.button({recoveries:[closed,{...source,at:40}]},'s','criteria','k'),/Validar en clase/);
 });
 test('Distingue la práctica asistida de la validación, aprobación y reversión',()=>{
  const row={...source,practice:{correct:true,helps:3},record:{mode:'teacher',before:3.5,base:3.5,target:3.75,minimum:1,
   state:'proposed',steps:[{item:'q',closed:true,eligible:true,verified:1,evidence:[{origin:'class',outcome:'verified',task:'<script>',key:'x',at:1,ratio:9000}]}]}};
  const pending=render(row);
  assert.match(pending,/Acierto con 3 pistas/);
+ row.practice.helps=1;
+ assert.match(render(row),/Acierto con 1 pista\./);
+ const noGaps=render({...row,record:{...row.record,state:'check',steps:[]}});
+ assert.doesNotMatch(noGaps,/0 de 0 brechas/);
+ assert.match(noGaps,/Sin brechas atribuidas/);
  assert.match(pending,/data-operation="approve"/);
  assert.match(pending,/data-operation="withdraw"/);
  assert.doesNotMatch(pending,/<script>|data-operation="reverse"/);

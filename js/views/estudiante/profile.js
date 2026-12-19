@@ -30,7 +30,7 @@ const COURSE_STATES={READY:'Nota de asignatura disponible',PENDING_GRADES:'Pendi
  INVALID_WEIGHTS:'Los pesos de evaluación requieren revisión docente',NO_GRADED_ITEMS:'Aún no hay actividades calificadas',PARTIAL_COMPONENTS:'Aporte de talleres al período; faltan los demás componentes de evaluación'};
 function closureDetails(c){
  if(!c||(!c.total&&c.state==='approved'))return '';
- const status=c.total?`${e(c.closed)} de ${e(c.total)} brechas cerradas`:'Revisión del taller';
+ const status=c.total?`Brechas cerradas · ${e(c.closed)} de ${e(c.total)}`:'Revisión del taller';
  const floor=['auto','teacher','observe'].includes(c.mode)?' Mínimo '+e(Number(c.target).toLocaleString('es-CO'))+' / 5.':'';
  const next=c.state==='pending'?' Practica con pistas y demuestra el criterio en un caso nuevo o con tu docente.':'';
  return `<div class="s"><b>Aprendizaje · ${status}</b><br>${e(c.message)}${floor}${next}</div>`;
