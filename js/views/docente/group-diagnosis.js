@@ -109,11 +109,11 @@ function nextAction(f,ref){
 }
 function personRow(f,r,student,cut){
  const level=f.state==='progress'?null:levelOf(student,f.links);
- const outcome=r.followUp?.outcome==='INDEPENDENT'?'Brecha cerrada · logro autónomo':r.partial?'Logro parcial':f.state==='understanding'?'Criterio aún no logrado':'Logro con apoyo';
+ const outcome=r.followUp?.classroom?'Logro verificado en clase':r.followUp?.outcome==='INDEPENDENT'?'Brecha cerrada · logro autónomo':r.partial?'Logro parcial':f.state==='understanding'?'Criterio aún no logrado':'Logro con apoyo';
  const evidence=active(f)||r.followUp?`<span class="dg-observed">${outcome} · ${r.helps} ${r.helps===1?'ayuda':'ayudas'}${r.level!=null?' · '+r.level+'/3 en '+(r.followUp?'el refuerzo':'este taller'):''}</span>`:'';
  const summary=level?`<span><b>${levelText(level)}</b> en la competencia · ${cut?'último nivel del corte':'perfil actual'}</span><small>${level.independent} independientes · ${level.assisted} asistidas</small>`:'';
  const target=r.followUp||r;
- const btn=target.evaluationId?UI.btn(r.followUp?'Ver evaluación del refuerzo':nextAction(f,r),'dgReview',{kind:'sec',size:'sm',data:{id:target.evaluationId,assignment:target.assignmentId,student:r.studentId}}):'';
+ const btn=target.evaluationId?UI.btn(r.followUp?.classroom?'Ver evaluación original':r.followUp?'Ver evaluación del refuerzo':nextAction(f,r),'dgReview',{kind:'sec',size:'sm',data:{id:target.evaluationId,assignment:target.assignmentId,student:r.studentId}}):'';
  return `<div class="dg-person"><div>${teacherLink(student)}${evidence}${summary}</div>${btn}</div>`;
 }
 function teaching(f){
@@ -191,6 +191,7 @@ function content(data,p){
   <div class="dg-summary dg-flex"><span>Grupo · ${summary} · ${count.evaluated} de ${data.students.length} con evidencia</span>
    <small>${count.ongoing} sesiones en curso · Actualizado ${e(new Date(data.asOf).toLocaleTimeString('es-CO',{hour:'2-digit',minute:'2-digit'}))}</small></div>
   ${map?App.learningMap.draw(map,p):''}
+  ${App.closurePanel?.render(data,p,visible)||''}
   <section id="dg-individual" tabindex="-1" aria-label="Diagnóstico individual">
    ${map?App.learningMap.summary(map,p):''}
    ${App.masteryPanel?.(data,p,selection,f,visible)||''}
@@ -220,6 +221,7 @@ function current(){
  return {sec,p,data:App.store.server.get(cacheKey(p)).data};
 }
 function clearLocal(p){
+ p.closureCase=null;
  if(p.search||p.filter)p.saved={search:p.search,filter:p.filter};
  p.search='';p.filter='';p.selected=null;p.source=0;
 }
@@ -274,7 +276,7 @@ App.act('dgFilter',el=>{
  const {sec,p}=current();
  p[el.name]=el.value;
  p.selected=null;
- p.saved=null;p.mapId=null;p.source=0;
+ p.saved=null;p.mapId=null;p.source=0;p.closureCase=null;
  if(el.name==='cut'){p.mapId=undefined;p.search='';p.filter='';load(sec,true)}
  App.refresh();
 });

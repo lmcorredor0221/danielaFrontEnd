@@ -28,6 +28,13 @@ App.invalidateStudentGradeProfile=({tenantId,sectionId}={})=>{
 };
 const COURSE_STATES={READY:'Nota de asignatura disponible',PENDING_GRADES:'Pendiente de calificaciones publicadas',PENDING_CONFIGURATION:'Cortes guardados; pendiente de asignar talleres o completar su distribución',
  INVALID_WEIGHTS:'Los pesos de evaluación requieren revisión docente',NO_GRADED_ITEMS:'Aún no hay actividades calificadas',PARTIAL_COMPONENTS:'Aporte de talleres al período; faltan los demás componentes de evaluación'};
+function closureDetails(c){
+ if(!c||(!c.total&&c.state==='approved'))return '';
+ const status=c.total?`${e(c.closed)} de ${e(c.total)} brechas cerradas`:'Revisión del taller';
+ const floor=['auto','teacher','observe'].includes(c.mode)?' Mínimo '+e(Number(c.target).toLocaleString('es-CO'))+' / 5.':'';
+ const next=c.state==='pending'?' Practica con pistas y demuestra el criterio en un caso nuevo o con tu docente.':'';
+ return `<div class="s"><b>Aprendizaje · ${status}</b><br>${e(c.message)}${floor}${next}</div>`;
+}
 function recoveryDetails(grade){
  const credits=Array.isArray(grade.recoveryCredits)?grade.recoveryCredits:[],policy=grade.recoveryPolicy||{},compensated=new Set(credits.map(row=>row.compensatesId).filter(Boolean));
  if(!credits.length&&!Object.keys(policy).length)return '';
@@ -98,10 +105,11 @@ function officialGrades(resource){
  else content=resource.grades.length?`<div class="list">${resource.grades.map(g=>{
   const score=g.finalScoreExact??g.finalScore;
   const base=g.baseScoreExact??g.baseScore;
-  const sources=[];if((g.recoveryCredits||[]).length)sources.push('créditos de recuperación publicados');if(g.calibration?.adjusted)sources.push(`${Number(g.calibration.activeAdjustmentCount)||0} ajuste(s) de cohorte (+${e(String(g.calibration.activeDeltaExact))} puntos)`);
+  const sources=[];if(g.closure?.state==='applied')sources.push('recuperación por aprendizaje demostrado');
+  if((g.recoveryCredits||[]).length)sources.push('créditos de recuperación publicados');if(g.calibration?.adjusted)sources.push(`${Number(g.calibration.activeAdjustmentCount)||0} ajuste(s) de cohorte (+${e(String(g.calibration.activeDeltaExact))} puntos)`);
   const attribution=sources.length?` · incluye ${sources.join(' y ')}`:'';
   const scoreLabel=base!=null&&String(base)!==String(score)?`<b>Nota efectiva: ${e(String(score))}/5.0</b><br><small class="mut">Nota base publicada: ${e(String(base))}/5.0${attribution||' · conserva los componentes publicados vigentes'}.</small>`:`<b>Nota final: ${score!=null?e(String(score))+'/5.0':'Sin nota numérica'}</b>${g.calibration?.adjusted?`<br><small class="mut">Ajuste de cohorte docente: +${e(String(g.calibration.activeDeltaExact))} puntos.</small>`:''}`;
-  return `<div class="li" data-official-grade="${e(g.id)}"><div class="grow"><div class="t">${e(g.workshopTitle)} · ${e(g.subjectName)}</div><div class="s">${scoreLabel}${g.teacherNote?`<br><small class="mut">Comentario docente: “${e(g.teacherNote)}”</small>`:''}${g.revisionPending?'<br><small class="mut">Corrección pendiente de publicación; se conserva la nota publicada.</small>':''}</div>${recoveryDetails(g)}</div><span class="tag ok">Publicada</span></div>`;
+  return `<div class="li" data-official-grade="${e(g.id)}"><div class="grow"><div class="t">${e(g.workshopTitle)} · ${e(g.subjectName)}</div><div class="s">${g.isGraded===false?'Práctica formativa · sin peso en la nota':scoreLabel}${g.teacherNote?`<br><small class="mut">Comentario docente: “${e(g.teacherNote)}”</small>`:''}${g.revisionPending?'<br><small class="mut">Corrección pendiente de publicación; se conserva la nota publicada.</small>':''}</div>${closureDetails(g.closure)}${recoveryDetails(g)}</div><span class="tag ok">Publicada</span></div>`;
  }).join('')}</div>`:UI.empty('Aún no tienes calificaciones publicadas','file');
  const paging=resource?.gradesPage?.hasMore?`${resource.gradesMoreError?`<div role="alert">${e(resource.gradesMoreError)}</div>`:''}${UI.btn(resource.gradesMoreLoading?'Cargando…':'Cargar más calificaciones','profileGradesMore',{kind:'sec',size:'sm',disabled:resource.gradesMoreLoading})}`:'';
  return `<div data-profile-grades data-state="${e(resource?.gradesStatus||'loading')}">${UI.card('Calificaciones oficiales publicadas',content+paging)}</div>`;

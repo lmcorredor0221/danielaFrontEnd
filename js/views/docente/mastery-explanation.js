@@ -100,7 +100,7 @@
    <div id="mx-current" aria-live="polite">${detail(data,cases[0].r)}</div></div>`:'';
   const v=m.settings;
   return `<div class="mx-guide"><div>${formula(v)}${example}</div>${rules(m)}</div>
-   <p class="mx-close"><b>¿Cómo se cierra?</b> El estudiante debe resolver correctamente y sin ayuda ${questions(v.closure)} de verificación del mismo criterio en el taller de refuerzo y el docente debe publicar la evaluación. Conversar con el tutor por sí solo no cierra la brecha. El historial se conserva en el corte de origen.</p>`;
+   <p class="mx-close"><b>¿Cómo se cierra?</b> La práctica admite las tres pistas. La referencia actual pide ${questions(v.closure)} de verificación por criterio. El estudiante demuestra el paso esencial en Daniela o en clase con los recursos autorizados. Si la pista resolvió ese paso, comprueba solo lo pendiente. La nota se rige por la política del taller original.</p>`;
  }
  App.act('mxPerson',el=>{
   const {data}=App.groupDiagnosis.current();

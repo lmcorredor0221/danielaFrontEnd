@@ -6,6 +6,8 @@
  const levels=['Institución','Periodo académico','Materia','Sección'];
  const action=a=>labels[a]||labels.review;
  App.masteryAction=action;
+ Object.assign(labels,{legacy:'Créditos por puntos',off:'Sin recuperación',observe:'Solo observar',teacher:'Aprobación docente',auto:'Automática al mínimo'});
+ const display=(key,val)=>key==='passBps'?val/100+' %':labels[val]||val;
  const fields={
   h1:['Acierto con una ayuda','Crédito por resolver después de una intervención.',1,100,'%'],
   h2:['Acierto con dos ayudas','Distingue el apoyo recibido del error final.',1,100,'%'],
@@ -20,9 +22,12 @@
   basic:['Brecha focal','Hay evidencia suficiente, errores repetidos y puntaje bajo el umbral.',Object.keys(labels)],
   priority:['Brecha prioritaria','Puntaje crítico o verificación fallida y errores recurrentes.',Object.keys(labels)],
   verify:['Autonomía por comprobar','Comprobar con una tarea nueva y sin pistas.',['review','workshop']],
-  closure:['Cierre operativo','Preguntas nuevas y alineadas que se deben resolver sin ayuda en el taller publicado.',1,3,'preguntas'],
+  closure:['Cierre operativo','Demostraciones diferentes del mismo criterio en el aula o en Daniela. La práctica guiada se registra por separado.',1,3,'comprobaciones'],
   group:['Grupo mínimo','Estudiantes con la misma señal para preparar un refuerzo grupal.',2,50,'estudiantes'],
-  prevalence:['Proporción mínima','Sobre estudiantes evaluados en el criterio. Se aplican ambos mínimos.',5,100,'%']
+  prevalence:['Proporción mínima','Sobre estudiantes evaluados en el criterio. Se aplican ambos mínimos.',5,100,'%'],
+  recoveryMode:['Modalidad de recuperación','Los créditos históricos se conservan. Al observar se mantiene la modalidad previa y se compara la propuesta.',['legacy','off','observe','teacher','auto']],
+  passBps:['Mínimo de aprobación del taller','La nota recuperada llega al mínimo si todos los criterios están acreditados y la rúbrica lo permite.',1,10000,'%'],
+  recoveryDays:['Plazo desde la publicación de la nota','Con 0 se permite recuperar durante el periodo activo.',0,365,'días']
  };
  const score=r=>r.n?(r.points/r.n).toLocaleString('es-CO',{maximumFractionDigits:1}):'—';
  App.masteryScore=score;
@@ -68,17 +73,18 @@
   if(state.grants.some(g=>!g.user||!g.fields.length||g.kind==='teacher'&&!g.subject||g.fields.some(k=>g.min[k]>g.max[k])))return 'Completa las delegaciones y sus intervalos.';
   return '';
  }
- const range=k=>[Math.max(fields[k][2],state.data.ranges?.min[k]??0),Math.min(fields[k][3],state.data.ranges?.max[k]??100)];
+ const range=k=>[Math.max(fields[k][2],state.data.ranges?.min[k]??0),Math.min(fields[k][3],state.data.ranges?.max[k]??fields[k][3])];
  function field(k){
   const f=fields[k],v=state.v[k],data=state.data,edit=data.allowed.includes(k);
   const attr=`id="md-${k}" data-md="${k}" ${edit?'':'disabled'}`;
   const [lo,hi]=range(k),choice=Array.isArray(f[2]);
   return `<div class="md-field"><label for="md-${k}"><b>${f[0]}</b><small>${f[1]}</small></label>
    <div>${choice?`<select ${attr}>${options(f[2].map(a=>[a,action(a)]),v)}</select>`:
+    k==='passBps'?`<input ${attr} type="number" min="${lo/100}" max="${hi/100}" step="0.01" required value="${v/100}"> %<small>Rango ${lo/100} – ${hi/100}</small>`:
     `<input ${attr} type="number" min="${lo}" max="${hi}" required value="${v}"> ${f[4]}<small>Rango ${lo} – ${hi}</small>`}</div>
-   <small>${edit?'Editable en este ámbito':'Solo lectura'}<br>Vigente · ${choice?action(data.current.settings[k]):data.current.settings[k]}</small></div>`;
+   <small>${edit?'Editable en este ámbito':'Solo lectura'}<br>Vigente · ${display(k,data.current.settings[k])}</small></div>`;
  }
- const describe=(a,b)=>Object.keys(fields).filter(k=>a[k]!==b[k]).map(k=>`<li>${fields[k][0]} · ${labels[a[k]]||a[k]} → <b>${labels[b[k]]||b[k]}</b></li>`).join('');
+ const describe=(a,b)=>Object.keys(fields).filter(k=>a[k]!==b[k]).map(k=>`<li>${fields[k][0]} · ${display(k,a[k])} → <b>${display(k,b[k])}</b></li>`).join('');
  function grants(){
   const users=state.data.trustees;
   return `<h3>Permisos por persona</h3><p>La coordinación puede editar el ámbito indicado. Un docente solo puede editar sus propias secciones de la materia seleccionada. Revoca el permiso retirando la delegación y publicando.</p>
@@ -94,7 +100,7 @@
  function history(){
   return state.data.history.map((r,i)=>`<div class="md-grant"><b>${rev(r.revision)} · ${r.published?'Publicada':'Borrador'}</b> · ${e(r.author)} · ${new Date(r.at).toLocaleString('es-CO')}
    <p>${e(r.reason||'Sin motivo registrado')}</p><details><summary>Valores y diferencias con la versión vigente</summary>
-   <ul>${Object.keys(fields).map(k=>`<li>${fields[k][0]} · ${labels[r.settings[k]]||r.settings[k]}</li>`).join('')}</ul>
+   <ul>${Object.keys(fields).map(k=>`<li>${fields[k][0]} · ${display(k,r.settings[k])}</li>`).join('')}</ul>
    <ul>${describe(state.data.current.settings,r.settings)}</ul></details>
    ${state.data.allowed.length?btn('Usar como borrador','mdRestore','data-i="'+i+'"'):''}</div>`).join('')||'<p>Aún no hay revisiones propias de este ámbito.</p>';
  }
@@ -102,7 +108,7 @@
   const st=state;
   if(!st||!current(st)||!st.data)return UI.page('Parámetros de evaluación','',st?.error?e(st.error)+btn('Reintentar','mdRetry'):UI.loading('Cargando la matriz…'));
   const d=st.data,t=st.tab,scope=st.scope,depth=level(scope),edit=d.allowed.length>0;
-  const tabs={matrix:'Matriz de dominio',support:'Refuerzo',...(d.admin&&!depth?{grants:'Permisos'}:{}),history:'Historial de versiones'};
+  const tabs={matrix:'Matriz de dominio',support:'Refuerzo',...(d.current.settings.recoveryMode?{recovery:'Recuperación de talleres'}:{}),...(d.admin&&!depth?{grants:'Permisos'}:{}),history:'Historial de versiones'};
   const title=['Política institucional','Política del periodo','Política de la materia','Política de la sección'][depth];
   const info=!depth?'Cada periodo adopta la plantilla de forma explícita.':depth===1?'Adopta la plantilla institucional o ajusta los valores del periodo.':'Una publicación propia fija los valores en este ámbito. Puedes recuperar los valores superiores.';
   return UI.page('Parámetros de evaluación','Configura el dominio y la intervención por patrón de aprendizaje.',`<div class="md">
@@ -112,10 +118,13 @@
     <small>${d.closed?'Periodo cerrado. Consulta histórica.':edit?info:'Consulta de la política vigente. Solo se modifican parámetros delegados.'}</small>
     ${st.note?`<p role="status">${e(st.note)}</p>`:''}</section>
     <section class="card"><div class="md-tabs">${Object.entries(tabs).map(([k,name])=>`<button data-act="mdTab" data-tab="${k}" aria-pressed="${t===k}">${name}</button>`).join('')}</div>
-    ${t==='grants'?grants():t==='history'?history():`<div class="md-flex"><h3>${t==='matrix'?'Pesos y suficiencia de la evidencia':'Activación y cierre de refuerzos'}</h3>${btn('Probar reglas','mdTry')}</div>
+    ${t==='grants'?grants():t==='history'?history():t==='recovery'?`<h3>Recuperación por aprendizaje demostrado</h3>
+    <p>Solo los nuevos talleres calificables adoptan esta versión. El mínimo académico es independiente del dominio. La práctica admite pistas sin descuento y la evidencia válida puede provenir del aula.</p>
+    ${['recoveryMode','passBps','recoveryDays'].map(field).join('')}
+    <div class="md-result" id="md-floor"></div>`:`<div class="md-flex"><h3>${t==='matrix'?'Pesos y suficiencia de la evidencia':'Activación y cierre de refuerzos'}</h3>${btn('Probar reglas','mdTry')}</div>
     <p>${t==='matrix'?'Cada acierto autónomo vale 100 y cada error final vale 0. El puntaje diagnóstico no cambia la nota ni la aprobación.':'El sistema recomienda un recurso. El docente revisa los destinatarios, aprueba el material y confirma la entrega privada.'}</p>
     <div class="md-field md-col"><b>Parámetro</b><b>Valor aplicable</b><b>Acceso y referencia</b></div>
-    ${Object.keys(fields).slice(...(t==='matrix'?[0,9]:[9])).map(field).join('')}`}</section>
+    ${Object.keys(fields).slice(...(t==='matrix'?[0,9]:[9,16])).map(field).join('')}`}</section>
    <div class="md-footer card md-flex"><strong role="status" id="md-status"></strong>
     ${edit?btn(depth?'Adoptar valores superiores':'Valores iniciales','mdParent')+btn('Guardar borrador','mdDraft')+btn('Revisar cambios','mdReview','',true):''}</div>
    </div>`);
@@ -125,6 +134,8 @@
   const status=document.getElementById('md-status');
   if(!status||!state?.data)return;
   const warning=errors();
+  const floor=document.getElementById('md-floor');
+  if(floor)floor.textContent=warning||display('recoveryMode',state.v.recoveryMode)+' · En escala de 0 a 5 con dos decimales, el mínimo es '+(Math.ceil(state.v.passBps/20)/100).toFixed(2).replace('.',',')+'. Se conserva la nota original y cada revisión.';
   status.textContent=warning||(pending()?'Cambios sin publicar':rev(state.data.current.revision)+' · Sin cambios');
   status.classList.toggle('md-alert',!!warning);
   for(const key of ['mdDraft','mdReview','mdTry']){
@@ -135,7 +146,7 @@
  document.addEventListener('input',ev=>{
   const key=ev.target.dataset.md;
   if(!key||!state?.data||!current(state)||!state.data.allowed.includes(key))return;
-  state.v[key]=ev.target.type==='number'?ev.target.valueAsNumber:ev.target.value;
+  state.v[key]=key==='passBps'?Math.round(ev.target.valueAsNumber*100):ev.target.type==='number'?ev.target.valueAsNumber:ev.target.value;
   sync();
  });
  const refresh=()=>{App.refresh();sync()};
@@ -258,7 +269,7 @@
    return `<tr><th scope="row">${e(person.name)}<small>${r.n} de ${r.total} en el cálculo</small></th>
     ${r.counts.map((c,i)=>`<td data-label="${i===3?'3+ ayudas':tools[i]}">${c}</td>`).join('')}
     <td class="mx-score"><strong>${score(r)}${r.n?' %':''}</strong>${r.n?`<meter aria-label="Dominio" min="0" max="100" value="${r.points/r.n}"></meter>`:''}</td>
-    <td>${e(r.state)}<br><button type="button" class="dg-link" data-act="mxToggle" data-row="${m.rows.indexOf(r)}"
+    <td>${e(r.state)}<br>${App.closurePanel?.button(data,person.id,axis,r.id)||''}<button type="button" class="dg-link" data-act="mxToggle" data-row="${m.rows.indexOf(r)}"
      aria-controls="mx-row-${index}" aria-expanded="false" aria-label="Por qué · ${e(person.name)}">¿Por qué?</button></td>
     <td>${r.action!=='review'?`<b>${action(r.action)}</b>`:''}
      ${ref&&r.n?btn(r.state==='En seguimiento'?'Ver apoyo':'Revisar apoyo','rgOpen','data-index="'+focus+'" data-student="'+e(person.id)+'"'):r.action==='review'?e(r.reason):''}</td></tr>

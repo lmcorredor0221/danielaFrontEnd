@@ -75,6 +75,11 @@ function sync(){
    !ready?'Revisa la fecha y la orientación docente.':counts.workshop+' talleres · '+counts.tutor+' tutorías privadas';
   $('[data-step="prepare"]').disabled=!ready;
  }else if(s.step===2){
+  const extra=$('[data-guided-extra]');
+  if(extra){
+   extra.hidden=!checked('guidedFirst');
+   extra.querySelectorAll('textarea').forEach(input=>{input.required=!extra.hidden;input.disabled=extra.hidden});
+  }
   $('[data-step="confirm"]').disabled=!Array.from(root().querySelectorAll('[required]')).every(el=>el.checkValidity());
  }
 }
@@ -92,9 +97,10 @@ function review(s){
   ${field('question','Pregunta de transferencia',m.question,3,850)}
   ${field('expected','Evidencia esperada · Solo para revisión docente',m.expected,3,2200)}
   <details class="rg-source"><summary>Revisar las tres pistas graduales</summary>${m.hints.map((h,i)=>field('hint'+i,'Pista '+(i+1),h,2,400)).join('')}</details></div>
-  ${w?Array.from({length:(b.people[0].decision?.settings.closure||1)-1},(_,i)=>{
+  ${w&&b.people[0]?.decision?.settings.recoveryMode?'<label class="rg-check"><input type="checkbox" name="guidedFirst">Usar el primer ejercicio como práctica guiada. Se añade un caso nuevo para comprobar el aprendizaje. Esta modalidad no acumula créditos parciales.</label>':''}
+  ${w?Array.from({length:Math.max(...b.people.map(p=>p.decision?.settings.closure||1))},(_,i)=>{
     const c=m.checks?.[i]||{},k='check'+i;
-    return `<details open><summary>Comprobación ${i+2} · Redacta un caso nuevo en ${b.target.language==='en'?'inglés':'español'}</summary>
+    return `<details open ${i===Math.max(...b.people.map(p=>p.decision?.settings.closure||1))-1?'data-guided-extra hidden':''}><summary>Ejercicio ${i+2} · Redacta un caso nuevo en ${b.target.language==='en'?'inglés':'español'}</summary>
     ${field(k+'scenario','Situación',c.scenario||'',2,1400)}${field(k+'question','Pregunta',c.question||'',2,850)}
     ${field(k+'expected','Evidencia esperada',c.expected||'',2,2200)}
     ${[0,1,2].map(j=>field(k+'hint'+j,'Pista '+(j+1),c.hints?.[j]||'',2,400)).join('')}</details>`;
@@ -217,7 +223,9 @@ App.act('rgAction',el=>{
    if(step==='confirm'){
     if(el.disabled||!root().reportValidity())return;
     request.material={scenario:value('scenario'),question:value('question'),expected:value('expected'),opening:value('opening'),hints:[0,1,2].map(i=>value('hint'+i))};
-    if($('[name=check0scenario]'))request.material.checks=Array.from({length:s.batch.proposal.people[0].decision.settings.closure-1},(_,i)=>{
+    if(checked('guidedFirst'))request.material.guidedFirst=true;
+    const count=root().querySelectorAll('[name^=check][name$=scenario]:enabled').length;
+    if(count)request.material.checks=Array.from({length:count},(_,i)=>{
      const k='check'+i;
      return {scenario:value(k+'scenario'),question:value(k+'question'),expected:value(k+'expected'),hints:[0,1,2].map(j=>value(k+'hint'+j))};
     });
