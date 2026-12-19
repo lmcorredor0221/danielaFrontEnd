@@ -18,7 +18,13 @@ function model(data,p){
  if(!map?.rows?.length)return null;
  const axis=p.dimension,levels=axis==='competencies';
  const labels=levels?native:observed;
- const priority=data.focuses.filter(active).sort(byPriority)[0];
+ const criteria=new Map((data.mastery?.rows||[]).filter(r=>r.axis==='criteria').map(r=>[JSON.stringify([r.id,r.studentId]),r]));
+ const assessment=f=>[...new Set(f.refs.map(x=>x.studentId))].map(id=>criteria.get(JSON.stringify([f.links.criteria[0]?.id,id]))).filter(Boolean);
+ const rank=f=>Math.max(0,...assessment(f).map(r=>r.state==='Brecha prioritaria'?4:r.state==='Brecha focal'?3:r.action!=='review'?2:r.state==='En seguimiento'?0:1));
+ const priority=data.focuses.filter(active).sort((a,b)=>rank(b)-rank(a)||byPriority(a,b))[0];
+ const signals=priority?assessment(priority):[];
+ const proposed=signals.filter(r=>r.action!=='review').length;
+ const provisional=signals.length>0&&signals.every(r=>r.state==='Provisional');
  const rows=[];
  map.rows.forEach((row,index)=>{
   if(row.axis!==axis)return;
@@ -47,7 +53,7 @@ function model(data,p){
  const ongoing=selected?data.focuses.filter(f=>f.state==='progress'&&matches(f,selected,map.questions)):[];
  const pending=new Set(ongoing.flatMap(f=>f.refs.map(r=>r.studentId)));
  const waiting=data.students.filter(s=>pending.has(s.id)).map(s=>s.name);
- return {axis,levels,labels,rows,first,interventions:data.interventions||[],focusIndex:data.focuses.indexOf(priority),priority,strong,selected,waiting,questions:map.questions};
+ return {axis,levels,labels,rows,proposed,provisional,first,interventions:data.interventions||[],focusIndex:data.focuses.indexOf(priority),priority,strong,selected,waiting,questions:map.questions};
 }
 function chip(r){
  if(r.common)return `<span class="lm-chip lm-group">${r.groupCount>1?r.groupCount+' focos grupales':'Grupal · '+r.grouped}</span>${r.single?'<small>+ individual</small>':''}`;
@@ -56,7 +62,7 @@ function chip(r){
  if(!r.expected)return '<span class="lm-chip">Sin evaluar</span>';
  if(!r.complete)return '<span class="lm-chip">Por completar</span>';
  if(r.resolved)return '<span class="lm-chip lm-ok">Sin foco activo</span>';
- return '<span class="lm-chip lm-ok">Sin brecha</span>';
+ return '<span class="lm-chip lm-ok">Sin señal nueva</span>';
 }
 function drawRow(r,m){
  const top=m.levels?'Nivel 3':'Autónomo';
@@ -75,10 +81,11 @@ function draw(m,p){
  const metric=levels?'en nivel 3':'sin ayuda';
  const options=[['priority','Prioridad de refuerzo'],['high',levels?'Más en nivel 3':'Mayor autonomía'],['low',levels?'Menos en nivel 3':'Menor autonomía']];
  const headline=priority?`<div class="lm-lead dg-flex">
-  <div><span>${priority.common?'Refuerzo grupal':'Seguimiento individual'} · ${priority.count} de ${priority.denominator} evaluados</span>
-   <h3>${outcome(priority)} · ${e(priority.links.concepts[0].name)}</h3>
-   <p lang="${e(priority.sources[0].language)}">${e(priority.links.criteria[0].name)}</p></div>
-  <div class="rg-actions">${priority.common?`<button type="button" data-act="rgOpen" data-index="${m.focusIndex}">${m.interventions.some(i=>i.focusId===priority.id)?'Ver refuerzo →':'Crear y asignar refuerzo →'}</button>`:''}
+  <div><span>${m.provisional?'Contraste en clase':priority.common?'Refuerzo grupal':'Seguimiento individual'} · ${priority.count} de ${priority.denominator} evaluados</span>
+   <h3>${m.provisional?'Señal provisional':outcome(priority)} · ${e(priority.links.concepts[0].name)}</h3>
+   <p lang="${e(priority.sources[0].language)}">${e(priority.links.criteria[0].name)}</p>
+   ${m.provisional?'<small>Una misma pregunta reúne los errores. Comprueba el criterio en otro taller.</small>':m.proposed?`<small>La matriz sugiere apoyo para ${m.proposed} de ${priority.count}. Revisa la selección.</small>`:''}</div>
+  <div class="rg-actions">${(priority.common||priority.count===1)?`<button type="button" data-act="rgOpen" data-index="${m.focusIndex}">${m.interventions.some(i=>i.focusId===priority.id)?'Ver refuerzo →':m.provisional?'Revisar apoyo preventivo →':'Crear y asignar refuerzo →'}</button>`:''}
   ${first?`<button type="button" data-act="dgMapPick" data-index="${first.index}" data-priority="1">Ver prioridad ↓</button>`:''}</div></div>`:'';
  return `<section id="dg-map" class="card lm ${levels?'lm-levels':'lm-observed'}" aria-label="Mapa de aprendizaje">
   <div class="dg-flex"><h3>Mapa de aprendizaje</h3><div class="lm-actions">

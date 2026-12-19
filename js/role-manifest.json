@@ -1,7 +1,8 @@
 {
   "shared": [
     "js/views/shared/notifications.js",
-    "js/views/shared/guide.js"
+    "js/views/shared/guide.js",
+    "js/views/shared/mastery.js"
   ],
   "roles": {
     "admin": [

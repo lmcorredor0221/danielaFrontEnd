@@ -2,7 +2,7 @@
 (()=>{
 const e=U.esc,root=()=>document.querySelector('#overlay .rg-dialog'),$=q=>root()?.querySelector(q);
 const api=(method,input)=>App.api.post('/api/v1/remediation/groups/'+method,input,{timeoutProfile:'aiInteractive'});
-const label={workshop:'Taller',tutor:'Tutor de IA'};
+const label={tutor:'Tutor de IA',workshop:'Taller'};
 const btn=(text,step,secondary=false,extra='')=>`<button type="button" class="rg-button ${secondary?'rg-ghost':''}" data-act="rgAction" data-step="${step}" ${extra}>${e(text)}</button>`;
 const field=(key,name,value,rows,max)=>`<label class="rg-field">${e(name)}<textarea name="${key}" required rows="${rows}" maxlength="${max}">${e(value)}</textarea></label>`;
 const checkbox=(name,caption)=>`<label class="rg-check"><input type="checkbox" name="${name}" required>${e(caption)}</label>`;
@@ -40,12 +40,13 @@ function selection(s){
     <strong>${e(p.name)}</strong></label>
    <span>${p.helps} ayudas${p.level==null?'':' · '+p.level+'/3 en el taller'}</span>
    <span class="rg-tag ${p.blocked||p.workshop==='REVIEW'||p.oldQuestion?'warn':''}">${e(p.blocked||[p.workshop==='PUBLISHED'?'Taller asignado':p.workshop?'Revisión individual':p.archived?'Borrador archivado':p.oldQuestion?'Revisar borrador':'',p.tutor?'Tutor vinculado':''].filter(Boolean).join(' · ')||'Plan activo')}</span>
+   <div><strong>${e(p.decision?.row?.state||'Revisión docente')}</strong><br>${e(p.decision?.row?.reason||'Revisa la práctica')} · ${e(App.masteryAction?.(p.decision?.row?.action)||'Revisión docente')}</div>
    <details><summary>Ver respuesta</summary><div lang="${t.language}">${e(answers[p.id]||'Sin texto disponible')}</div></details></div>`).join('');
  const past=history.filter(h=>h.approved),drafts=history.filter(h=>!h.approved);
  const historyBtn=h=>btn((h.approved?'Ver entregas':'Retomar borrador')+' · '+time(h.createdAt),'resume',true,'data-id="'+e(h.id)+'"');
  const showHistory=past.length||drafts.length?`<div class="rg-history">${[past[0],drafts[0]].filter(Boolean).map(historyBtn).join('')}
   ${history.length>Number(!!past.length)+Number(!!drafts.length)?`<details><summary>Más propuestas</summary>${[...past.slice(1),...drafts.slice(1)].map(historyBtn).join('')}</details>`:''}</div>`:'';
- start(s,1,`${showHistory}<div class="rg-bar"><h4>¿Quiénes necesitan apoyo?</h4><b id="rg-count"></b></div>
+ start(s,1,`${showHistory}<p class="rg-warning">${s.preview.common?'Confirma quién necesita apoyo.':'Selecciona a una sola persona.'} Si la evidencia es provisional, contrasta primero en clase. Puedes elegir un apoyo preventivo de forma explícita.</p><div class="rg-bar"><h4>¿Quiénes necesitan apoyo?</h4><b id="rg-count"></b></div>
   <details class="rg-source"><summary>${e(sourceTitle)} · Ver pregunta de origen</summary><p lang="${t.language}">${e(t.scenario)} ${e(t.source)}</p></details>
   ${rows}
   <h4>¿Qué quieres preparar?</h4><div class="rg-options">${Object.keys(label).map(k=>`<label><input type="checkbox" name="resource" value="${k}" ${a.resources.includes(k)?'checked':''}>${label[k]}</label>`).join('')}
@@ -69,7 +70,7 @@ function sync(){
   const drafts=revising({resources,people}),note=$('#rg-note');
   note.hidden=!drafts.length;
   note.textContent=drafts.map(p=>p.name+' · '+(p.archived?'Se conservará el borrador archivado y se creará una nueva versión.':'Confirma la revisión del borrador antes de asignar.')).join(' ');
-  const ready=people.length&&resources.length&&!unavailable.length&&value('strategy').length>=10&&(!counts.workshop||$('[name="due"]').checkValidity()&&value('due'));
+  const ready=(s.preview.common||people.length===1)&&people.length&&resources.length&&!unavailable.length&&value('strategy').length>=10&&(!counts.workshop||$('[name="due"]').checkValidity()&&value('due'));
   $('#rg-summary').textContent=!people.length?'Selecciona estudiantes.':!resources.length?'Elige al menos un recurso.':unavailable.length?'Desmarca a quienes ya tienen los recursos seleccionados.':
    !ready?'Revisa la fecha y la orientación docente.':counts.workshop+' talleres · '+counts.tutor+' tutorías privadas';
   $('[data-step="prepare"]').disabled=!ready;
@@ -80,6 +81,7 @@ function sync(){
 function review(s){
  const b=s.batch.proposal,m=b.material,drafts=revising(b),w=needs(b,'workshop'),t=needs(b,'tutor');
  start(s,2,`<p><strong>${b.resources.map(r=>label[r]).join(' + ')}</strong> · ${e(b.people.map(p=>p.name).join(', '))}</p>
+  ${b.people[0]?.decision?`<p>Política ${b.people[0].decision.revision||'inicial'} · ${b.people.map(x=>e(x.name)+' · '+e(x.decision?.row?.state||'Revisión docente')).join(' / ')}</p>`:''}
   <p><b>Orientación docente</b> · ${e(b.strategy)}</p>
   ${drafts.length?`<div class="rg-warning">${drafts.map(p=>`<strong>${e(p.name)} · Borrador v${p.draftVersion}${p.archived?' archivado':''}</strong>
   <p>${e(p.oldQuestion)} ${p.unlinked?'Falta vincular el criterio del catálogo.':''}</p>`).join('')}
@@ -90,6 +92,13 @@ function review(s){
   ${field('question','Pregunta de transferencia',m.question,3,850)}
   ${field('expected','Evidencia esperada · Solo para revisión docente',m.expected,3,2200)}
   <details class="rg-source"><summary>Revisar las tres pistas graduales</summary>${m.hints.map((h,i)=>field('hint'+i,'Pista '+(i+1),h,2,400)).join('')}</details></div>
+  ${w?Array.from({length:(b.people[0].decision?.settings.closure||1)-1},(_,i)=>{
+    const c=m.checks?.[i]||{},k='check'+i;
+    return `<details open><summary>Comprobación ${i+2} · Redacta un caso nuevo en ${b.target.language==='en'?'inglés':'español'}</summary>
+    ${field(k+'scenario','Situación',c.scenario||'',2,1400)}${field(k+'question','Pregunta',c.question||'',2,850)}
+    ${field(k+'expected','Evidencia esperada',c.expected||'',2,2200)}
+    ${[0,1,2].map(j=>field(k+'hint'+j,'Pista '+(j+1),c.hints?.[j]||'',2,400)).join('')}</details>`;
+   }).join(''):''}
   ${w?checkbox('approvedWorkshop','Revisé el ejercicio, el idioma, las pistas y su alineación con el criterio.'):''}
   <h4>${t?'Tutor de IA · Diálogo individual':'Apertura del taller'}</h4>
   ${t?'<p>Una pregunta por turno. Adaptar las pistas al razonamiento de cada estudiante y cerrar con un intento independiente.</p>':''}
@@ -121,6 +130,8 @@ function delivered(s){
   <table><thead><tr><th>Estudiante</th>${b.resources.map(r=>`<th>${label[r]}</th>`).join('')}</tr></thead>
    <tbody>${b.people.map(p=>`<tr><th scope="row">${e(p.name)}</th>${b.resources.map(r=>`<td>${cell(p,r)}</td>`).join('')}</tr>`).join('')}</tbody></table>
   <details class="rg-source"><summary>Ver práctica y orientación aprobadas</summary>
+   ${b.people[0]?.decision?`<p>Matriz · ${b.people[0].decision.revision?'Versión '+b.people[0].decision.revision:'Referencia inicial'} · Umbral ${b.people[0].decision.settings.target} %</p>
+   ${b.people.map(x=>`<p>${e(x.name)} · ${e(x.decision?.row?.state||'Revisión docente')} · ${e(x.decision?.row?.reason||'Sin datos')}</p>`).join('')}`:''}
    <p>${e(b.strategy)}</p><p>${e(b.material.scenario)}</p><p>${e(b.material.question)}</p><p>${e(b.material.opening)}</p></details>
   <h4>¿Cómo comprobar el avance?</h4>
   <p>Revisa si cada estudiante puede justificar la respuesta en un caso nuevo sin pistas. La entrega del recurso por sí sola no demuestra dominio.</p>
@@ -155,7 +166,7 @@ App.act('rgHistory',()=>{
 });
 App.act('rgOpen',el=>{
  const {sec,p,data}=App.groupDiagnosis.current(),f=data.focuses[Number(el.dataset.index)];
- if(!f?.common)return;
+ if(!f||!['understanding','autonomy'].includes(f.state))return;
  const modal={title:'Preparar refuerzo',wide:true,cancel:false,className:'rg-dialog',body:'',onClosed:()=>{if(state?.modal===modal)state=null}};
  const scope={sectionId:sec.id,cutId:p.cut||'',focusId:f.id};
  const s=state={sec,modal,scope,cut:data.cuts.find(c=>c.id===p.cut)?.name||'Todos los cortes'};
@@ -163,7 +174,14 @@ App.act('rgOpen',el=>{
  run(s,async()=>{
   const pre=s.preview=await api('preview',scope);
   const t=pre.target;
-  s.selection={studentIds:pre.people.filter(x=>!x.blocked&&(!x.workshop||!x.tutor)).map(p=>p.id),resources:['workshop','tutor'],
+  const eligible=pre.people.filter(x=>!x.blocked&&(!x.workshop||!x.tutor)&&(!el.dataset.student||el.dataset.student===x.id));
+  const recommended=eligible.filter(x=>x.decision?.row&&x.decision.row.action!=='review');
+  const subset=recommended.length?recommended:eligible;
+  const selected=pre.common?subset:subset.slice(0,1);
+  const actions=[...new Set(selected.map(x=>x.decision?.row?.action||'review'))];
+  const action=actions.length===1?actions[0]:'review';
+  const resources=action==='review'?[]:action==='both'?['tutor','workshop']:[action];
+  s.selection={studentIds:selected.map(p=>p.id),resources,
    mode:'guided',date:isoDay(new Date(Date.now()+7*86400000)),
    strategy:t.state==='autonomy'?'Cambia el contexto y pide un primer intento independiente. Ofrece una sola pista si hace falta.':
     t.partial?'Retoma la parte lograda y pide completar la justificación. Comprueba la transferencia sin pistas.':
@@ -199,6 +217,10 @@ App.act('rgAction',el=>{
    if(step==='confirm'){
     if(el.disabled||!root().reportValidity())return;
     request.material={scenario:value('scenario'),question:value('question'),expected:value('expected'),opening:value('opening'),hints:[0,1,2].map(i=>value('hint'+i))};
+    if($('[name=check0scenario]'))request.material.checks=Array.from({length:s.batch.proposal.people[0].decision.settings.closure-1},(_,i)=>{
+     const k='check'+i;
+     return {scenario:value(k+'scenario'),question:value(k+'question'),expected:value(k+'expected'),hints:[0,1,2].map(j=>value(k+'hint'+j))};
+    });
     request.reviseDraft=checked('revise');request.teacherConfirmed=true;
    }
    s.batch=await api(step,request);delivered(s);

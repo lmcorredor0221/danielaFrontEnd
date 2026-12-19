@@ -14,14 +14,14 @@ const NAV_GROUPS={
  admin:[
   {title:'1. Visión general',keys:['home']},
   {title:'2. Configuración institucional',keys:['brand','auth','platform']},
-  {title:'3. Operación académica',keys:['academic','users','templates']},
+  {title:'3. Operación académica',keys:['academic','mastery','users','templates']},
   {title:'4. Gobierno y control',keys:['analytics','audit','notifs','guide']}
  ],
  docente:[
   {title:'1. Mis cursos',keys:['sections']},
   {title:'2. Diseño pedagógico',keys:['pedagogy','knowledge','tutors']},
   {title:'3. Talleres y publicación',keys:['workshops','create','weights']},
-  {title:'4. Seguimiento y evaluación',keys:['group','review','gauss','notifs','guide']}
+  {title:'4. Seguimiento y evaluación',keys:['group','mastery','review','gauss','notifs','guide']}
  ],
  estudiante:[
   {title:'1. Mi aprendizaje',keys:['subjects','pathway']},

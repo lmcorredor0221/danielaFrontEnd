@@ -130,7 +130,7 @@ function detail(f,data,p,people){
  const brief=active(f)?(pending?'Ya hay un borrador por aprobar.':f.refs.some(r=>r.hasTutor)?'Hay seguimiento con tutor.':'Plan de refuerzo abierto.'):'';
  return `<article id="dg-detail" class="card" tabindex="-1" aria-live="polite">
    <div class="dg-flex">${tag(f)}<small>${e(cutName(data,item.cutId))} · v${item.version}${progress?'':' · Pregunta '+item.number}</small></div>
-   <h3>${lang(item.title,item.language)}</h3>${selector}${f.common?'<p class="dg-common">Brecha común según la política de la asignatura. Considera un refuerzo en grupo pequeño.</p>':''}
+   <h3>${lang(item.title,item.language)}</h3>${selector}${f.common?'<p class="dg-common">Señal compartida. Comprueba si se repite antes de atribuir una dificultad al grupo.</p>':''}
    ${active(f)||f.state==='history'?`<div class="dg-target"><b>Criterio de logro</b> · ${lang(linkNames(links.criteria),item.language)}</div>`:''}
    <div class="dg-people">${records}</div>
    ${progress?'':`<dl>${meta.map(([label,values])=>`<dt>${label}</dt><dd>${lang(linkNames(values),item.language)}</dd>`).join('')}</dl>
@@ -178,7 +178,7 @@ function content(data,p){
  const empty=()=>selection&&!p.search&&!p.filter?App.learningMap.empty(selection):UI.empty(p.search||p.filter?'Prueba otro nombre o estado.':'Consulta los niveles del grupo o selecciona otro corte.');
  const count=data.counts,open=data.focuses.filter(active);
  const summary=open.length?`<b>${open.length} ${open.length===1?'foco de intervención':'focos de intervención'}</b> en ${count.affected} ${count.affected===1?'estudiante':'estudiantes'}`:
-  count.evaluated?'Sin brechas confirmadas en las evidencias disponibles.':'Aún no hay evidencia publicada por pregunta.';
+  count.evaluated?'Sin focos activos en las evidencias disponibles.':'Aún no hay evidencia publicada por pregunta.';
  return `<div class="dg" data-testid="group-diagnosis">
   ${tools(data,p)}
   <div class="dg-summary dg-flex"><span>Grupo · ${summary} · ${count.evaluated} de ${data.students.length} con evidencia</span>
@@ -186,6 +186,7 @@ function content(data,p){
   ${map?App.learningMap.draw(map,p):''}
   <section id="dg-individual" tabindex="-1" aria-label="Diagnóstico individual">
    ${map?App.learningMap.summary(map,p):''}
+   ${App.masteryPanel?.(data,p,selection,f,visible)||''}
    ${f?`<div class="dg-grid">${list(p,rows,people,map)}${detail(f,data,p,people)}</div>`:empty()}
    ${selection?App.learningMap.questionLinks(map):''}
   </section>
