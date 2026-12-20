@@ -975,6 +975,8 @@ function recoveryStep(d){
   const here='Fase '+(Number(q.target.phaseIndex)+1)+' · pregunta '+(Number(q.target.itemIndex)+1);
   return [canRecheckGuidance(q)?'Confirma la orientación de la pregunta':here+' · revisión pendiente',correctionHelp(q)];
  }
+ if(d.errorCode==='AUTHORING_REVIEW_REPAIR_CONFLICT')
+  return ['Revisa la ayuda de la pregunta',generationFailureSummary(d.errorCode,d.stage)];
  if(d.humanEscalation?.canAccept)return ['Revisa las observaciones','Si estás de acuerdo, indica el motivo y confirma para continuar con IA. También puedes seguir en el editor sin aceptar.'];
  const reports=designReportLimit(d),edit=d.designEditing;
  if((edit||d.designRecovery)&&reports){
@@ -1029,6 +1031,9 @@ function generationDiagnosticPanel(c){
  const disposition=d.reviewDisposition?`<div class="callout ${d.reviewDisposition==='INVALID_REVIEW_REPORT'?'info':'warn'}" data-testid="authoring-review-disposition" role="status">${e(dispositionLabels[d.reviewDisposition]||'La revisión requiere atención del docente.')}</div>`:'';
  const saved=d.recoveryArtifact,requirements=Array.isArray(saved?.requirements)?saved.requirements:[],hints=Array.isArray(saved?.hints)?saved.hints:[];
  const recoveryArtifact=saved?`<details class="callout info" data-testid="authoring-recovery-artifact" style="margin-top:10px"><summary>Ver pregunta y evidencias guardadas · Fase ${Number(saved.phaseIndex)+1}, pregunta ${Number(saved.itemIndex)+1}</summary><div style="margin-top:8px"><small>Vista docente de diagnóstico. Esta propuesta no se incorporó al borrador ni se publicó.</small>${saved.scenario?`<p><b>Contexto</b><br>${e(saved.scenario)}</p>`:''}<p><b>Consigna</b><br>${e(saved.question||'Sin consigna guardada.')}</p>${saved.expectedSolution?`<p><b>Respuesta esperada</b><br>${e(saved.expectedSolution)}</p>`:''}${saved.expectedEvidence?`<p><b>Evidencia esperada</b><br>${e(saved.expectedEvidence)}</p>`:''}${requirements.length?`<p><b>Criterios locales</b></p><ul>${requirements.map(row=>`<li>${e([row.label,row.description,row.demandRole].filter(Boolean).join(' · '))}</li>`).join('')}</ul>`:''}${hints.length?`<p><b>Pistas propuestas</b></p><ol>${hints.map(hint=>`<li>${e(hint)}</li>`).join('')}</ol>`:''}<p class="mut">Puedes usar esta evidencia para corregir el contenido desde el editor del borrador. No se reanuda ni se aplica automáticamente.</p></div></details>`:'';
+ // A conflict can offer both teacher approval and a manual edit of the original question.
+ const editConflict=d.errorCode==='AUTHORING_REVIEW_REPAIR_CONFLICT'&&ii>=0&&
+  d.status==='FAILED'&&!d.resuming&&!d.reconciliationRequired&&!d.pollLost;
  const recovery=d.decisionRequired?`<div class="row" data-testid="authoring-review-recovery" style="gap:8px;margin-top:10px;flex-wrap:wrap">${ii>=0?`<button class="btn btn-sm" data-act="crEditItem" data-pi="${pi}" data-ii="${ii}">Editar pregunta</button><button class="btn btn-sm" data-act="crRegenerateItem" data-pi="${pi}" data-ii="${ii}">Regenerar pregunta</button>`:''}${phase?`<button class="btn btn-sm" data-act="crRegeneratePhase" data-pi="${pi}">Regenerar fase</button>`:''}<small>Conservamos el borrador. Revisa la consigna, la ayuda y el producto esperado en el editor antes de generar una nueva propuesta.</small></div>`:'';
  const issues=d.issues.length?`<ul>${d.issues.map(issue=>`<li>${e(issue)}</li>`).join('')}</ul>`:'<p class="mut">No hay hallazgos detallados adicionales.</p>';
  const promptMetric=d.promptDiagnostics?.latest;
@@ -1065,7 +1070,7 @@ function generationDiagnosticPanel(c){
   ${designRecoveryPanel(d)}
   ${recoveryArtifact}
   ${d.errorCode==='QUOTA_EXCEEDED'&&d.detailMessage?`<p data-testid="authoring-quota-detail">${e(d.detailMessage)}</p><small>Este diagnóstico corresponde al intento registrado. Si la cuota se amplió después, prepara un nuevo intento.</small>`:''}
-  ${d.historyReadOnly||d.designRecovery||d.questionRecovery||d.humanEscalation?'':recovery}
+  ${d.historyReadOnly||d.designRecovery||d.questionRecovery||(d.humanEscalation&&!editConflict)?'':recovery}
   ${!d.historyReadOnly&&d.status==='PENDING'?`<button type="button" class="btn btn-sm" data-act="crStopFailedGeneration" data-operation-id="${e(d.operationId)}" data-testid="authoring-cancel-operation">Cancelar generación y conservar avances</button>`:''}
   ${!view.global&&canResume?`<div class="row" style="margin-top:10px"><button class="btn btn-sm btn-pri" data-act="crResumeGeneration" data-operation-id="${e(d.operationId)}" ${d.retryReviewAvailable?'data-testid="authoring-review-retry"':''}>${d.retryReviewAvailable?'Reintentar revisión de la pregunta':'Reanudar etapas compatibles'}</button><small class="mut">${d.retryReviewAvailable?'Se conserva la pregunta y su evaluación; solo se solicita nuevamente un informe de revisión válido.':'Conserva el mismo trabajo; se volverán a generar solo etapas que no puedan reutilizarse.'}</small></div>`:''}
   ${!canResume&&d.errorCode==='QUOTA_EXCEEDED'&&(!d.scope||d.scope==='FULL')?`<div class="row" style="margin-top:10px"><button type="button" class="btn btn-sm btn-pri" data-act="crOpenAiModal" data-scope="FULL">Preparar un nuevo intento</button><small>Revisa la selección y pulsa Generar cuando esté lista.</small></div>`:''}
@@ -4268,7 +4273,7 @@ document.addEventListener('change',event=>{
  const save=document.querySelector('.d7 .creator-save-state');
  if(save)save.textContent='Hay cambios sin guardar en este navegador.';
  const top=document.querySelector('.d7 .wsbar [role="status"]');
- if(top)top.textContent='Cambios sin guardar';
+ if(top)top.textContent='Sin guardar';
  const badge=card.querySelector('[data-act="crItemAssessment"]');
  if(badge){
   if(!card.querySelector('.is-next'))badge.classList.add('is-next');badge.querySelector('.qbadge').classList.remove('ready');badge.querySelector('.qbadge').textContent='Por revisar';
