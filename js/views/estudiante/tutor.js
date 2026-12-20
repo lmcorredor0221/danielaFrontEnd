@@ -89,7 +89,7 @@ App.reg('estudiante','tutor',{label:'Tutor de asignatura',icon:'chat',nav:1,orde
  const tutorQuery=scope.offeringId?'?offeringId='+encodeURIComponent(scope.offeringId):'';
  App.api.get('/api/v1/tutor/subjects/'+encodeURIComponent(subjectId)+'/tutors'+tutorQuery).then(async profileData=>{
   const tutors=profileData.tutors||[],preferred=subjectContext(subjectId)?.tutor?.id;
-  const tutor=tutors.find(x=>x.id===preferred)||tutors.find(x=>x.isDefault)||tutors[0];
+  const tutor=tutors.find(x=>x.id===preferred)||tutors.find(x=>x.assignedPractice)||tutors.find(x=>x.isDefault)||tutors[0];
   if(!tutor)throw new Error('El docente aún no ha habilitado un tutor para esta asignatura.');
   App.store.server.set(key,{...(App.store.server.get(key).data||{}),scope,tutors});
   return loadTutorHistory(subjectId,tutor.id);
@@ -104,7 +104,13 @@ App.reg('estudiante','tutor',{label:'Tutor de asignatura',icon:'chat',nav:1,orde
  if(enrollmentCache.status==='error')return UI.page('Tutor de asignatura','',UI.empty(e(enrollmentCache.error?.message||'No fue posible cargar tus asignaturas.')),UI.btn('Volver','estBack',{kind:'sec',size:'sm'}));
  const context=subjectContext(subjectId),subj=context?.subject,cache=subjectCache(subjectId),scope=context?.scope||scopeFor(subjectId),readOnly=scope?.canInteract===false;
  if(!subj)return UI.page('Tutor de asignatura','',UI.empty(cache.status==='error'?(cache.error?.message||'Materia no disponible'):'Cargando asignatura y conversación…'),UI.btn('Volver','estBack',{kind:'sec',size:'sm'}));
- if(!context.knowledgeMode)return UI.page('Tutor Socrático · '+e(subj.name),'',UI.empty('El docente aún no ha guardado la configuración de este tutor.'),UI.btn('Volver','estBack',{kind:'sec',size:'sm'}));
+ const picker=()=>UI.field('Elige el tutor de esta edición',UI.sel('tutorProfile',(context.tutors||[]).map(x=>[x.id,x.assignedPractice?x.name.replace(/ · [0-9a-f]{5}$/,''):x.name]),context.tutor?.id,{chg:'estTutorSelect',id:'est-tutor-select'}));
+ if(!readOnly&&context.practice){
+  const plan=context.practice;
+  return UI.page('Tutor de refuerzo · '+e(plan.concept),academicLabel(scope),picker()+App.renderPracticeChat(plan,plan),
+   UI.btn('Volver','estBack',{kind:'sec',size:'sm'}));
+ }
+ if(!context.knowledgeMode)return UI.page('Tutor Socrático · '+e(subj.name),'',(!readOnly&&context.tutors?.length>1?picker():'')+UI.empty('El docente aún no ha guardado la configuración de este tutor.'),UI.btn('Volver','estBack',{kind:'sec',size:'sm'}));
  
  const ses=ensureSubjectSession(subj.id,context.tutor?.id,context.conversationId);
  const sources=context.sources||[];
@@ -162,7 +168,7 @@ App.reg('estudiante','tutor',{label:'Tutor de asignatura',icon:'chat',nav:1,orde
   `Tutor Socrático · ${e(subj.name)}`,
   `${academicLabel(scope)} · ${readOnly?'historial de solo lectura':'Espacio de consulta con Daniela.'}`,
   `<div class="card" style="border:1px solid var(--brand-100);background:linear-gradient(135deg,rgba(99,102,241,0.04),#fff);margin-bottom:14px">
-    ${readOnly?`<div class="callout info" data-testid="tutor-readonly">Edición histórica: puedes consultar la conversación existente. No se aceptan mensajes nuevos.</div>`:`<div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px"><div style="min-width:240px;flex:1">${UI.field('Elige el tutor de esta edición',UI.sel('tutorProfile',(context.tutors||[]).map(x=>[x.id,x.name]),context.tutor?.id,{chg:'estTutorSelect',id:'est-tutor-select'}))}</div>${UI.btn('Nueva conversación','estTutorNew',{kind:'sec',size:'sm',data:{'sub-id':subj.id}})}</div>`}
+    ${readOnly?`<div class="callout info" data-testid="tutor-readonly">Edición histórica: puedes consultar la conversación existente. No se aceptan mensajes nuevos.</div>`:`<div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px"><div style="min-width:240px;flex:1">${UI.field('Elige el tutor de esta edición',UI.sel('tutorProfile',(context.tutors||[]).map(x=>[x.id,x.assignedPractice?x.name.replace(/ · [0-9a-f]{5}$/,''):x.name]),context.tutor?.id,{chg:'estTutorSelect',id:'est-tutor-select'}))}</div>${UI.btn('Nueva conversación','estTutorNew',{kind:'sec',size:'sm',data:{'sub-id':subj.id}})}</div>`}
     <div class="row" style="align-items:center;gap:10px;flex-wrap:wrap">
      <div class="grow">
       <div class="row" style="align-items:center;gap:8px">
@@ -208,6 +214,7 @@ document.addEventListener('input',ev=>{
  const input=ev.target;
  if(input?.id==='sub-chat-inp'&&input.dataset.subjectId){App.ui.f=App.ui.f||{};App.ui.f[subjectDraftKey(input.dataset.subjectId)]=input.value}
 });
+App.currentAssignedPractice=()=>App.parse().key==='tutor'&&App.parse().param?subjectContext(App.parse().param)?.practice:null;
 App.act('estTutorOpen',el=>App.go('estudiante','tutor',el.dataset.id,el.dataset.offeringId||'legacy'));
 App.act('estTutorSelect',el=>{
  const subId=App.parse().param,tutorId=el.value,key=subjectKey(subId),prior=App.store.server.get(key).data||{};

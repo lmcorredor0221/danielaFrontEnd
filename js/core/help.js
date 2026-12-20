@@ -14,14 +14,14 @@ const NAV_GROUPS={
  admin:[
   {title:'1. Visión general',keys:['home']},
   {title:'2. Configuración institucional',keys:['brand','auth','platform']},
-  {title:'3. Operación académica',keys:['academic','users','templates']},
+  {title:'3. Operación académica',keys:['academic','mastery','users','templates']},
   {title:'4. Gobierno y control',keys:['analytics','audit','notifs','guide']}
  ],
  docente:[
   {title:'1. Mis cursos',keys:['sections']},
   {title:'2. Diseño pedagógico',keys:['pedagogy','knowledge','tutors']},
   {title:'3. Talleres y publicación',keys:['workshops','create','weights']},
-  {title:'4. Seguimiento y evaluación',keys:['group','review','gauss','notifs','guide']}
+  {title:'4. Seguimiento y evaluación',keys:['group','mastery','review','gauss','notifs','guide']}
  ],
  estudiante:[
   {title:'1. Mi aprendizaje',keys:['subjects','pathway']},
@@ -167,11 +167,11 @@ const PAGES={
   effect:'Guarda la estructura y la distribución por separado. La nota permanece pendiente mientras falten talleres o calificaciones.'
  },
  'docente/group':{
-  title:'Panel del grupo, alertas y recomendaciones',
-  what:'Visualiza el avance del grupo por competencia, el comparativo antes/después, las alertas accionables y las recomendaciones de la IA.',
-  why:'Permite detectar brechas grupales o estudiantes inactivos a tiempo y actuar con un clic.',
+  title:'Diagnóstico pedagógico del grupo',
+  what:'Selecciona una competencia, concepto, objetivo o criterio en el mapa para ver quién necesita apoyo y cómo intervenir.',
+  why:'Distingue comprensión, autonomía y actividades aún en curso.',
   when:'Semanalmente para monitorear el progreso de la clase y decidir intervenciones.',
-  effect:'Envía recordatorios o refuerzos, aprueba/edita recomendaciones de IA y abre el expediente individual.'
+  effect:'Abre el perfil o la revisión para decidir el refuerzo. Las notas siguen en Resultados.'
  },
  'docente/student':{
   title:'Expediente y trazabilidad del estudiante',
@@ -251,12 +251,13 @@ function nextSuggestion(role,key){
  }
  if(role==='docente'){
   const sec=q.sectionOfTeacher();
+  if(key==='group')return {label:'Revisar las evidencias de la sección',go:'docente/review'};
   const pend=sec?App.pendingEv(sec.id):0;
   const wSum=sec?q.weightSum(sec.id):100;
   if(key!=='create'&&!s.creator.done&&s.workshops.length<=5)return {label:'Crear o completar un taller con el asistente por chat',go:'docente/create'};
   if(key!=='weights'&&wSum!==100)return {label:`Ajustar ponderaciones de la sección (actual: ${wSum} % → meta: 100 %)`,go:'docente/weights'};
   if(key!=='review'&&pend>0)return {label:`Revisar ${pend} evidencia(s) propuestas por la IA`,go:'docente/review'};
-  return {label:'Consultar alertas y recomendaciones en el Panel del grupo',go:'docente/group'};
+  return {label:'Consultar el diagnóstico pedagógico del grupo',go:'docente/group'};
  }
  if(role==='estudiante'){
   const studentId=App.me('estudiante')?.id;
@@ -633,7 +634,7 @@ function pageBanner(){
  return `<div class="ctx-banner" id="ctx-banner">
   <div class="ctx-top">
    <div class="ctx-badge">${UI.i('compass',16)}<span>Ruta guiada · <b>${e(roleLabel)}</b></span></div>
-   <div class="ctx-steps">${steps.map(st=>{
+   <div class="ctx-steps" role="group" aria-label="Pasos del recorrido" tabindex="0">${steps.map(st=>{
     const on=st.k===key;
     const target=st.go||`${role}/${st.k}`;
     return `<a class="ctx-step ${on?'on':''}" data-go="${e(target)}">${e(st.l)}</a>`;
@@ -685,7 +686,7 @@ const ONBOARDING={
    {sel:'#ctx-banner',go:'docente/sections',title:'2/5 · Brújula pedagógica y siguiente acción sugerida',what:'Te indica qué hace la pantalla actual y detecta automáticamente qué tarea requiere tu atención (ej. pesos incompletos o evidencias pendientes).',why:'Evita que olvides pasos críticos como completar el 100 % de ponderación o confirmar revisiones de IA.',when:'Al inicio de cada pantalla.',effect:'Haz clic en el botón de «Siguiente paso recomendado» para ir directo a la tarea prioritaria.'},
    {sel:'#view .card',go:'docente/create',title:'3/6 · Crear talleres',what:'En 4 pasos (Diseño → Propuesta → Prueba → Publicación) preparas el contenido y la evaluación del taller.',why:'La prueba de sandbox valida el recorrido sin convertirlo en un tutor de consulta abierta.',when:'Cuando quieras crear una actividad para el grupo.',effect:'Los tutores de asignatura se configuran en su espacio independiente.'},
    {sel:'#view .card',go:'docente/review',title:'4/5 · Revisión docente (Humano en el bucle)',what:'Presenta cada evidencia generada por tus estudiantes junto con el nivel propuesto por la IA (0 a 3) y su porcentaje de confianza.',why:'Ninguna interpretación de la IA es definitiva hasta que tú la confirmas o la corriges con tu nota pedagógica.',when:'A medida que los estudiantes avanzan en los talleres.',effect:'Al confirmar o modificar, se actualiza de inmediato el perfil de competencias del estudiante.'},
-   {sel:'#view .card',go:'docente/group',title:'5/5 · Panel del grupo, alertas y recomendaciones IA',what:'Reúne el avance por competencia, el comparativo antes/después, las alertas accionables y las sugerencias de la IA.',why:'Te permite enviar recordatorios o aprobar recomendaciones de refuerzo con un solo clic.',when:'Para el seguimiento continuo de tu sección.',effect:'Recuerda que puedes pasar el cursor sobre cualquier botón o etiqueta para ver su ayuda en 4 dimensiones.'}
+   {sel:'#view .card',go:'docente/group',title:'5/5 · Diagnóstico pedagógico del grupo',what:'Elige una fila del mapa para consultar las brechas y las evidencias de cada estudiante.',why:'Permite decidir qué reforzar, con quién y cómo verificarlo.',when:'Para el seguimiento continuo de tu sección.',effect:'Recuerda que puedes pasar el cursor sobre cualquier botón o etiqueta para ver su ayuda en 4 dimensiones.'}
   ]
  },
  estudiante:{

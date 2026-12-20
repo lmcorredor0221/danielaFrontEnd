@@ -52,6 +52,26 @@ App.loadTeacherTutorContext=async function(force=false){
  contextLoading=request;contextLoadingKey=key;
  return request;
 };
+// Share the live, authorized snapshot with the editor. No requests during projection.
+App.authoringCurriculumCatalog=()=>{
+ const section=Q.sectionOfTeacher(),teacher=App.me('docente'),tenantId=S().session.tenantId;
+ if(!teacher||!section||section.id!==S().creator?.sectionId||curriculumAccessKey!==tenantId+':'+teacher.id||!curriculumAccess)return null;
+ const subjectId=section.subjectId||section.subject_id,mode=curriculumAccess.mode;
+ const offeringId=mode==='LEGACY'?null:section.offeringId||section.offering_id||null;
+ if(mode!=='LEGACY'&&!curriculumAccess.offerings.has(offeringId))return null;
+ const cacheKey=`teacher_curriculum_${tenantId}_${teacher.id}_${subjectId}:${offeringId||'legacy'}:${mode}`;
+ if(App.store.server.get(cacheKey).status!=='success')return null;
+ return curriculumSnapshot(subjectId,{offeringMode:mode,offeringId},cacheKey);
+};
+function curriculumSnapshot(subjectId,scope,cacheKey){
+ const mode=scope.offeringMode;
+  return ({subjectId,offeringId:scope.offeringId||null,offeringMode:mode,
+  competencies:(S().competencies||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
+  concepts:(S().concepts||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
+  objectives:(S().learningObjectives||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
+  criteria:(S().curriculumCriteria||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
+  sources:App.store.server.get(cacheKey).data?.sources||[],revision:App.store.server.get(cacheKey).data?.revision||0});
+}
 App.loadTeacherCurriculumContext=async function(force=false,sectionId=null){
  await App.loadTeacherTutorContext(false);
  const me=App.me('docente'),tenantId=S().session.tenantId,section=(sectionId&&Q.section(sectionId))||Q.sectionOfTeacher();
@@ -87,13 +107,13 @@ App.loadTeacherCurriculumContext=async function(force=false,sectionId=null){
  const scope={offeringMode:mode,...(mode==='LEGACY'?{}:{offeringId})};
  const scopeKey=`${subjectId}:${scope.offeringId||'legacy'}:${mode}`,cacheKey=`teacher_curriculum_${tenantId}_${me.id}_${scopeKey}`;
  const prior=App.store.server.get(cacheKey);
- const snapshot=()=>({subjectId,offeringId:scope.offeringId||null,offeringMode:mode,
-  competencies:(S().competencies||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
-  concepts:(S().concepts||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
-  objectives:(S().learningObjectives||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
-  criteria:(S().curriculumCriteria||[]).filter(row=>row.subjectId===subjectId&&(row.offeringId||null)===(scope.offeringId||null)&&(row.offeringMode||mode)===mode),
-  sources:App.store.server.get(cacheKey).data?.sources||[],revision:App.store.server.get(cacheKey).data?.revision||0});
+ const snapshot=()=>curriculumSnapshot(subjectId,scope,cacheKey);
  if(!force&&prior.status==='success'&&Date.now()-(prior.data?.loadedAt||0)<60000)return snapshot();
+ // A failed refresh must not restore the last permitted snapshot from the HTTP cache.
+ // The authoring view can remount at each refresh. Only the explicit retry may
+ // query a denied scope again during the cache window.
+ if(!force&&prior.status==='error'&&Date.now()-prior.updatedAt<60000)throw prior.error;
+ const refreshCatalog=force||prior.status==='error';
  const loadingKey=`${tenantId}:${me.id}:${scopeKey}`;
  if(curriculumLoading.has(loadingKey))return curriculumLoading.get(loadingKey);
  const contextKey='teacher_tutor_context_'+tenantId+'_'+me.id;
@@ -102,8 +122,8 @@ App.loadTeacherCurriculumContext=async function(force=false,sectionId=null){
   try{
    const query=new URLSearchParams({offeringMode:mode,...(scope.offeringId?{offeringId:scope.offeringId}:{})});
    const [curriculum,competencies]=await Promise.all([
-    App.api.getResource('/api/v1/academic/subjects/'+encodeURIComponent(subjectId)+'/curriculum?'+query,{ttlMs:60000,force}),
-    App.api.getResource('/api/v1/academic/competencies?'+new URLSearchParams({subjectId,...(scope.offeringId?{offeringId:scope.offeringId}:{}),offeringMode:mode}),{ttlMs:60000,force})
+    App.api.getResource('/api/v1/academic/subjects/'+encodeURIComponent(subjectId)+'/curriculum?'+query,{ttlMs:60000,force:refreshCatalog}),
+    App.api.getResource('/api/v1/academic/competencies?'+new URLSearchParams({subjectId,...(scope.offeringId?{offeringId:scope.offeringId}:{}),offeringMode:mode}),{ttlMs:60000,force:refreshCatalog})
    ]);
    const current=Q.sectionOfTeacher(),currentScope={subjectId:current?.subjectId||current?.subject_id,offeringId:current?.offeringId||current?.offering_id||null};
    if(current?.id!==section.id||currentScope.subjectId!==subjectId||currentScope.offeringId!==offeringId){App.store.server.set(cacheKey,null,'idle');return null}
@@ -228,10 +248,11 @@ App.reg('docente','pedagogy',{label:'nav.pedagogy',icon:'book',nav:1,order:5,mou
  const concepts=(s.concepts||[]).filter(c=>c.subjectId===sub.id&&curriculumScopeMatches(c,scope));
  const objs=(s.learningObjectives||[]).filter(o=>o.subjectId===sub.id&&curriculumScopeMatches(o,scope));
  const crits=(s.curriculumCriteria||[]).filter(a=>a.subjectId===sub.id&&curriculumScopeMatches(a,scope));
- const libraryReady=!!(App.ui.f.workshopLibraryLoaded&&library&&library.tenantId===tenantId&&library.teacherId===teacherId&&library.subjectId===sub.id);
- const libraryError=App.ui.f.workshopLibraryOwner===`${tenantId}:${teacherId}:${sub.id}`?App.ui.f.workshopLibraryError:'';
+ const currentLibrary=App.ui.f.workshopLibraryOwner===App.workshopLibraryContextKey();
+ const libraryReady=!!(currentLibrary&&App.ui.f.workshopLibraryLoaded&&library&&library.tenantId===tenantId&&library.teacherId===teacherId&&library.subjectId===sub.id);
+ const libraryError=currentLibrary?App.ui.f.workshopLibraryError:'';
  const wss=libraryReady?(library.workshops||[]).filter(w=>w.subjectId===sub.id&&(w.status==='PUBLISHED'||w.status==='Publicado')):[];
- const competencyDiagnostics=wss.map(w=>({workshop:w,selection:App.workshopCompetencySelection(w.config)}));
+ const competencyDiagnostics=wss.map(w=>({workshop:w,selection:App.workshopPresentation.publishedCurriculum(w.config).selection}));
  const hasCompetencyConflict=competencyDiagnostics.some(({selection})=>selection.conflict||selection.invalidCanonical||selection.invalidLegacy);
  const unresolvedCompetencies=competencyDiagnostics.flatMap(({workshop,selection})=>selection.ids.filter(id=>!comps.some(comp=>comp.id===id)).map(id=>({title:workshop.title,id})));
  const libraryStatus=!libraryReady?(libraryError?UI.callout(`No fue posible verificar las asociaciones de talleres: ${e(libraryError)}. La tabla no interpreta este error como ausencia de vínculos.`,'warn','alert')+UI.btn('Reintentar carga de talleres','reloadWorkshopLibrary',{size:'sm',kind:'sec'}):UI.callout('Cargando las versiones publicadas de la asignatura para verificar sus asociaciones…','info','info')):'';
@@ -242,7 +263,7 @@ App.reg('docente','pedagogy',{label:'nav.pedagogy',icon:'book',nav:1,order:5,mou
 
  const compTab=`${libraryStatus}${associationDiagnostics}<div class="card"><div class="chead"><h3>Competencias (<code>Competency</code>)</h3><span class="sub">Habilidades observables evaluadas en niveles 0–3</span><span class="sp"></span>${UI.btn('Nueva competencia','pedAddComp',{size:'sm',icon:'plus'})}</div>
   <div class="tbl"><table><thead><tr><th>ID</th><th>Competencia</th><th>Conceptos asociados</th><th>Talleres que la trabajan</th><th></th></tr></thead><tbody>
-  ${comps.map(c=>{const linked=wss.filter(w=>App.workshopCompetencySelection(w.config).ids.includes(c.id));const associationLabel=libraryReady?(linked.map(w=>UI.tag(e(w.title),'gr')).join(' ')||'—'):libraryError?'No se pudo verificar':'Cargando…';return `<tr><td><code>${e(c.id)}</code></td><td><b>${e(c.name)}</b>${c.description?`<br><small>${e(c.description)}</small>`:''}</td><td>${concepts.filter(x=>(x.competencyIds||[]).includes(c.id)).length}</td><td>${associationLabel}</td><td>${editCurriculumButton('competencies',c.id)}${UI.btn('','pedDelComp',{size:'sm',kind:'ghost',icon:'trash',title:'Retirar competencia',data:{id:c.id}})}</td></tr>`}).join('')}
+  ${comps.map(c=>{const linked=competencyDiagnostics.filter(row=>row.selection.ids.includes(c.id)).map(row=>row.workshop);const associationLabel=libraryReady?(linked.map(w=>UI.tag(e(w.title),'gr')).join(' ')||'—'):libraryError?'No se pudo verificar':'Cargando…';return `<tr><td><code>${e(c.id)}</code></td><td><b>${e(c.name)}</b>${c.description?`<br><small>${e(c.description)}</small>`:''}</td><td>${concepts.filter(x=>(x.competencyIds||[]).includes(c.id)).length}</td><td>${associationLabel}</td><td>${editCurriculumButton('competencies',c.id)}${UI.btn('','pedDelComp',{size:'sm',kind:'ghost',icon:'trash',title:'Retirar competencia',data:{id:c.id}})}</td></tr>`}).join('')}
   </tbody></table></div></div>`;
 
  const conceptTab=`<div class="card"><div class="chead"><h3>Conceptos (<code>Concept</code>)</h3><span class="sub">Nociones teóricas vinculadas a cada competencia</span><span class="sp"></span>${UI.btn('Nuevo concepto','pedAddConcept',{size:'sm',icon:'plus'})}</div>

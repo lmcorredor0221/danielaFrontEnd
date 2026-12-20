@@ -2,18 +2,38 @@
 (()=>{
  const e=U.esc,creator=()=>App.S().creator,items=cfg=>(cfg.phases||[]).flatMap((phase,pi)=>(phase.items||[]).map((item,ii)=>({item,pi,ii})));
  const validPoints=value=>Number.isFinite(value)&&value>0&&value<=1000000&&Math.abs(value*10000-Math.round(value*10000))<0.000001;
- const multiSelect=(name,label,rows,selected=[])=>{const ids=new Set(selected||[]),options=rows.map(row=>{const id=row.id,text=row.text||row.name||row.label||id;return `<option value="${e(id)}"${ids.has(id)?' selected':''}>${e(text)}</option>`}).join('');return UI.field(label,`<select name="${e(name)}" multiple size="${Math.max(3,Math.min(7,rows.length||3))}" aria-label="${e(label)}">${options}</select><small class="mut">Selecciona uno o varios; las asociaciones se guardan explícitamente.</small>`)};
  const invalidate=()=>{App.ui.f.crDirty=true;creator().previewSession=null;creator().sandbox=null;App.store.save();App.refresh()};
+ const pointsTotal=points=>Math.round(points.reduce((sum,v)=>sum+(validPoints(v)?v:0),0)*10000)/10000;
+ const share=(points,total,multiplier,places,suffix='')=>total&&validPoints(points)?(multiplier*points/total).toFixed(places)+suffix:'Pendiente';
  App.renderWorkshopGrading=cfg=>{
-  const rows=items(cfg),total=rows.reduce((sum,row)=>sum+(Number(row.item.maxPoints)||0),0),override=cfg.assessmentPolicyOverride;
-  return `<div data-testid="workshop-grading"><p>La nota es 5 × puntos obtenidos / puntos máximos. El peso de cada pregunta es su puntaje dividido entre el total de puntos. Los criterios de rúbrica sirven para comprobar la respuesta; no multiplican otra vez el peso de la pregunta.</p>
-   <p>${cfg.scoringPolicy==='QUESTION_HELP_V1'?'Evaluación por preguntas activada.':'Este borrador utiliza la evaluación anterior. Completa los puntos y vínculos curriculares y activa la evaluación por preguntas.'}</p>
-   <div class="row">${UI.btn('Activar evaluación por preguntas','grEnable',{kind:'sec'})}${UI.btn('Asignar puntos a todas','grBulkPoints',{kind:'sec'})}${UI.btn('Configurar descuentos por ayudas','grHelp',{kind:'sec'})}</div>
-   <p>${override?.helpFactorsBps?'Descuentos del taller: '+override.helpFactorsBps.slice(1).map(v=>((10000-v)/100)+' %').join(' / '):'Descuentos: heredar política institucional.'} ${override?.helpPenaltyBasis==='DELIVERED_COUNT'?'Según cantidad de ayudas recibidas.':override?.helpPenaltyBasis==='HIGHEST_LEVEL'?'Según nivel máximo.':''}</p>
-   <div class="tbl"><table><thead><tr><th>Pregunta</th><th>Puntos máximos</th><th>Peso en el taller</th><th>Aporte máximo a nota /5</th><th>Vínculo curricular</th></tr></thead><tbody>
-    ${rows.map(({item,pi,ii})=>`<tr><td>${pi+1}.${ii+1} ${e(item.question||item.q||'Pregunta')}</td><td><input type="number" min="0.0001" max="1000000" step="0.0001" required data-gr-points data-pi="${pi}" data-ii="${ii}" aria-label="Puntos pregunta ${pi+1}.${ii+1}" value="${e(item.maxPoints??'')}"></td><td>${total&&validPoints(item.maxPoints)?(100*item.maxPoints/total).toFixed(2)+' %':'Pendiente'}</td><td>${total&&validPoints(item.maxPoints)?(5*item.maxPoints/total).toFixed(4):'Pendiente'}</td><td>${UI.btn(item.curriculum?'Revisar vínculo':'Elegir vínculo','grCurriculum',{kind:'sec',size:'sm',data:{pi,ii}})}</td></tr>`).join('')}
-   </tbody></table></div><p>Total: ${total} puntos. La ponderación se calcula entre todas las fases.</p><p>La publicación guarda una versión de los puntos y descuentos. Para cambiar un taller publicado, crea y publica una nueva versión.</p></div>`;
+  const rows=items(cfg),total=pointsTotal(rows.map(row=>Number(row.item.maxPoints))),override=cfg.assessmentPolicyOverride;
+  return `<div data-testid="workshop-grading">
+  <div class="d7-row"><h3>Puntajes y ayudas</h3>
+   <span class="tag info">${cfg.scoringPolicy==='QUESTION_HELP_V1'?'Por pregunta · Activo':'Por rúbrica'}</span>
+  </div><p>Cada pregunta aporta su proporción de puntos a la nota sobre 5. La rúbrica guía la valoración y sus porcentajes se aplican una sola vez.</p>
+   ${cfg.scoringPolicy==='QUESTION_HELP_V1'?'':'<p>Completa los puntos y vínculos curriculares para activar la evaluación por preguntas.</p>'}
+   <div class="row">${cfg.scoringPolicy==='QUESTION_HELP_V1'?'':UI.btn('Activar evaluación por preguntas','grEnable',{kind:'sec'})}${UI.btn('Asignar puntos a todas','grBulkPoints',{kind:'sec'})}${UI.btn('Configurar descuentos por ayudas','grHelp',{kind:'sec'})}</div>
+   <div class="tbl"><table><thead><tr><th>Pregunta</th><th>Puntos</th><th>Peso</th><th>Sobre 5</th><th>Currículo</th></tr></thead><tbody>
+    ${rows.map(({item,pi,ii})=>`<tr><td>${pi+1}.${ii+1} ${e(item.question||item.q||'Pregunta')}</td><td data-caption="Puntos máximos"><input type="number" min="0.0001" max="1000000" step="0.0001" required data-gr-points data-pi="${pi}" data-ii="${ii}" aria-label="Puntos pregunta ${pi+1}.${ii+1}" value="${e(item.maxPoints??'')}"></td><td data-caption="Peso en el taller">${share(Number(item.maxPoints),total,100,2,' %')}</td><td data-caption="Sobre 5">${share(Number(item.maxPoints),total,5,4)}</td><td data-caption="Vínculo curricular">${UI.btn(item.curriculum?'Revisar vínculo':'Elegir vínculo','grCurriculum',{kind:'sec',size:'sm',data:{pi,ii}})}</td></tr>`).join('')}
+   </tbody></table></div><p>Total: <output data-gr-total>${total}</output> puntos. La ponderación se calcula entre todas las fases.</p>
+   <p class="d7-points-note">${override?.helpFactorsBps?'Descuentos del taller: '+override.helpFactorsBps.slice(1).map(v=>((10000-v)/100)+' %').join(' / '):'Descuentos: heredar política institucional.'} ${override?.helpPenaltyBasis==='DELIVERED_COUNT'?'Según cantidad de ayudas recibidas.':override?.helpPenaltyBasis==='HIGHEST_LEVEL'?'Según nivel máximo.':''}</p>
+   <p>La publicación guarda una versión de los puntos y descuentos. Para cambiar un taller publicado, crea y publica una nueva versión.</p></div>`;
  };
+ // Project the editable values without replacing the focused input or writing to the server.
+ document.addEventListener('input',event=>{
+  if(!event.target.matches?.('[data-gr-points]'))return;
+  const panel=event.target.closest('[data-testid=workshop-grading]');
+  if(!panel)return;
+  const fields=Array.from(panel.querySelectorAll('[data-gr-points]'));
+  const values=fields.map(input=>Number(input.value)),total=pointsTotal(values);
+  fields.forEach((input,i)=>{
+   const row=input.closest('tr');
+   row.querySelector('[data-caption="Peso en el taller"]').textContent=share(values[i],total,100,2,' %');
+   row.querySelector('[data-caption="Sobre 5"]').textContent=share(values[i],total,5,4);
+   input.setAttribute('aria-invalid',String(!validPoints(values[i])));
+  });
+  panel.querySelector('[data-gr-total]').textContent=String(total);
+ });
  document.addEventListener('change',event=>{const target=event.target;if(!target.matches?.('[data-gr-points]'))return;
   const value=Number(target.value);if(!validPoints(value)){creator().cfg.phases[Number(target.dataset.pi)].items[Number(target.dataset.ii)].maxPoints=null;invalidate();UI.toast('Usa un puntaje positivo con hasta cuatro decimales.','err');return}
   creator().cfg.phases[Number(target.dataset.pi)].items[Number(target.dataset.ii)].maxPoints=value;invalidate();});
@@ -32,21 +52,6 @@
   }catch(error){UI.toast(error.message||'No se pudo consultar el predeterminado institucional.','err');return}}
   cfg.schemaVersion=2;cfg.scoringPolicy='QUESTION_HELP_V1';cfg.academicContext={subjectId:subject.id,gradeLevel:subject.gradeLevel};cfg.maxHints=3;
   rows.forEach(({item,pi,ii})=>{if(!item.id)item.id='question_'+Date.now()+'_'+pi+'_'+ii});invalidate();UI.toast('Evaluación por preguntas activada en el borrador.');
- });
- App.act('grCurriculum',async el=>{
-  const cfg=creator().cfg,item=cfg.phases[Number(el.dataset.pi)]?.items[Number(el.dataset.ii)],section=App.q.section(creator().sectionId)||App.q.sectionOfTeacher();if(!item||!section)return;
-  try{
-   const context=await App.loadTeacherCurriculumContext(false,section.id);if(!context)throw new Error('Selecciona la sección del taller para cargar su currículo.');
-   const catalog={concepts:context.concepts||[],objectives:context.objectives||[],curriculumCriteria:context.criteria||[]},competencies=context.competencies||[];
-   UI.modal({title:'Vínculo curricular de la pregunta',submit:'Guardar vínculo',body:
-    multiSelect('competencyIds','Competencias',competencies,item.curriculum?.competencyIds)+
-    multiSelect('learningObjectiveIds','Objetivos de aprendizaje',catalog.objectives,item.curriculum?.learningObjectiveIds)+
-    multiSelect('conceptIds','Conceptos',catalog.concepts,item.curriculum?.conceptIds)+
-    multiSelect('curriculumCriterionIds','Criterios curriculares',catalog.curriculumCriteria,item.curriculum?.curriculumCriterionIds)+
-    multiSelect('criterionIds','Criterios de la rúbrica del taller',cfg.rubricCriteria||[],item.curriculum?.criterionIds),onSubmit:data=>{
-    item.curriculum={competencyIds:data.competencyIds||[],learningObjectiveIds:data.learningObjectiveIds||[],conceptIds:data.conceptIds||[],curriculumCriterionIds:data.curriculumCriterionIds||[],criterionIds:data.criterionIds||[]};invalidate();return true;
-   }});
-  }catch(error){UI.toast(error.message,'err')}
  });
  App.act('grHelp',async()=>{
   try{

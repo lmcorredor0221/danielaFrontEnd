@@ -1,7 +1,8 @@
 {
   "shared": [
     "js/views/shared/notifications.js",
-    "js/views/shared/guide.js"
+    "js/views/shared/guide.js",
+    "js/views/shared/mastery.js"
   ],
   "roles": {
     "admin": [
@@ -20,9 +21,15 @@
       "js/views/docente/sections.js",
       "js/views/docente/workshops.js",
       "js/views/docente/pedagogy.js",
+      "js/views/docente/workshop-coverage.js",
       "js/views/docente/workshop-grading.js",
       "js/views/docente/creator.js",
       "js/views/docente/weights.js",
+      "js/views/docente/mastery-explanation.js",
+      "js/views/docente/closure-panel.js",
+      "js/views/docente/learning-map.js",
+      "js/views/docente/group-diagnosis.js",
+      "js/views/docente/group-reinforcement.js",
       "js/views/docente/group.js",
       "js/views/docente/gauss.js",
       "js/views/docente/student.js",

@@ -28,6 +28,13 @@ App.invalidateStudentGradeProfile=({tenantId,sectionId}={})=>{
 };
 const COURSE_STATES={READY:'Nota de asignatura disponible',PENDING_GRADES:'Pendiente de calificaciones publicadas',PENDING_CONFIGURATION:'Cortes guardados; pendiente de asignar talleres o completar su distribución',
  INVALID_WEIGHTS:'Los pesos de evaluación requieren revisión docente',NO_GRADED_ITEMS:'Aún no hay actividades calificadas',PARTIAL_COMPONENTS:'Aporte de talleres al período; faltan los demás componentes de evaluación'};
+function closureDetails(c){
+ if(!c||(!c.total&&c.state==='approved'))return '';
+ const status=c.total?`Brechas cerradas · ${e(c.closed)} de ${e(c.total)}`:'Revisión del taller';
+ const floor=['auto','teacher','observe'].includes(c.mode)?' Mínimo '+e(Number(c.target).toLocaleString('es-CO'))+' / 5.':'';
+ const next=c.state==='pending'?' Practica con pistas y demuestra el criterio en un caso nuevo o con tu docente.':'';
+ return `<div class="s"><b>Aprendizaje · ${status}</b><br>${e(c.message)}${floor}${next}</div>`;
+}
 function recoveryDetails(grade){
  const credits=Array.isArray(grade.recoveryCredits)?grade.recoveryCredits:[],policy=grade.recoveryPolicy||{},compensated=new Set(credits.map(row=>row.compensatesId).filter(Boolean));
  if(!credits.length&&!Object.keys(policy).length)return '';
@@ -98,10 +105,11 @@ function officialGrades(resource){
  else content=resource.grades.length?`<div class="list">${resource.grades.map(g=>{
   const score=g.finalScoreExact??g.finalScore;
   const base=g.baseScoreExact??g.baseScore;
-  const sources=[];if((g.recoveryCredits||[]).length)sources.push('créditos de recuperación publicados');if(g.calibration?.adjusted)sources.push(`${Number(g.calibration.activeAdjustmentCount)||0} ajuste(s) de cohorte (+${e(String(g.calibration.activeDeltaExact))} puntos)`);
+  const sources=[];if(g.closure?.state==='applied')sources.push('recuperación por aprendizaje demostrado');
+  if((g.recoveryCredits||[]).length)sources.push('créditos de recuperación publicados');if(g.calibration?.adjusted)sources.push(`${Number(g.calibration.activeAdjustmentCount)||0} ajuste(s) de cohorte (+${e(String(g.calibration.activeDeltaExact))} puntos)`);
   const attribution=sources.length?` · incluye ${sources.join(' y ')}`:'';
   const scoreLabel=base!=null&&String(base)!==String(score)?`<b>Nota efectiva: ${e(String(score))}/5.0</b><br><small class="mut">Nota base publicada: ${e(String(base))}/5.0${attribution||' · conserva los componentes publicados vigentes'}.</small>`:`<b>Nota final: ${score!=null?e(String(score))+'/5.0':'Sin nota numérica'}</b>${g.calibration?.adjusted?`<br><small class="mut">Ajuste de cohorte docente: +${e(String(g.calibration.activeDeltaExact))} puntos.</small>`:''}`;
-  return `<div class="li" data-official-grade="${e(g.id)}"><div class="grow"><div class="t">${e(g.workshopTitle)} · ${e(g.subjectName)}</div><div class="s">${scoreLabel}${g.teacherNote?`<br><small class="mut">Comentario docente: “${e(g.teacherNote)}”</small>`:''}${g.revisionPending?'<br><small class="mut">Corrección pendiente de publicación; se conserva la nota publicada.</small>':''}</div>${recoveryDetails(g)}</div><span class="tag ok">Publicada</span></div>`;
+  return `<div class="li" data-official-grade="${e(g.id)}"><div class="grow"><div class="t">${e(g.workshopTitle)} · ${e(g.subjectName)}</div><div class="s">${g.isGraded===false?'Práctica formativa · sin peso en la nota':scoreLabel}${g.teacherNote?`<br><small class="mut">Comentario docente: “${e(g.teacherNote)}”</small>`:''}${g.revisionPending?'<br><small class="mut">Corrección pendiente de publicación; se conserva la nota publicada.</small>':''}</div>${closureDetails(g.closure)}${recoveryDetails(g)}</div><span class="tag ok">Publicada</span></div>`;
  }).join('')}</div>`:UI.empty('Aún no tienes calificaciones publicadas','file');
  const paging=resource?.gradesPage?.hasMore?`${resource.gradesMoreError?`<div role="alert">${e(resource.gradesMoreError)}</div>`:''}${UI.btn(resource.gradesMoreLoading?'Cargando…':'Cargar más calificaciones','profileGradesMore',{kind:'sec',size:'sm',disabled:resource.gradesMoreLoading})}`:'';
  return `<div data-profile-grades data-state="${e(resource?.gradesStatus||'loading')}">${UI.card('Calificaciones oficiales publicadas',content+paging)}</div>`;
@@ -114,12 +122,12 @@ function remediationPlans(resource){
  if(!plans.length)return UI.card('Planes de refuerzo individuales',UI.empty('Todavía no hay un plan de refuerzo asociado a tus talleres.','book'));
  const paging=resource.plansPage?.hasMore?`${resource.plansError?`<div role="alert">${e(resource.plansError)}</div>`:''}${UI.btn(resource.plansLoading?'Cargando…':'Cargar más planes','profilePlansMore',{kind:'sec',size:'sm',disabled:resource.plansLoading})}`:'';
  return UI.card('Planes de refuerzo individuales',`<div class="list">${plans.map(plan=>{
-  const active=plan.status==='ACTIVE',canTutor=active||plan.status==='AWAITING_APPROVAL'||(plan.status==='WAITING_REVIEW'&&Array.isArray(plan.gaps)&&plan.gaps.length>0),history=Array.isArray(plan.tutorHistory)?plan.tutorHistory:[],learningStates=Array.isArray(plan.learningStates)?plan.learningStates:[];
+  const active=plan.status==='ACTIVE',canTutor=active||plan.status==='AWAITING_APPROVAL'||(plan.status==='WAITING_REVIEW'&&Array.isArray(plan.gaps)&&plan.gaps.length>0),learningStates=Array.isArray(plan.learningStates)?plan.learningStates:[];
   const gaps=(plan.gaps||[]).map(g=>`<li><b>${e((g.competencyIds||[]).map(id=>Q.comp(id)?.name||id).join(', ')||'Brecha confirmada')}</b>${g.reason?` · ${e(g.reason)}`:''}</li>`).join('');
   const learningProgress=learningStates.length?`<div class="card" style="margin-top:8px;padding:10px" data-testid="reinforcement-learning-progress"><b>Avance formativo · no modifica tu nota</b>${learningStates.map(state=>`<div class="s">Objetivo ${e(state.objectiveId)} · ${state.stage==='READY'?'Preparación alcanzada':state.stage==='DIAGNOSE'?'Diagnóstico en curso':'Práctica en curso'} · comprensión formativa ${Math.round(Number(state.comprehensionBps||0)/100)}% · ${Number(state.independentChecks||0)} comprobaciones independientes${state.transferPassed?' · transferencia lograda':''}</div>`).join('')}</div>`:'';
-  const chat=canTutor&&plan.chatOpen?`<div class="card" style="margin-top:10px;padding:12px" data-remediation-chat="${e(plan.id)}"><div class="list" data-testid="remediation-history">${history.length?history.map(message=>`<div class="msg ${message.role==='me'?'me':'ai'}">${message.role==='me'?'<span class="who">Tú</span>':UI.danielaIdentity('tutor','Daniela · Tutor de refuerzo')}${e(message.text)}</div>`).join(''):'<small class="mut">Daniela te guiará con preguntas y pistas sobre estas brechas. El chat no asigna puntos.</small>'}${plan.turnPending?`<div class="msg ai" role="status" aria-live="polite">${UI.danielaIdentity('thinking','Daniela está analizando tu consulta…')}</div>`:''}</div><form data-submit="remTutorTurn" data-testid="remediation-turn-form"><input type="hidden" name="planId" value="${e(plan.id)}"><div class="row" style="gap:8px;margin-top:10px;align-items:flex-end"><textarea name="studentMessage" rows="2" maxlength="4000" required placeholder="Escribe una duda o explica cómo resolverías un ejercicio…" data-testid="remediation-message" style="flex:1"></textarea><button class="btn btn-pri" type="submit" data-testid="remediation-send" ${plan.turnPending?'disabled':''}>${plan.turnPending?'Daniela está pensando…':'Preguntar a Daniela'}</button></div></form></div>`:'';
-  const openChat=canTutor&&!plan.chatOpen?(plan.chatLoading?UI.loading('Consultando la conversación…'):UI.btn(plan.chatError?'Reintentar conversación':'Abrir conversación','profileOpenRemediation',{kind:'sec',size:'sm',data:{planId:plan.id}})+(plan.chatError?`<div role="alert">${e(plan.chatError)}</div>`:'')):'';
-  return `<div class="li" data-remediation-plan="${e(plan.id)}" data-plan-status="${e(plan.status)}"><div class="grow"><div class="row"><div class="t">Refuerzo de ${e(Q.subject(plan.subjectId)?.name||'la asignatura')}</div><span class="tag ${active?'ok':plan.status==='WAITING_REVIEW'?'warn':'info'}">${e(PLAN_STATUS[plan.status]||'Estado pendiente')}</span></div><div class="s">Revisión del taller: ${e(String(plan.sourceRevision))}${gaps?`<ul>${gaps}</ul>`:''}${plan.pendingItems?.length?`<small class="mut">${e(String(plan.pendingItems.length))} ítem(s) esperan revisión docente; no se agregan al refuerzo hasta quedar confirmados.</small>`:''}</div>${learningProgress}${openChat}${chat}</div></div>`;
+  const chat=canTutor&&plan.chatOpen?App.renderPracticeChat(plan,plan.practice):'';
+  const openChat=canTutor&&!plan.chatOpen?(plan.chatLoading?UI.loading('Consultando la conversación…'):UI.btn(plan.chatError?'Reintentar conversación':'Abrir conversación','profileOpenRemediation',{kind:'sec',size:'sm',data:{'plan-id':plan.id}})+(plan.chatError?`<div role="alert">${e(plan.chatError)}</div>`:'')):'';
+  return `<div class="li" data-remediation-plan="${e(plan.id)}" data-plan-status="${e(plan.status)}"><div class="grow"><div class="row"><div class="t">Refuerzo de ${e(plan.practice?.concept||Q.subject(plan.subjectId)?.name||'la asignatura')}</div><span class="tag ${active?'ok':plan.status==='WAITING_REVIEW'?'warn':'info'}">${e(PLAN_STATUS[plan.status]||'Estado pendiente')}</span></div><div class="s">Revisión del taller: ${e(String(plan.sourceRevision))}${gaps?`<ul>${gaps}</ul>`:''}${plan.pendingItems?.length?`<small class="mut">${e(String(plan.pendingItems.length))} ítem(s) esperan revisión docente; no se agregan al refuerzo hasta quedar confirmados.</small>`:''}</div>${learningProgress}${openChat} ${!plan.chatOpen&&plan.remediationWorkshop?.publishedAssignmentId?UI.btn('Abrir taller de refuerzo','estOpenWs',{kind:'sec',size:'sm',data:{aid:plan.remediationWorkshop.publishedAssignmentId}}):''}${chat}</div></div>`;
  }).join('')}</div>${paging}`);
 }
 function courseGrades(resource,sections){
@@ -136,6 +144,13 @@ function courseGrades(resource,sections){
  }).join('')}</div>`);
 }
 
+App.renderPracticeChat=(plan,practice)=>{
+ const history=Array.isArray(plan.tutorHistory)?plan.tutorHistory:[];
+ const introduction=practice?`<div class="card" lang="${e(practice.language)}" style="margin-top:14px;padding:16px">
+  <p>${e(practice.scenario)}</p><strong>${e(practice.opening)}</strong>
+  ${practice.workshopAssignmentId?`<div style="margin-top:12px">${UI.btn('Abrir taller de refuerzo','estOpenWs',{kind:'sec',size:'sm',data:{aid:practice.workshopAssignmentId}})}</div>`:''}</div>`:'';
+ return introduction+`<div class="card" style="margin-top:10px;padding:12px" data-remediation-chat="${e(plan.id)}"><div class="list" data-testid="remediation-history">${history.length?history.map(message=>`<div class="msg ${message.role==='me'?'me':'ai'}">${message.role==='me'?'<span class="who">Tú</span>':UI.danielaIdentity('tutor','Daniela · Tutor de refuerzo')}${e(message.text)}</div>`).join(''):'<small class="mut">Daniela te guiará con preguntas y pistas sobre estas brechas. El chat no asigna puntos.</small>'}${plan.turnPending?`<div class="msg ai" role="status" aria-live="polite">${UI.danielaIdentity('thinking','Daniela está analizando tu consulta…')}</div>`:''}</div><form data-submit="remTutorTurn" data-testid="remediation-turn-form"><input type="hidden" name="planId" value="${e(plan.id)}"><div class="row" style="gap:8px;margin-top:10px;align-items:flex-end"><textarea name="studentMessage" rows="2" maxlength="4000" required placeholder="Escribe una duda o explica cómo resolverías un ejercicio…" data-testid="remediation-message" style="flex:1"></textarea><button class="btn btn-pri" type="submit" data-testid="remediation-send" ${plan.turnPending?'disabled':''}>${plan.turnPending?'Daniela está pensando…':'Preguntar a Daniela'}</button></div></form></div>`;
+};
 App.reg('estudiante','profile',{
  label:'nav.profile',
  icon:'chart',
@@ -223,7 +238,8 @@ App.act('profileOpenRemediation',async el=>{
  finally{plan.chatLoading=false;refreshProfile(key)}
 });
 App.act('remTutorTurn',async(data,form)=>{
- const resource=resources.get(profileKey()),plan=(resource?.remediationPlans||[]).find(item=>item.id===data.planId);
+ const practice=App.currentAssignedPractice?.();
+ const resource=resources.get(profileKey()),plan=practice?.id===data.planId?practice:(resource?.remediationPlans||[]).find(item=>item.id===data.planId);
  const message=String(data.studentMessage||'').trim();
  if(!plan||!(['ACTIVE','AWAITING_APPROVAL'].includes(plan.status)||(plan.status==='WAITING_REVIEW'&&Array.isArray(plan.gaps)&&plan.gaps.length>0))){UI.toast('Este plan no tiene una brecha confirmada disponible para conversar con el tutor.','err');return}
  if(!message){UI.toast('Escribe una duda o respuesta para Daniela.','err');return}
@@ -231,9 +247,12 @@ App.act('remTutorTurn',async(data,form)=>{
  plan.turnPending=true;form?.reset?.();refreshProfile(profileKey());
  try{
   const requestId=plan.turnRequestId||(plan.turnRequestId=U.uid('rem_turn'));
-  const result=await App.api.post('/api/v1/remediation/plans/'+encodeURIComponent(plan.id)+'/tutor/turn',{studentMessage:message,requestId});
+  const result=await App.api.post('/api/v1/remediation/plans/'+encodeURIComponent(plan.id)+'/tutor/turn',{studentMessage:message,requestId,sourceItemId:plan.practice?.sourceItemId||plan.sourceItemId},{timeoutProfile:'aiInteractive'});
   if(!result?.success||!Array.isArray(result.history))throw new Error('La respuesta del tutor no quedó confirmada.');
   plan.tutorHistory=result.history;
+  if(practice===plan){
+   for(const other of resource?.remediationPlans||[])if(other.id===plan.id)other.tutorHistory=result.history;
+  }
   if(result.learningState){const states=Array.isArray(plan.learningStates)?plan.learningStates:[];const index=states.findIndex(state=>state.objectiveId===result.learningState.objectiveId);if(index<0)states.push(result.learningState);else states[index]=result.learningState;plan.learningStates=states}
   plan.turnRequestId=null;
  }catch(error){if(form?.elements?.studentMessage)form.elements.studentMessage.value=message;UI.toast(error.message||'No fue posible enviar el mensaje al tutor de refuerzo.','err')}

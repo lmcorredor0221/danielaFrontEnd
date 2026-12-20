@@ -36,12 +36,17 @@ App.reg('docente','student',{label:'nav.group',icon:'user',smoke:['s1'],async mo
  const profile=data.insight?.profile||null,competencies=profile?.competencies||[];
  const completed=assignments.filter(item=>item.sessionStatus==='COMPLETED').length,graded=assignments.filter(item=>item.publishedGrade!=null);
  const avg=graded.length?graded.reduce((sum,item)=>sum+Number(item.publishedGrade),0)/graded.length:null;
+ const byAssignment=new Map(data.assignments.map(row=>[row.id,row]));
  const rows=assignments.map(item=>{
+  const source=byAssignment.get(item.assignmentId);
+  const version=item.publishedVersion??source?.publishedVersion;
+  const graded=item.isGraded??source?.isGraded;
+  const metadata=[version?'v'+version:'',graded==null?'':graded?'Calificable':'Formativo'].filter(Boolean).join(' · ');
   const status=statusLabel[item.sessionStatus]||[String(item.sessionStatus||'Sin iniciar'),'gr'];
   const result=item.publishedGrade==null?'<span class="mut">Sin nota oficial publicada</span>':`<b>${Number(item.publishedGrade).toFixed(2)} / 5</b>`;
   const progress=item.totalItems?`${item.resolvedItems}/${item.totalItems} preguntas resueltas`:'Progreso detallado no disponible para esta versión';
   const evaluation=item.evaluationStatus?` · ${e(item.evaluationStatus==='PUBLISHED'?'Nota publicada':item.evaluationStatus==='PENDING'?'Pendiente de revisión':item.evaluationStatus)}`:'';
-  return `<tr><td><b>${e(item.title)}</b><br><small class="mut">v${e(item.publishedVersion||'—')} · ${e(item.isGraded?'Calificable':'Formativo')}</small></td><td>${UI.tag(e(status[0]),status[1])}<br><small class="mut">${e(progress)}</small></td><td>${result}${evaluation?`<br><small class="mut">${evaluation}</small>`:''}</td><td>${item.totalAttempts} respuestas · ${item.totalHints} ayudas</td><td>${item.evaluationId?UI.btn('Ver evaluación','stReview',{size:'sm',kind:'sec',data:{id:item.evaluationId}}):'—'}</td></tr>`;
+  return `<tr><td><b>${e(item.title)}</b><br><small class="mut">${e(metadata)}</small></td><td>${UI.tag(e(status[0]),status[1])}<br><small class="mut">${e(progress)}</small></td><td>${result}${evaluation?`<br><small class="mut">${evaluation}</small>`:''}</td><td>${item.totalAttempts} respuestas · ${item.totalHints} ayudas</td><td>${item.evaluationId?UI.btn('Ver evaluación','stReview',{size:'sm',kind:'sec',data:{id:item.evaluationId}}):'—'}</td></tr>`;
  }).join('');
  const competenceBody=data.insight?.error?UI.callout(e(data.insight.error.message),'warn'):competencies.length?`<div class="list">${competencies.map(item=>{
   const level=item.currentLevel??item.level,evCount=Number(item.independentEvidenceCount||0)+Number(item.assistedEvidenceCount||0);
