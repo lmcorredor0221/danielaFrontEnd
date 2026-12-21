@@ -98,6 +98,22 @@ App.loadStudentProfile=async(force=false)=>{
  refreshProfile(key);
 };
 
+function publishedFeedback(resource){
+ let content;
+ if(!resource||resource.gradesStatus==='loading')content=UI.loading('Consultando comentarios de las notas…');
+ else if(resource.gradesStatus==='error')content='<p>No se pudieron consultar los comentarios. Reintenta en «Calificaciones oficiales publicadas».</p>';
+ else if(resource.gradesStatus==='success'){
+  const feedback=resource.grades.filter(grade=>grade.teacherNote?.trim());
+  content=feedback.length?feedback.map(grade=>`<p><b>${e(grade.workshopTitle)}</b><br>${e(grade.teacherNote)}</p>`).join('')
+   :'<p>Las notas cargadas no incluyen comentarios.</p>';
+  if(resource.gradesMoreLoading)content+=UI.loading('Consultando más notas…');
+  else if(resource.gradesMoreError)content+='<p>No se pudieron cargar más notas. Vuelve a pulsar «Cargar más calificaciones».</p>';
+  else if(resource.gradesPage?.hasMore)content+='<p>Quedan notas por consultar. Usa «Cargar más calificaciones» para ver si tienen comentarios.</p>';
+ }else return '';
+ return `<section data-testid="profile-published-feedback"><h3>Comentarios de notas publicadas</h3>
+  <p class="mut">El desglose de evidencias no está disponible.</p>${content}</section>`;
+}
+
 function officialGrades(resource){
  let content;
  if(!resource||resource.gradesStatus==='loading')content=UI.loading('Cargando calificaciones publicadas…');
@@ -205,7 +221,7 @@ App.reg('estudiante','profile',{
      <small class="mut">${e(w?.title||'Taller')} · ${e(ev.activity)} · ${e(ev.help)}</small>
      <div style="margin:4px 0">“${e(ev.response)}”</div>
      ${rv.status==='ok'?`<small style="color:var(--ok)">✔ Confirmado por tu docente${rv.note?': “'+e(rv.note)+'”':''}</small>`:rv.status==='mod'?`<small style="color:var(--info)">👩‍🏫 Docente ajustó el nivel${rv.note?': “'+e(rv.note)+'”':''}</small>`:rv.status==='more'?`<small style="color:var(--warn)">👩‍🏫 Tu docente pide un ejercicio adicional${rv.note?': “'+e(rv.note)+'”':''}</small>`:`<small class="mut">Propuesta IA pendiente${ai.conf!=null?' · '+e(String(ai.conf))+'% conf.':''}${ai.suggestedScore!=null?' · sugerido '+e(String(ai.suggestedScore))+'/5.0':' · sin propuesta numérica'} · en espera de revisión docente</small>`}
-    </div>`}).join('')}</div>`:UI.empty('Completa una tutoría para ver tus evidencias aquí','file'))}
+    </div>`}).join('')}</div>`:selected?publishedFeedback(resource):'')}
   </div>`);
 }});
 App.act('profSub',el=>{App.ui.f.psub=el.value;App.refresh()});

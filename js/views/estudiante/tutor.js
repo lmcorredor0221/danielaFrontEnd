@@ -55,7 +55,12 @@ async function loadTutorHistory(subId,tutorId,conversationId){
  App.store.server.set(key,{...result,scope,tutors:previous.tutors||[]});
  const ses=ensureSubjectSession(subId,result.tutor?.id||tutorId,result.conversationId);
  if(ses){
-  ses.log=(result.messages||[]).map(m=>({r:m.role==='student'?'student':'ai',t:m.content,ts:Number(m.created_at)}));
+  // Only use the citations authorized for this reply. The course library is not a citation.
+  ses.log=(result.messages||[]).map(m=>({
+   r:m.role==='student'?'student':'ai',t:m.content,ts:Number(m.created_at),
+   sources:m.role==='assistant'&&Array.isArray(m.referencedSources)
+    ?m.referencedSources.filter(title=>typeof title==='string'&&title.trim()):[]
+  }));
   const pending=scope?.canInteract?await App.api.get('/api/v1/tutor/subjects/'+encodeURIComponent(subId)+'/turns'+(scope.offeringId?'?offeringId='+encodeURIComponent(scope.offeringId):'')):{turns:[]};
   for(const turn of pending.turns||[]){
    if(!ses.log.some(m=>m.r==='student'&&m.t===turn.studentMessage))ses.log.push({r:'student',t:turn.studentMessage,ts:Number(turn.updatedAt),requestId:turn.requestId});
