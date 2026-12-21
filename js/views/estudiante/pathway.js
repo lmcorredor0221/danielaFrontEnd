@@ -88,6 +88,11 @@ App.reg('estudiante','pathway',{
   if(cacheStatus.status==='loading')return UI.page('Mi ruta de aprendizaje adaptativa',academic.label(selected),`${academic.selector()}${UI.loading('Cargando la ruta de esta edición…')}`);
   if(cacheStatus.status==='error')return UI.page('Mi ruta de aprendizaje adaptativa',academic.label(selected),`${academic.selector()}${UI.callout('No fue posible cargar la ruta de esta edición: '+(cacheStatus.error?.message||'Error desconocido'),'err','alert')}${UI.btn('Reintentar','pathwayRetry',{kind:'sec',size:'sm'})}`);
   const nodes=cacheStatus.data?.nodes||[];
+  if(!nodes.length)return UI.page('Mi ruta de aprendizaje adaptativa',academic.label(selected),
+   `${academic.selector()}<section class="card" data-testid="pathway-empty"><h2>Aún no tienes una ruta para esta edición</h2>
+    <p>Puede haber talleres disponibles aunque la ruta esté vacía. Consulta las actividades y sus fechas en Mis materias.</p>
+    <a class="btn pri" href="#/estudiante/subjects" data-go="estudiante/subjects">Ver mis talleres</a>
+    ${UI.btn('Actualizar ruta','pathwayRetry',{kind:'sec'})}</section>`);
   const selId=App.ui.f.pwNode||(nodes.find(n=>n.status==='RECOMMENDED')||nodes.find(n=>n.status==='AVAILABLE')||nodes[0]||{}).assignmentId;
   const sel=nodes.find(n=>n.assignmentId===selId)||nodes[0]||null;
 
@@ -146,7 +151,7 @@ App.reg('estudiante','pathway',{
      <span class="tag gr">🔒 Bloqueado</span>
     </div>
     ${kpis}
-    ${UI.card('Mapa interactivo de progreso (MEJ-03 · LearningPathwayEngine)',renderSvgMap(nodes,selId))}
+    ${UI.card('Mapa interactivo de progreso',renderSvgMap(nodes,selId))}
     <div class="split" style="margin-top:16px">${detailCard}${listCard}</div>`);
 }});
 

@@ -104,7 +104,7 @@ App.reg('estudiante','tutor',{label:'Tutor de asignatura',icon:'chat',nav:1,orde
  if(enrollmentCache.status==='error')return UI.page('Tutor de asignatura','',UI.empty(e(enrollmentCache.error?.message||'No fue posible cargar tus asignaturas.')),UI.btn('Volver','estBack',{kind:'sec',size:'sm'}));
  const context=subjectContext(subjectId),subj=context?.subject,cache=subjectCache(subjectId),scope=context?.scope||scopeFor(subjectId),readOnly=scope?.canInteract===false;
  if(!subj)return UI.page('Tutor de asignatura','',UI.empty(cache.status==='error'?(cache.error?.message||'Materia no disponible'):'Cargando asignatura y conversación…'),UI.btn('Volver','estBack',{kind:'sec',size:'sm'}));
- const picker=()=>UI.field('Elige el tutor de esta edición',UI.sel('tutorProfile',(context.tutors||[]).map(x=>[x.id,x.assignedPractice?x.name.replace(/ · [0-9a-f]{5}$/,''):x.name]),context.tutor?.id,{chg:'estTutorSelect',id:'est-tutor-select'}));
+ const picker=()=>UI.field('Elige el tutor de esta edición',UI.sel('tutorProfile',(context.tutors||[]).map(x=>[x.id,x.assignedPractice?x.name.replace(/ · [0-9a-f]{5}$/,''):x.name]),context.tutor?.id,{chg:'estTutorSelect',id:'est-tutor-select'}),'','est-tutor-select');
  if(!readOnly&&context.practice){
   const plan=context.practice;
   return UI.page('Tutor de refuerzo · '+e(plan.concept),academicLabel(scope),picker()+App.renderPracticeChat(plan,plan),
@@ -168,7 +168,7 @@ App.reg('estudiante','tutor',{label:'Tutor de asignatura',icon:'chat',nav:1,orde
   `Tutor Socrático · ${e(subj.name)}`,
   `${academicLabel(scope)} · ${readOnly?'historial de solo lectura':'Espacio de consulta con Daniela.'}`,
   `<div class="card" style="border:1px solid var(--brand-100);background:linear-gradient(135deg,rgba(99,102,241,0.04),#fff);margin-bottom:14px">
-    ${readOnly?`<div class="callout info" data-testid="tutor-readonly">Edición histórica: puedes consultar la conversación existente. No se aceptan mensajes nuevos.</div>`:`<div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px"><div style="min-width:240px;flex:1">${UI.field('Elige el tutor de esta edición',UI.sel('tutorProfile',(context.tutors||[]).map(x=>[x.id,x.assignedPractice?x.name.replace(/ · [0-9a-f]{5}$/,''):x.name]),context.tutor?.id,{chg:'estTutorSelect',id:'est-tutor-select'}))}</div>${UI.btn('Nueva conversación','estTutorNew',{kind:'sec',size:'sm',data:{'sub-id':subj.id}})}</div>`}
+    ${readOnly?`<div class="callout info" data-testid="tutor-readonly">Edición histórica: puedes consultar la conversación existente. No se aceptan mensajes nuevos.</div>`:`<div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px"><div style="min-width:240px;flex:1">${UI.field('Elige el tutor de esta edición',UI.sel('tutorProfile',(context.tutors||[]).map(x=>[x.id,x.assignedPractice?x.name.replace(/ · [0-9a-f]{5}$/,''):x.name]),context.tutor?.id,{chg:'estTutorSelect',id:'est-tutor-select'}),'','est-tutor-select')}</div>${UI.btn('Nueva conversación','estTutorNew',{kind:'sec',size:'sm',data:{'sub-id':subj.id}})}</div>`}
     <div class="row" style="align-items:center;gap:10px;flex-wrap:wrap">
      <div class="grow">
       <div class="row" style="align-items:center;gap:8px">

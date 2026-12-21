@@ -53,7 +53,7 @@ const ROLE_STEPS={
  estudiante:[
   {k:'subjects',l:'1. Mis materias y talleres'},
   {k:'pathway',l:'2. Mi ruta adaptativa'},
-  {k:'workshop',l:'3. Conversar con el tutor',go:'estudiante/workshop/a10'},
+  {k:'tutor',l:'3. Tutor de asignatura'},
   {k:'profile',l:'4. Mi progreso por competencia'},
   {k:'notifs',l:'5. Retroalimentación y avisos'}
  ]
@@ -262,7 +262,10 @@ function nextSuggestion(role,key){
  if(role==='estudiante'){
   const studentId=App.me('estudiante')?.id;
   const paused=s.sessions.find(x=>x.studentId===studentId&&x.status!=='Completada');
-  if(key!=='workshop'&&paused)return {label:'Retomar tu sesión en curso de «Analítica en Excel»',go:'estudiante/workshop/'+paused.assignmentId};
+  if(key!=='workshop'&&paused?.assignmentId){
+   const title=q.ws(q.asg(paused.assignmentId)?.workshopId)?.title;
+   return {label:title?`Retomar «${title}»`:'Retomar mi taller',go:'estudiante/workshop/'+paused.assignmentId};
+  }
   if(key==='workshop')return paused?{label:'Continuar con la pregunta activa',go:`estudiante/workshop/${paused.assignmentId}`}:{label:'Ver mi perfil de progreso por competencia',go:'estudiante/profile'};
   return {label:'Revisar mis materias y talleres disponibles',go:'estudiante/subjects'};
  }
@@ -626,7 +629,7 @@ function pageBanner(){
    <span class="tag info">🧭 Guía ${e(roleLabel)}</span>
    <span class="mut" style="font-size:12px"><b>${e(info.title)}:</b> ${e(info.what)}</span>
    <span class="sp"></span>
-   ${sug?`<a class="ctx-next" data-go="${e(sug.go)}">Siguiente sugerido: <b>${e(sug.label)}</b> →</a>`:''}
+   ${sug?`<a class="ctx-next" href="#/${e(sug.go)}" data-go="${e(sug.go)}">Siguiente sugerido: <b>${e(sug.label)}</b> →</a>`:''}
    <button type="button" class="btn ghost sm" data-act="toggleBanner">${UI.i('info',14)}<span>Ver detalles de ayuda</span></button>
   </div>`;
  }
@@ -637,7 +640,7 @@ function pageBanner(){
    <div class="ctx-steps" role="group" aria-label="Pasos del recorrido" tabindex="0">${steps.map(st=>{
     const on=st.k===key;
     const target=st.go||`${role}/${st.k}`;
-    return `<a class="ctx-step ${on?'on':''}" data-go="${e(target)}">${e(st.l)}</a>`;
+    return `<a class="ctx-step ${on?'on':''}" href="#/${e(target)}" data-go="${e(target)}">${e(st.l)}</a>`;
    }).join('<span class="ctx-arr">›</span>')}</div>
    <span class="sp"></span>
    <button type="button" class="btn ghost sm" data-act="toggleBanner" title="Compactar guía">Ocultar</button>
@@ -647,7 +650,7 @@ function pageBanner(){
    <div><b>🎯 ¿Para qué sirve y cuándo usarla?</b><p>${e(info.why)} <i>(${e(info.when)})</i></p></div>
    <div class="ctx-actbox">
     <b>⚡ Siguiente paso recomendado para ti</b>
-    ${sug?`<p>Según el estado actual de tus datos:</p><a class="btn sm" data-go="${e(sug.go)}">${UI.i('chev',14)}<span>${e(sug.label)}</span></a>`:`<p>${e(info.effect)}</p>`}
+    ${sug?`<p>Según el estado actual de tus datos:</p><a class="btn sm" href="#/${e(sug.go)}" data-go="${e(sug.go)}">${UI.i('chev',14)}<span>${e(sug.label)}</span></a>`:`<p>${e(info.effect)}</p>`}
    </div>
   </div>
  </div>`;
@@ -701,7 +704,7 @@ const ONBOARDING={
   tour:[
    {sel:'#side',go:'estudiante/subjects',title:'1/4 · Navegación clara y enfocada en tu aprendizaje',what:'Tu menú contiene únicamente lo que necesitas: Mis materias, Mi progreso por competencia, Notificaciones y Guía.',why:'Elimina distracciones para que te concentres en tus talleres y tu evolución.',when:'En escritorio lo ves a la izquierda; en móvil se convierte en una cómoda barra inferior.',effect:'Haz clic en cualquier opción para cambiar de vista al instante.'},
    {sel:'#view .card',go:'estudiante/subjects',title:'2/4 · Tarjetas de materias y talleres asignados',what:'Muestra cada materia con tu grupo, horario, salón, docente responsable y los talleres publicados.',why:'Sabes de un vistazo qué talleres son formativos (práctica libre) y cuáles tienen peso calificable y fecha de vencimiento.',when:'Al elegir qué actividad iniciar o continuar hoy.',effect:'Pulsa «Continuar» o «Iniciar» para entrar a la conversación con el tutor.'},
-   {sel:'#view .card',go:'estudiante/workshop/a10',title:'3/4 · Sesión conversacional con pistas y ayuda docente',what:'Aquí conversas con el tutor a través de las fases del taller, pides pistas graduales (`💡 Pista`) o solicitas revisión a tu profesor (`👩‍🏫`).',why:'El tutor nunca te regala la respuesta directa: te ayuda a descubrir el paso clave por ti mismo.',when:'Durante el desarrollo de un taller.',effect:'Cada logro queda registrado en vivo en el panel derecho «Evidencias registradas en esta sesión».'},
+   {sel:'#view .card',go:'estudiante/tutor',title:'3/4 · Tutor de asignatura',what:'Elige la materia para consultar los tutores que haya habilitado tu docente.',why:'Puedes pedir orientación sobre un concepto sin resolver un taller por ti.',when:'Cuando necesites practicar o aclarar una duda.',effect:'Para pedir una pista sobre una pregunta concreta, vuelve al taller desde Mis materias.'},
    {sel:'#view .card',go:'estudiante/profile',title:'4/4 · Tu perfil de progreso por competencia',what:'Muestra tu nivel actual (En desarrollo, Con apoyo, Independiente) respaldado por tus evidencias y la revisión de tu docente.',why:'Te da claridad total sobre qué temas dominas y qué te recomienda reforzar tu profesor.',when:'Al terminar un taller o recibir una notificación de nueva retroalimentación.',effect:'¡Listo! Pasa el cursor o toca cualquier botón para ver siempre su explicación detallada.'}
   ]
  }
@@ -798,8 +801,7 @@ function renderTour(){
 
  // Posicionar tarjeta del tour dentro de los límites de #stage (móvil, tableta o escritorio)
  const cardW=Math.min(360,sb.width-20);
- let cardTop=stTop+stH+12;
- if(cardTop+250>sb.bottom)cardTop=Math.max(sb.top+10,stTop-250);
+ const cardTop=stTop+stH+12;
  let cardLeft=Math.min(Math.max(sb.left+10,stLeft),Math.max(sb.left+10,sb.right-cardW-10));
 
  box.innerHTML=U.html`
@@ -824,6 +826,13 @@ function renderTour(){
     <button type="button" class="btn sm" data-act="tourNext">${tr.idx+1<steps.length?'Siguiente ('+(tr.idx+1)+'/'+steps.length+') →':'¡Finalizar!'}</button>
    </div>
   </div>`;
+ const card=box.querySelector('.tour-card');
+ if(card){
+  const height=card.getBoundingClientRect().height;
+  const belowFits=cardTop+height<=sb.bottom-10;
+  const preferred=belowFits?cardTop:stTop-height-12;
+  card.style.top=Math.max(sb.top+10,Math.min(preferred,sb.bottom-height-10))+'px';
+ }
 }
 
 /* 9. Controlador del Popover Flotante de Tooltips 4D (#tt4d) */
