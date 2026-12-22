@@ -254,7 +254,10 @@ App.act('estTutorRecover',async el=>{
    UI.toast('Se recuperó la respuesta guardada; no se volvió a consultar al proveedor.','ok');
   }else if(state.status==='PENDING')UI.toast('Daniela sigue procesando esa solicitud. No la reenvíes todavía.','info');
   else UI.toast('El proveedor pudo haber recibido la consulta, pero no hay respuesta confirmada. No se reenvió para evitar un cargo duplicado.','warn');
- }catch(err){UI.toast(err.message||'No se pudo consultar el estado de la solicitud.','err')}
+ }catch(err){
+  if(err.code==='TURN_NOT_FOUND')UI.toast('No se encontró esa solicitud de tutoría. No se reenvió tu pregunta.','warn');
+  else UI.toast(err.code==='NETWORK_ERROR'?'Comprueba tu conexión y vuelve a consultar el estado.':err.message||'No se pudo consultar el estado de la solicitud.','err');
+ }
 });
 
 App.act('estTutorSend',el=>{
@@ -354,7 +357,7 @@ App.act('estTutorSend',el=>{
   })
   .catch(err=>{
    App.ui.typing=null;
-   const errorMsg=err.message||'IA no disponible: en este momento no es posible procesar tu consulta con el tutor de asignatura.';
+   const errorMsg=err.code==='NETWORK_ERROR'?'Se perdió la conexión. Cuando vuelva, consulta el estado antes de enviar otra vez.':err.message||'IA no disponible: en este momento no es posible procesar tu consulta con el tutor de asignatura.';
     if(!ses.log.some(m=>m.r==='sys'&&m.requestId===requestId))ses.log.push({r:'sys',t:errorMsg,ts:Date.now(),requestId,recovery:true});
    UI.toast(errorMsg,'err');
    App.store.save();
