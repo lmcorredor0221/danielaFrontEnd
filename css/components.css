@@ -190,7 +190,7 @@ body.help-mode .hbadge{opacity:1;color:var(--brand-600);font-weight:700}
 .onb-ic{width:36px;height:36px;border-radius:10px;background:var(--brand-50);color:var(--brand-600);display:grid;place-items:center;margin-bottom:8px}
 #tour-layer:empty{display:none}
 .tour-spot{position:fixed;z-index:240;border-radius:12px;box-shadow:0 0 0 9999px rgba(16,24,40,.58),0 0 0 3px var(--brand);pointer-events:none;transition:all .22s ease}
-.tour-card{position:fixed;z-index:250;background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px 18px;box-shadow:var(--sh-lg);max-width:calc(100vw - 24px)}
+.tour-card{position:fixed;max-height:calc(100dvh - 20px);overflow:auto;overscroll-behavior:contain;z-index:250;background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px 18px;box-shadow:var(--sh-lg);max-width:calc(100vw - 24px)}
 .tour-hd{display:flex;align-items:center;gap:8px;margin-bottom:8px}
 .tour-card h4{margin:0 0 8px;font-size:15px}
 .tt4d-list{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--ink-2);background:var(--bg);padding:10px 12px;border-radius:8px;border:1px solid var(--line)}
@@ -349,6 +349,8 @@ body.help-mode .hbadge{opacity:1;color:var(--brand-600);font-weight:700}
 .subject-tutor-chat .msg{white-space:normal;max-width:min(88%,72ch);padding:10px 13px;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
 .subject-tutor-chat .msg.me{color:var(--ink);align-self:flex-end}
 .subject-tutor-chat .msg.ai{align-self:flex-start}
+.subject-tutor-chat .msg .who{opacity:1}
+.subject-tutor-chat .msg.me small.mut{color:var(--ink-2)}
 .subject-tutor-chat .msg.system{max-width:100%;align-self:stretch}
 .subject-tutor-chat .subject-tutor-message-body{white-space:pre-wrap;overflow-wrap:anywhere}
 .subject-tutor-chat textarea:disabled{opacity:.78;cursor:progress}
@@ -357,7 +359,7 @@ body.help-mode .hbadge{opacity:1;color:var(--brand-600);font-weight:700}
 .workshop-chat .workshop-message{padding:7px 10px}
 .workshop-message-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:3px;line-height:1.25}
 .workshop-message-head strong{font-size:12px;font-weight:700}
-.workshop-message-head>span{font-size:11px;opacity:.78;text-align:right}
+.workshop-message-head>span{font-size:11px;opacity:1;text-align:right}
 .daniela-identity{display:inline-flex;align-items:center;gap:7px;min-width:0;vertical-align:middle;line-height:1.25}
 .daniela-identity>span{min-width:0}
 .daniela-identity img{display:block}

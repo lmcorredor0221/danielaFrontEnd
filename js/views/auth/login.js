@@ -58,7 +58,7 @@ App.prepareLoginContext=async(tenantOverride)=>{
 };
 
 function accessMethods(context){return new Set(Array.isArray(context?.methods)?context.methods:[])}
-function contextCard(context){return `<div class="callout info" role="status"><div><b>${e(context.name)}</b><br><small>Acceso disponible según la configuración vigente de esta institución.</small></div><button type="button" class="btn sec sm" data-act="loginChangeInstitution">Cambiar institución</button></div>`}
+function contextCard(context,busy){return `<div class="callout info" role="status"><div><b>${e(context.name)}</b><br><small>Acceso disponible según la configuración vigente de esta institución.</small></div><button type="button" class="btn sec sm" data-act="loginChangeInstitution" ${busy?'disabled':''}>Cambiar institución</button></div>`}
 
 function emailFirstView(L,current){
  const hint=String(App.ui.authLanding?.tenant||'').trim();
@@ -103,7 +103,7 @@ App.loginView=()=>{
  }else if(!ctx){
   accessHtml=`<form data-submit="loginTenant" class="stack"><label class="field"><span>Institución</span><input type="text" name="tenant" data-in="loginTenantChanged" autocomplete="organization" required value="${e(L.tenantRef||selectedLoginTenant())}" placeholder="Código o enlace de la institución"></label><button type="submit" class="btn pri lg" ${busy||L.contextLoading?'disabled':''}>${L.contextLoading?'Consultando…':'Continuar'}</button><button type="button" class="btn sec sm" data-act="loginUseEmail">Volver al acceso por correo</button></form>`;
  }else{
-  accessHtml=contextCard(ctx);
+  accessHtml=contextCard(ctx,busy);
   if(L.invitationComplete)accessHtml+=`<div class="callout info" role="status">Contraseña configurada. Ya puedes iniciar sesión con tu correo institucional y la nueva contraseña.</div>`;
   if(L.invitationError)accessHtml+=`<div class="callout err" role="alert"><b>No se pudo completar la invitación.</b><br>${e(L.invitationError)}<div class="row" style="margin-top:10px"><button type="button" class="btn sec sm" data-act="loginInvitationReset">Volver al inicio de sesión</button></div></div>`;
   if(busy){accessHtml+=`<div class="callout" role="status" aria-live="polite"><div><b>${e(L.prov||'Iniciando sesión…')}</b>${STEPS.map((x,i)=>`<div style="opacity:${i<=L.step?1:.35}">${i<L.step?'✓':i===L.step?'⏳':'·'} ${x}</div>`).join('')}</div></div>`}
@@ -119,9 +119,9 @@ App.loginView=()=>{
    if(methods.has('ADMIN_HANDOFF')&&!landing?.purpose){
     if(landing?.invitationId){
      accessHtml+=L.redeemUncertain
-      ?`<section class="callout warn" role="status"><div><b>Estamos verificando el resultado</b><br>No repetiremos el código porque el servidor pudo haberlo consumido.<div class="row" style="margin-top:12px"><button type="button" class="btn pri" data-act="pilotGrantCheck">Verificar si el acceso quedó activo</button><button type="button" class="btn sec" data-act="pilotGrantCancel">Cancelar</button></div></div></section>`
+      ?`<section class="callout warn" role="status"><div><b>No se pudo confirmar la respuesta</b><br>No repetiremos el código porque el servidor pudo haberlo consumido.<div class="row" style="margin-top:12px"><button type="button" class="btn pri" data-act="pilotGrantCheck">Verificar si el acceso quedó activo</button><button type="button" class="btn sec" data-act="pilotGrantCancel">Cancelar</button></div></div></section>`
       :L.redeemRejected
-       ?`<section class="callout warn" role="status"><div><b>El acceso no fue confirmado</b><br>Solicita al administrador institucional que emita una nueva concesión y abre el nuevo enlace. El código manual no verifica tu correo.<div class="row" style="margin-top:12px"><button type="button" class="btn sec" data-act="loginContextRetry">Actualizar contexto</button><button type="button" class="btn sec" data-act="pilotGrantCancel">Cancelar</button></div></div></section>`
+       ?`<section class="callout warn" role="alert"><div><b>El acceso no fue confirmado</b><br>Solicita al administrador institucional que emita una nueva concesión y abre el nuevo enlace. El código manual no verifica tu correo.<div class="row" style="margin-top:12px"><button type="button" class="btn sec" data-act="loginContextRetry">Actualizar contexto</button><button type="button" class="btn sec" data-act="pilotGrantCancel">Cancelar</button></div></div></section>`
        :`<form data-submit="pilotGrantRedeem" class="stack" autocomplete="off"><p class="mut">Acceso temporal entregado por el administrador institucional. No se envía correo y este código no verifica la propiedad del buzón.</p><label class="field"><span>Correo registrado</span><input type="email" name="email" autocomplete="email" required></label><label class="field"><span>Código de acceso de un solo uso</span><input type="password" name="token" autocomplete="off" inputmode="text" minlength="43" maxlength="128" required></label><button type="submit" class="btn pri lg">Validar y entrar</button></form>`;
     }else accessHtml+=`<div class="callout info" role="status">El acceso temporal requiere abrir el enlace que incluye el identificador de la concesión, junto con el código entregado por el administrador.</div>`;
    }
@@ -189,7 +189,7 @@ App.act('loginTenant',async data=>{
 App.act('loginTenantChanged',el=>{const L=App.ui.login;const next=String(el.value||'').trim();if(next!==L.tenantRef){L.tenantRef=next;L.accessContext=null;L.error=''}});
 App.act('loginManualMode',()=>{const L=App.ui.login;L.manualMode=true;L.error='';L.emailError='';L.accessContext=null;L.tenantRef=App.ui.authLanding?.tenant||L.tenantRef||App.config?.tenantSlug||App.config?.tenantId||'';App.refresh()});
 App.act('loginUseEmail',()=>{const L=App.ui.login;L.manualMode=false;L.accessContext=null;L.error='';L.emailError='';L.emailStage='EMAIL';L.emailFlowId='';L.emailContextId='';L.emailMemberships=[];App.refresh()});
-App.act('loginChangeInstitution',()=>{App.ui.authLanding=null;App.ui.login.accessContext=null;App.ui.login.tenantRef='';App.ui.login.error='';App.refresh()});
+App.act('loginChangeInstitution',()=>{if(App.ui.login.step>=0)return;App.ui.authLanding=null;App.ui.login.accessContext=null;App.ui.login.tenantRef='';App.ui.login.error='';App.refresh()});
 App.act('loginContextRetry',async()=>{App.ui.login.accessContext=null;await App.prepareLoginContext();App.refresh()});
 App.act('loginInvitationReset',()=>{
  const L=App.ui.login;App.ui.authLanding=null;L.invitationError='';L.invitationComplete=false;L.accessContext=null;L.error='';
@@ -329,6 +329,7 @@ App.act('pilotGrantCancel',()=>{
 App.act('pilotGrantRedeem',async data=>{
  const L=App.ui.login,context=L.accessContext,landing=App.ui.authLanding;
  if(S().session?.auth){L.error='Confirma el cambio de sesión antes de canjear el acceso.';App.refresh();return}
+ if(L.redeemUncertain||L.redeemRejected||L.step>=0)return;
  if(!context||!landing?.invitationId||!accessMethods(context).has('ADMIN_HANDOFF')){L.error='El enlace o la concesión ya no está disponible. Solicita un enlace vigente al administrador.';App.refresh();return}
  const csrfToken=String(context.csrfToken||''),token=String(data.token||'');
  L.step=0;L.prov='Validando acceso temporal…';L.error='';App.refresh();
@@ -341,10 +342,14 @@ App.act('pilotGrantRedeem',async data=>{
    await finishLogin(result,'Acceso temporal institucional');App.api.notifyIdentityChanged();
   });
  }catch(error){
-  L.step=-1;L.accessContext=null;
+  // Both recovery actions live inside the institution card. Keep its display
+  // data but never reuse the old grant or its CSRF token.
+  if(App.ui.login!==L || App.ui.authLanding!==landing || L.accessContext!==context)return;
+  L.step=-1;
+  L.accessContext={name:context.name,tenantId:context.tenantId,methods:['ADMIN_HANDOFF']};
   if(['NETWORK_ERROR','TIMEOUT','SESSION_CONTEXT_CHANGED'].includes(error?.code)){
-   L.redeemUncertain=true;L.error='No se pudo confirmar la respuesta. El código pudo haberse consumido; no lo enviaremos de nuevo.';
-  }else{L.redeemRejected=true;L.error='La institución no pudo confirmar este acceso. Revisa el enlace o solicita una nueva concesión.'}
+   L.redeemUncertain=true;L.error='';
+  }else{L.redeemRejected=true;L.error=''}
   App.refresh();
  }
 });
@@ -356,6 +361,6 @@ App.act('pilotGrantCheck',async()=>{
    if(me?.id&&me?.tenantId){await finishLogin({user:me},'Acceso temporal institucional');App.api.notifyIdentityChanged();return}
    throw new App.api.ErrorInfo(401,'PILOT_ACCESS_NOT_CONFIRMED','No hay una sesión activa. Solicita una nueva concesión; el código anterior no se repetirá.');
   });
- }catch(error){L.step=-1;L.redeemUncertain=false;L.redeemRejected=true;L.error=error.message||'No fue posible confirmar el acceso. Solicita una nueva concesión.';App.refresh()}
+ }catch(error){L.step=-1;L.redeemUncertain=false;L.redeemRejected=true;L.error='';App.refresh()}
 });
 })();

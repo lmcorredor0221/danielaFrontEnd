@@ -57,7 +57,7 @@ async function loadReviews(force=false){
 }
 async function loadReviewSupport(sectionId,target=key()){
  const current=App.store.server.get(target).data;if(!current||current.supportLoading)return;
- App.store.server.set(target,{...current,supportLoading:true,supportError:null});App.refresh();
+ App.store.server.set(target,{...current,supportLoading:true,interventionsFailed:false,tracesFailed:false});App.refresh();
  const [interventions,mathTraces]=await Promise.allSettled([
   App.api.get('/api/v1/tutor/interventions',{routeScoped:true}),
   App.api.get('/api/v1/tutor/math-traces?sectionId='+encodeURIComponent(sectionId),{routeScoped:true})
@@ -66,7 +66,7 @@ async function loadReviewSupport(sectionId,target=key()){
  App.store.server.set(target,{...latest,supportLoading:false,supportReady:true,
   interventions:interventions.status==='fulfilled'?(interventions.value.interventions||[]).filter(row=>row.status==='OPEN'):[],
   mathTraces:mathTraces.status==='fulfilled'?(mathTraces.value.traces||[]):[],
-  supportError:[interventions,mathTraces].some(result=>result.status==='rejected')?'No fue posible cargar todos los recursos auxiliares de revisión.':null});
+  interventionsFailed:interventions.status==='rejected',tracesFailed:mathTraces.status==='rejected'});
  App.refresh();
 }
 async function loadReviewDetail(id,force=false){
@@ -102,12 +102,13 @@ App.reg('docente','review',{label:'nav.review',icon:'eye',nav:1,order:7,mount(){
  const selectedSummary=routeSelection||rows.find(row=>row.id===App.ui.f.rv)||rows[0],selectedId=fromDiagnosis?route.param:(selectedSummary?.id||route.param||'');
  if(selectedId&&!reviewDetails.has(selectedId)&&!detailRequests.has(selectedId)&&!detailErrors.has(selectedId))loadReviewDetail(selectedId);
  const selected=selectedId?reviewDetails.get(selectedId):null;
- const supportError=state.data?.supportError?UI.callout(e(state.data.supportError),'warn','alert')+UI.btn('Reintentar recursos','rvSupportRetry',{kind:'sec',size:'sm'}):'';
+ const unavailable=resource=>UI.callout('No se pudieron consultar las '+resource+'. Reintenta o verifica tu acceso a esta sección.','warn','alert')+
+  UI.btn('Reintentar recursos','rvSupportRetry',{kind:'sec',size:'sm'});
  const inboxBody=state.data?.supportLoading?UI.loading('Consultando intervenciones pendientes…'):interventions.length?'<div class="list">'+interventions.map(row=>'<div class="li" data-intervention-id="'+e(row.id)+'"><div class="grow"><b>'+e(row.title||'Taller')+' · '+e(Q.user(row.studentId)?.name||row.studentId)+'</b><p>'+e(row.studentResponse||'Sin respuesta textual')+'</p>'+mathClarificationContext(row)+'<small>'+e(row.reason||'Requiere una decisión docente')+'</small></div>'+UI.btn('Resolver','rvResolve',{data:{id:row.id,testid:'intervention-resolve'}})+'</div>').join('')+'</div>':UI.empty('No hay intervenciones pendientes.');
- const inbox=UI.card('Intervenciones pendientes',supportError+inboxBody);
+ const inbox=UI.card('Intervenciones pendientes',state.data?.interventionsFailed?unavailable('intervenciones'):inboxBody);
  const traceDetail=App.ui.mathTraceDetail?.sectionId===sec.id?App.ui.mathTraceDetail:null;
  const traceBody=state.data?.supportLoading?UI.loading('Consultando trazas disponibles…'):mathTraces.length?'<div class="list">'+mathTraces.map(row=>'<div class="li" data-math-trace-id="'+e(row.traceId)+'"><div class="grow"><b>'+e(row.itemId)+' · intento '+e(String(row.attemptNumber))+'</b><p>'+e(row.traceId)+'</p><small>'+e(row.createdAt)+' · '+e(String(row.eventCount))+' eventos · revisión técnica: '+e(row.reviewStatus||'OPEN')+(row.truncated?' · traza truncada':'')+'</small></div>'+UI.btn('Ver etapas','rvMathTrace',{data:{id:row.traceId,section:sec.id,testid:'math-trace-open'}})+'</div>').join('')+'</div>':UI.empty('No hay fallos matemáticos retenidos para esta sección.');
- const mathTraceCard=UI.card('Trazas de fallos matemáticos',supportError+traceBody);
+ const mathTraceCard=UI.card('Trazas de fallos matemáticos',state.data?.tracesFailed?unavailable('trazas matemáticas'):traceBody);
  const traceReviewStatus=traceDetail?.review?.status||'OPEN';
  const traceReviewAction=traceReviewStatus==='OPEN'?UI.btn('Registrar revisión técnica','rvMathTraceReview',{data:{id:traceDetail?.trace.traceId,section:sec.id,status:'REVIEWED',testid:'math-trace-review'}})
   :traceReviewStatus==='REVIEWED'?UI.btn('Cerrar revisión técnica','rvMathTraceReview',{data:{id:traceDetail?.trace.traceId,section:sec.id,status:'CLOSED',testid:'math-trace-close'}})
@@ -133,7 +134,8 @@ function renderEvaluation(row,remediationState,recoveryState){
  if(qhelp)body+='<div class="tbl"><table><thead><tr><th>Ítem</th><th>Estado</th><th>Ayudas</th><th>Puntos</th><th>Detalle</th><th></th></tr></thead><tbody>'+items.map(item=>'<tr data-item-id="'+e(item.itemId)+'"><td>'+e(item.itemId)+'</td><td>'+e(item.status)+'</td><td>'+(item.highestDeliveredLevel??'—')+'</td><td>'+point(item.points??item.exactPoints)+' / '+point(item.maxPoints)+'</td><td>'+(item.componentScoring?.components?.length?'<details><summary>Componentes</summary><ul>'+item.componentScoring.components.map(c=>'<li>'+e(c.label)+': '+e(c.earnedPoints)+' / '+e(c.maxPoints)+' · '+Math.round(c.achievementBps/100)+' % logrado · factor '+Math.round(c.helpFactorBps/100)+' %</li>').join('')+'</ul></details>':'—')+'</td><td>'+(row.revision!=null&&item.revision!=null?UI.btn('Corregir resultado','rvReviseItem',{kind:'sec',size:'sm',data:{id:row.id,item:item.itemId,testid:'review-correct-item'}}):'')+'</td></tr>').join('')+'</tbody></table></div>';
  else if(row.criterionResults?.length)body+='<div class="list">'+row.criterionResults.map(item=>'<div class="li">'+e(item.criterionName||item.criterionId||item.criterion_id||'Criterio')+' · '+point(item.score)+'</div>').join('')+'</div>';
  body+=renderRemediation(row,remediationState,recoveryState);
- body+='<label>Nota del docente<textarea rows="3" data-in="rvNote" data-id="'+e(row.id)+'" id="review-note">'+e(note)+'</textarea></label><div class="row" style="margin-top:12px">';
+ if(row.status!=='PUBLISHED')body+='<label>Nota del docente<textarea rows="3" data-in="rvNote" data-id="'+e(row.id)+'" id="review-note">'+e(note)+'</textarea></label>';
+ body+='<div class="row" style="margin-top:12px">';
  if(['PENDING_REVIEW','FAILED_TECHNICAL'].includes(row.status))body+=UI.btn('Aprobar propuesta','rvApprove',{data:{id:row.id,testid:'review-approve'},disabled:suggested==null||row.status==='FAILED_TECHNICAL'});
  if(!qhelp)body+=UI.btn(row.status==='PUBLISHED'?'Crear revisión':'Registrar decisión manual','rvModify',{kind:'sec',data:{id:row.id,testid:'review-modify'}});
  if(reviewed)body+=UI.btn('Publicar nota','rvPublish',{kind:'ok',data:{id:row.id,testid:'review-publish'}});
@@ -171,7 +173,9 @@ function renderRemediation(row,state,recoveryState){
 }
 async function postReview(row,action,payload){
  if(App.ui.reviewBusy)return false;App.ui.reviewBusy=true;
- try{await App.api.post('/api/v1/evaluator/reviews/'+encodeURIComponent(row.id)+'/'+action,{...payload,expectedRevision:row.revision});App.invalidateDiagnosisReview(row.id,row.studentId);await loadReviews(true);UI.toast(action==='publish'?'Nota publicada.':'Decisión guardada.');}
+ try{await App.api.post('/api/v1/evaluator/reviews/'+encodeURIComponent(row.id)+'/'+action,{...payload,expectedRevision:row.revision});
+  delete App.ui.reviewNotes?.[row.id];
+  App.invalidateDiagnosisReview(row.id,row.studentId);await loadReviews(true);UI.toast(action==='publish'?'Nota publicada.':'Decisión guardada.');}
  catch(error){UI.toast(error.message||'No se pudo guardar la decisión.','err');if(error.status===409)await loadReviews(true);return false}
  finally{App.ui.reviewBusy=false}
 }
@@ -240,11 +244,33 @@ App.act('rvPrepareRemediation',async el=>{
 App.act('rvNote',el=>{App.ui.reviewNotes=App.ui.reviewNotes||{};App.ui.reviewNotes[el.dataset.id]=el.value});
 App.act('rvApprove',el=>{const row=evaluation(el.dataset.id);if(row)postReview(row,'approve',{note:App.ui.reviewNotes?.[row.id]||''})});
 App.act('rvPublish',el=>{const row=evaluation(el.dataset.id);if(row)postReview(row,'publish',{})});
-App.act('rvModify',el=>{const row=evaluation(el.dataset.id);if(!row)return;
- UI.modal({title:row.status==='PUBLISHED'?'Nueva revisión docente':'Decisión docente',submit:'Guardar decisión',body:'<div data-testid="review-modify-form">'+UI.field('Nivel',UI.sel('level',[[0,'Sin logro'],[1,'Inicial'],[2,'En desarrollo'],[3,'Consolidado']],row.confirmedLevel??''))+UI.field('Nota (0 a 5)',UI.input('score',row.finalScore??'',{type:'number',min:0,max:5,step:'0.0001',req:1}))+UI.field('Justificación',UI.area('note',App.ui.reviewNotes?.[row.id]||'',{req:1}))+'</div>',onSubmit:data=>{
-  if(!data.note?.trim()||data.score===''){UI.toast('Indica nota y justificación.','err');return false}
-  postReview(row,row.status==='PUBLISHED'?'revise':'modify',{level:Number(data.level),score:Number(data.score),note:data.note.trim()}).then(result=>{if(result!==false)UI.close()});return false;
- }});
+App.act('rvModify',el=>{
+ const row=evaluation(el.dataset.id);if(!row)return;
+ const published=row.status==='PUBLISHED';
+ const official=row.publishedGrade?.score??row.publishedGrade?.finalScore??row.publishedGrade??row.finalScore;
+ const name=(row.studentName||'Estudiante')+' · '+(row.workshopTitle||'Evaluación');
+ const previous=published?'<p><b>'+e(name)+'</b></p><p>Nota publicada '+point(official)+' / 5 · Nivel '+point(row.confirmedLevel)+'</p>':'';
+ const levels=[[0,'Sin logro'],[1,'Inicial'],[2,'En desarrollo'],[3,'Consolidado']];
+ UI.modal({title:published?'Nueva revisión docente':'Decisión docente',submit:published?'Revisar cambio':'Guardar decisión',confirmation:true,
+  body:'<div data-testid="review-modify-form">'+previous+
+   UI.field('Nivel',UI.sel('level',levels,row.confirmedLevel??''))+
+   UI.field('Nota (0 a 5)',UI.input('score',row.finalScore??'',{type:'number',min:0,max:5,step:'0.0001',req:1}))+
+   UI.field('Justificación',UI.area('note',published?'':App.ui.reviewNotes?.[row.id]||'',{req:1}))+'</div>',
+  onSubmit:(data,form)=>{
+   if(!form.reportValidity()||!data.note?.trim())throw new Error('Indica una nota válida y justifica esta decisión.');
+   const change={level:Number(data.level),score:Number(data.score),note:data.note.trim()};
+   if(!published)return postReview(row,'modify',change);
+   const summary=name+'. Nota '+(official??'pendiente')+' → '+change.score+' / 5. Nivel '+(row.confirmedLevel??'pendiente')+' → '+change.level+
+    '. Motivo de la corrección — '+change.note+' La publicación actual seguirá vigente hasta que publiques la nueva decisión.';
+   const confirmation=UI.confirm(summary,async()=>{
+    if(evaluation(row.id)?.revision!==row.revision)throw new Error('La evaluación cambió. Cierra la revisión y comprueba la decisión vigente.');
+    const saved=await postReview(row,'revise',change);
+    if(saved===false)return false;
+    // Solo la cancelación de la confirmación debe devolver al formulario.
+    delete confirmation.returnModal;
+   },{title:'Confirmar corrección',ok:'Guardar decisión'});
+   return false;
+  }});
 });
 App.act('rvResolve',el=>{
  const row=(cache().data?.interventions||[]).find(item=>item.id===el.dataset.id);if(!row)return;

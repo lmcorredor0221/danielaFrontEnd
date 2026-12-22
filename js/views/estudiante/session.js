@@ -287,7 +287,7 @@ App.reg('estudiante','workshop',{
   {k:'vis',l:'📊 Recurso Visual'},
   ...(contexts.hasCases?[{k:'cases',l:'🗂️ Casos'}]:[]),
   {k:'guide',l:'🎯 Guía y Rúbrica'},
-  {k:'ev',l:'🏅 Evidencias',n:myEv.length}
+  {k:'ev',l:'🏅 Evidencias',n:myEv.length||undefined}
  ];
  if(!rightTabs.some(tab=>tab.k===rightTab)){rightTab=defaultRightTab;App.ui.tab[tabId]=rightTab}
 
@@ -436,13 +436,13 @@ App.reg('estudiante','workshop',{
      ${hasMultiParts?`<div class="ans-head"><span class="tag info">${activeParsed.parts.length} partes</span><div class="row" style="gap:6px">
        ${curItem&&curItem.visual?`<button type="button" class="ws-tbtn" style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe" data-act="sesZoomVisual" data-aid="${aid}">🔍 Consultar tabla/gráfico en grande</button>`:''}
        <div class="ws-tgroup">
-        <button type="button" class="ws-tbtn ${ansMode==='parts'?'on':''}" data-act="sesSetAnsMode" data-m="parts">📋 Responder por puntos (${ curParts.filter(x=>x&&x.trim()).length}/${activeParsed.parts.length})</button>
+        <button type="button" class="ws-tbtn ${ansMode==='parts'?'on':''}" data-act="sesSetAnsMode" data-m="parts">📋 Responder por puntos (<span data-parts-count aria-live="polite">${curParts.filter(x=>x&&x.trim()).length}/${activeParsed.parts.length}</span>)</button>
         <button type="button" class="ws-tbtn ${ansMode==='free'?'on':''}" data-act="sesSetAnsMode" data-m="free">✍️ Texto único</button>
        </div></div>`:''}
      ${hasMultiParts&&ansMode==='parts'
       ?`<div class="ans-parts">${activeParsed.parts.map((pt,pi)=>{
          const val=curParts[pi]||'';
-         const okPart=val.trim().length>2;
+         const okPart=!!val.trim();
          return `<div class="ans-part-row ${okPart?'filled':''}">
           <span class="q-subnum" style="background:${okPart?'#10b981':'#2563eb'}">${okPart?'✓':pi+1}</span>
           <div class="ans-part-body">
@@ -483,19 +483,23 @@ App.reg('estudiante','workshop',{
   ${!done&&selectedCaseId&&activeCase&&selectedCaseId!==activeCase.id?`<div class="callout info workshop-case-return"><div>Estás consultando un contexto anterior.</div>${UI.btn('Volver al caso actual','sesReturnCurrentCase',{size:'sm',kind:'sec',data:{aid}})}</div>`:''}
   ${(done?contexts.all:contexts.groups).length?`<div class="workshop-case-history"><h3>${done?'Contextos trabajados':'Contextos anteriores'}</h3>${(done?contexts.all:contexts.groups).map(group=>`<details class="workshop-context-card ${selectedCaseId===group.id?'is-selected':''}" ${selectedCaseId===group.id?'open':''}><summary><span>${e(group.references[0]?.label||'Contexto')}</span><small>${group.references.length>1?`Contexto compartido · ${group.references.length} preguntas`:'Contexto ya presentado'}</small></summary><div class="workshop-case-text">${e(group.text)}</div><small>Preguntas relacionadas: ${group.references.map(ref=>e(ref.label)).join(' · ')}</small>${selectedCaseId!==group.id?UI.btn('Consultar este contexto','sesSelectCase',{size:'sm',kind:'sec',data:{aid,id:group.id}}):UI.tag('En consulta','info')}</details>`).join('')}</div>`:''}
  </section>`:UI.empty(done?'Esta sesión no contiene casos textuales para consultar.':'Esta pregunta no tiene un caso textual asociado.','file');
- const rightGuidePane=`<div class="cfgrow"><div class="k">Objetivo</div><div class="v">${e(cfg.objective)}</div></div>
-  <div class="cfgrow"><div class="k">Competencias</div><div class="v">${App.workshopCompetencySelection(cfg).ids.map(id=>UI.tag(e(Q.comp(id)?.name||id),'gr')).join(' ')||'—'}</div></div>
-  <div class="cfgrow"><div class="k">Criterio de logro</div><div class="v">${e(cfg.achievement)}</div></div>
-  <div class="cfgrow"><div class="k">Rúbrica activa</div><div class="v">${e(cfg.rubricSpec||'No disponible en esta vista.')}</div></div>
-  <div class="cfgrow"><div class="k">Modo evaluación</div><div class="v">${UI.tag(evalMode,evalMode==='Automática'?'ok':evalMode==='Híbrida'?'info':'warn')} <small class="mut">(EvaluatorAgent + RubricEngine)</small></div></div>
+ const rightGuidePane=`<div class="cfgrow"><div class="k">Objetivo</div><div class="v">${e(cfg.objective||'No disponible en esta vista.')}</div></div>
+  <div class="cfgrow"><div class="k">Competencias</div><div class="v">${App.workshopCompetencySelection(cfg).ids.map(id=>UI.tag(e(Q.comp(id)?.name||id),'gr')).join(' ')||'No disponibles en esta vista.'}</div></div>
+  ${cfg.achievement?`<div class="cfgrow"><div class="k">Criterio de logro</div><div class="v">${e(cfg.achievement)}</div></div>`:''}
+  <div class="cfgrow"><div class="k">Rúbrica</div><div class="v">${e(cfg.rubricSpec||'No disponible en esta vista. Consulta con tu docente los criterios de evaluación.')}</div></div>
+  <div class="cfgrow"><div class="k">Modo de evaluación</div><div class="v">${UI.tag(e(evalMode),evalMode==='Automática'?'ok':evalMode==='Híbrida'?'info':'warn')}</div></div>
   <div class="cfgrow"><div class="k">Avance</div><div class="v">${UI.bar(done?100:App.tutor.progress(ses,cfg),done?'ok':'')}<small class="mut">${done?'Completado (100 %)':`Actividad ${ses.cur+1} de ${fl.length}`}</small></div></div>`;
 
+ const ownMessages=ses.log.filter(message=>message.r==='me'&&message.t?.trim());
  const rightEvPane=myEv.length
   ?`<div class="list">${myEv.map((ev,ei)=>{
      const indep=ev.ai&&ev.ai.independenceMode==='INDEPENDENT';
      return `<div class="li"><div class="grow"><div class="t">#${ei+1} · ${e(ev.activity)} — ${e(Q.comp(ev.compId)?Q.comp(ev.compId).name:'Competencia')} ${UI.tag(indep?'Logro independiente':'Logro asistido',indep?'ok':'info')}</div><div class="s" style="margin-top:3px"><b>Respuesta registrada:</b> “${e(ev.response)}”</div><div class="s">${e(ev.help)} · Nota sugerida: <b>${ev.ai&&ev.ai.suggestedScore!=null?ev.ai.suggestedScore:'—'}/5.0</b></div></div>${UI.levelTag(ev.review.status==='mod'?ev.review.level:ev.ai.level,ev.review.status==='pend')}</div>`;
     }).join('')}</div>`
-  :UI.empty('Aún no se han generado evidencias en esta sesión','file');
+  :ownMessages.length?`<section data-testid="workshop-own-messages"><h3>Tus mensajes de esta sesión</h3>
+    <p class="mut">El desglose de evidencias no está disponible. Este historial incluye tus respuestas y solicitudes de ayuda.</p>
+    <ol>${ownMessages.map(message=>`<li style="white-space:pre-wrap;overflow-wrap:anywhere">${e(message.t)}</li>`).join('')}</ol></section>`
+  :UI.empty('Todavía no hay mensajes tuyos ni evidencias disponibles en esta sesión.','file');
 
  const gridCls=rightCollapsed?'mode-chat':layoutMode==='wide'?'mode-wide':'mode-split';
 
@@ -709,7 +713,17 @@ App.act('sesPartIn',el=>{
  App.ui.partDrafts[k][pi]=el.value;
  const ses=S().sessions.find(session=>k===`${session.id}_${session.cur}`);if(ses)saveDraft(ses,App.ui.partDrafts[k].map((v,i)=>`${i+1}) ${v}`).join('\n'));
  const row=el.closest('.ans-part-row');
- if(row)row.classList.toggle('filled',el.value.trim().length>2);
+ if(!row)return;
+ const filled=!!el.value.trim(),parts=App.ui.partDrafts[k];
+ if(row.classList.contains('filled')===filled)return;
+ row.classList.toggle('filled',filled);
+ const number=row.querySelector('.q-subnum'),status=row.querySelector('.ans-part-lbl span:last-child');
+ number.textContent=filled?'✓':String(pi+1);
+ number.style.background=filled?'#10b981':'#2563eb';
+ status.textContent=filled?'Listo ✓':'Pendiente';
+ status.style.color=filled?'#059669':'#64748b';
+ const count=row.closest('.ans-box')?.querySelector('[data-parts-count]');
+ if(count)count.textContent=parts.filter(value=>value.trim()).length+'/'+parts.length;
 });
 App.act('sesFreeIn',el=>{
  const k=el.dataset.key;

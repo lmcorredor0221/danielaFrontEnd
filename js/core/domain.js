@@ -73,7 +73,7 @@ App.studentAcademicContext=(()=>{
    if(!all.length)return state.status==='loading'?UI.loading('Cargando tus materias y períodos…'):'';
    const options=[['',all.length>1?'Selecciona materia y período':'Seleccionar edición'],...all.map(row=>[row.enrollment_id,this.label(row)])];
    return UI.field(label,UI.sel('studentEnrollment',options,current?.enrollment_id||'',{chg:'studentAcademicSelect',id:'student-academic-context'}),
-    current?(current.is_current?'Edición vigente':'Edición histórica · solo consulta'):all.length>1?'Elige la edición que quieres consultar.':'');
+    current?(current.is_current?'Edición vigente':'Edición histórica · solo consulta'):all.length>1?'Elige la edición que quieres consultar.':'','student-academic-context');
   }
  };
 })();
@@ -86,7 +86,7 @@ Q.latest=w=>w.versions[w.versions.length-1]||null;
 Q.pubVersion=w=>w.publishedV?w.versions.find(v=>v.v===w.publishedV):null;
 Q.sectionOfTeacher=()=>{const my=Q.mySections(S().me.docente);return Q.section(S().ctx.sectionId)&&Q.section(S().ctx.sectionId).teacherId===S().me.docente?Q.section(S().ctx.sectionId):my[0]||null};
 // Shared navigation belongs to the domain/UI adapter, not to the weights screen.
-App.secSelector=()=>{const mine=Q.mySections(App.me('docente').id),sec=Q.sectionOfTeacher();return `<div style="min-width:240px">${UI.sel('s',mine.map(x=>[x.id,Q.secName(x)]),sec?sec.id:'',{chg:'ctxSection',id:'ctx-sec'})}</div>`};
+App.secSelector=()=>{const mine=Q.mySections(App.me('docente').id),sec=Q.sectionOfTeacher();return `<div style="min-width:240px">${UI.sel('s',mine.map(x=>[x.id,Q.secName(x)]),sec?sec.id:'',{chg:'ctxSection',id:'ctx-sec',ariaLabel:'Sección del curso'})}</div>`};
 Q.evOf=(filter)=>S().evidences.filter(filter).sort((a,b)=>b.at-a.at);
 Q.sessionOf=(sid,asgId)=>S().sessions.filter(x=>x.studentId===sid&&x.assignmentId===asgId).sort((a,b)=>b.last-a.last)[0]||null;
 

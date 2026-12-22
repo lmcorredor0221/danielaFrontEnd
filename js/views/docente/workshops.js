@@ -318,10 +318,19 @@ App.act('goWsList',()=>App.go('docente','workshops'));
 App.act('wsGoVis',()=>{App.ui.tab.wt='vis';App.refresh()});
 App.act('wsTo',el=>{const to=el.dataset.to,id=el.dataset.id;const run=()=>{if(!ws.transition(id,to))throw new Error('No se pudo cambiar el estado del taller. Revisa su estado actual e inténtalo de nuevo.');UI.toast('Estado: '+to);return true};if(to==='Archivado')UI.confirm('Al archivar, las asignaciones en secciones también se archivan. Las sesiones existentes se conservan.',run,{ok:'Archivar',danger:true});else run()});
 App.act('wsPrompt',el=>{const v=Q.ws(el.dataset.id).versions.find(x=>x.v==el.dataset.v);const evP=v.evaluatorPrompt;UI.modal({title:'Especificaciones de Prompt · v'+v.v,wide:true,cancel:false,body:`<div class="split"><div><h3>1. TutorPromptVersion (TutorAgent)</h3><pre class="prompt">${e(v.prompt||'Sin especificación registrada en esta versión.')}</pre></div><div><h3>2. EvaluatorPromptVersion (EvaluatorAgent)</h3><pre class="prompt">${e(evP||'Sin especificación registrada en esta versión.')}</pre></div></div>`})});
+// The local assignment form supplies a calendar day. An ISO instant keeps its offset.
+function localAssignmentDeadline(value){
+ return new Date(/^\d{4}-\d{2}-\d{2}$/.test(value)?value+'T23:59:59':value).getTime();
+}
+function defaultAssignmentDay(){
+ const date=new Date();
+ date.setDate(date.getDate()+14);
+ return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
+}
 App.act('wsAssign',el=>{const w=Q.ws(el.dataset.id),my=Q.mySections(App.me('docente').id).filter(x=>x.subjectId===w.subjectId&&!S().assignments.some(a=>a.workshopId===w.id&&a.sectionId===x.id&&a.status!=='Archivado'));
  if(!my.length)return UI.toast('Ya está asignado a todas tus secciones','err');
- UI.modal({title:'Asignar a sección',submit:'Asignar como borrador',body:`${UI.field('Sección',UI.sel('sec',my.map(x=>[x.id,Q.secName(x)]),my[0].id))}${UI.field('Tipo',UI.sel('type',[['Calificable','Calificable'],['Formativo','Formativo (0 %)']],'Calificable'))}${UI.field('Peso %',UI.input('weight',10,{type:'number',min:0,max:100}))}${UI.field('Fecha límite',UI.input('due',new Date(Date.now()+12096e5).toISOString().slice(0,10),{type:'date'}))}`,
- onSubmit:d=>{ws.assign(w.id,d.sec,{type:d.type==='Formativo'?'Formativo':'Calificable',weight:d.weight,due:new Date(d.due).getTime()});App.mutate(()=>App.log('Asignó taller',`${w.title} → ${Q.secName(Q.section(d.sec))}`));UI.toast('Asignado como borrador. Publícalo en Pesos y publicación.')}})});
+ UI.modal({title:'Asignar a sección',submit:'Asignar como borrador',body:`${UI.field('Sección',UI.sel('sec',my.map(x=>[x.id,Q.secName(x)]),my[0].id))}${UI.field('Tipo',UI.sel('type',[['Calificable','Calificable'],['Formativo','Formativo (0 %)']],'Calificable'))}${UI.field('Peso %',UI.input('weight',10,{type:'number',min:0,max:100}))}${UI.field('Fecha límite',UI.input('due',defaultAssignmentDay(),{type:'date'}))}`,
+ onSubmit:d=>{ws.assign(w.id,d.sec,{type:d.type==='Formativo'?'Formativo':'Calificable',weight:d.weight,due:localAssignmentDeadline(d.due)});App.mutate(()=>App.log('Asignó taller',`${w.title} → ${Q.secName(Q.section(d.sec))}`));UI.toast('Asignado como borrador. Publícalo en Pesos y publicación.')}})});
 App.openWorkshopEditor=async(id,tab='phases')=>{
  if(App.ui.f.openingWorkshopEditor)return;
  App.ui.f.openingWorkshopEditor=id;App.refresh();

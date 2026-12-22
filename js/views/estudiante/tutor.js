@@ -55,7 +55,12 @@ async function loadTutorHistory(subId,tutorId,conversationId){
  App.store.server.set(key,{...result,scope,tutors:previous.tutors||[]});
  const ses=ensureSubjectSession(subId,result.tutor?.id||tutorId,result.conversationId);
  if(ses){
-  ses.log=(result.messages||[]).map(m=>({r:m.role==='student'?'student':'ai',t:m.content,ts:Number(m.created_at)}));
+  // Only use the citations authorized for this reply. The course library is not a citation.
+  ses.log=(result.messages||[]).map(m=>({
+   r:m.role==='student'?'student':'ai',t:m.content,ts:Number(m.created_at),
+   sources:m.role==='assistant'&&Array.isArray(m.referencedSources)
+    ?m.referencedSources.filter(title=>typeof title==='string'&&title.trim()):[]
+  }));
   const pending=scope?.canInteract?await App.api.get('/api/v1/tutor/subjects/'+encodeURIComponent(subId)+'/turns'+(scope.offeringId?'?offeringId='+encodeURIComponent(scope.offeringId):'')):{turns:[]};
   for(const turn of pending.turns||[]){
    if(!ses.log.some(m=>m.r==='student'&&m.t===turn.studentMessage))ses.log.push({r:'student',t:turn.studentMessage,ts:Number(turn.updatedAt),requestId:turn.requestId});
@@ -104,7 +109,7 @@ App.reg('estudiante','tutor',{label:'Tutor de asignatura',icon:'chat',nav:1,orde
  if(enrollmentCache.status==='error')return UI.page('Tutor de asignatura','',UI.empty(e(enrollmentCache.error?.message||'No fue posible cargar tus asignaturas.')),UI.btn('Volver','estBack',{kind:'sec',size:'sm'}));
  const context=subjectContext(subjectId),subj=context?.subject,cache=subjectCache(subjectId),scope=context?.scope||scopeFor(subjectId),readOnly=scope?.canInteract===false;
  if(!subj)return UI.page('Tutor de asignatura','',UI.empty(cache.status==='error'?(cache.error?.message||'Materia no disponible'):'Cargando asignatura y conversación…'),UI.btn('Volver','estBack',{kind:'sec',size:'sm'}));
- const picker=()=>UI.field('Elige el tutor de esta edición',UI.sel('tutorProfile',(context.tutors||[]).map(x=>[x.id,x.assignedPractice?x.name.replace(/ · [0-9a-f]{5}$/,''):x.name]),context.tutor?.id,{chg:'estTutorSelect',id:'est-tutor-select'}));
+ const picker=()=>UI.field('Elige el tutor de esta edición',UI.sel('tutorProfile',(context.tutors||[]).map(x=>[x.id,x.assignedPractice?x.name.replace(/ · [0-9a-f]{5}$/,''):x.name]),context.tutor?.id,{chg:'estTutorSelect',id:'est-tutor-select'}),'','est-tutor-select');
  if(!readOnly&&context.practice){
   const plan=context.practice;
   return UI.page('Tutor de refuerzo · '+e(plan.concept),academicLabel(scope),picker()+App.renderPracticeChat(plan,plan),
@@ -168,7 +173,7 @@ App.reg('estudiante','tutor',{label:'Tutor de asignatura',icon:'chat',nav:1,orde
   `Tutor Socrático · ${e(subj.name)}`,
   `${academicLabel(scope)} · ${readOnly?'historial de solo lectura':'Espacio de consulta con Daniela.'}`,
   `<div class="card" style="border:1px solid var(--brand-100);background:linear-gradient(135deg,rgba(99,102,241,0.04),#fff);margin-bottom:14px">
-    ${readOnly?`<div class="callout info" data-testid="tutor-readonly">Edición histórica: puedes consultar la conversación existente. No se aceptan mensajes nuevos.</div>`:`<div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px"><div style="min-width:240px;flex:1">${UI.field('Elige el tutor de esta edición',UI.sel('tutorProfile',(context.tutors||[]).map(x=>[x.id,x.assignedPractice?x.name.replace(/ · [0-9a-f]{5}$/,''):x.name]),context.tutor?.id,{chg:'estTutorSelect',id:'est-tutor-select'}))}</div>${UI.btn('Nueva conversación','estTutorNew',{kind:'sec',size:'sm',data:{'sub-id':subj.id}})}</div>`}
+    ${readOnly?`<div class="callout info" data-testid="tutor-readonly">Edición histórica: puedes consultar la conversación existente. No se aceptan mensajes nuevos.</div>`:`<div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px"><div style="min-width:240px;flex:1">${UI.field('Elige el tutor de esta edición',UI.sel('tutorProfile',(context.tutors||[]).map(x=>[x.id,x.assignedPractice?x.name.replace(/ · [0-9a-f]{5}$/,''):x.name]),context.tutor?.id,{chg:'estTutorSelect',id:'est-tutor-select'}),'','est-tutor-select')}</div>${UI.btn('Nueva conversación','estTutorNew',{kind:'sec',size:'sm',data:{'sub-id':subj.id}})}</div>`}
     <div class="row" style="align-items:center;gap:10px;flex-wrap:wrap">
      <div class="grow">
       <div class="row" style="align-items:center;gap:8px">
@@ -249,7 +254,10 @@ App.act('estTutorRecover',async el=>{
    UI.toast('Se recuperó la respuesta guardada; no se volvió a consultar al proveedor.','ok');
   }else if(state.status==='PENDING')UI.toast('Daniela sigue procesando esa solicitud. No la reenvíes todavía.','info');
   else UI.toast('El proveedor pudo haber recibido la consulta, pero no hay respuesta confirmada. No se reenvió para evitar un cargo duplicado.','warn');
- }catch(err){UI.toast(err.message||'No se pudo consultar el estado de la solicitud.','err')}
+ }catch(err){
+  if(err.code==='TURN_NOT_FOUND')UI.toast('No se encontró esa solicitud de tutoría. No se reenvió tu pregunta.','warn');
+  else UI.toast(err.code==='NETWORK_ERROR'?'Comprueba tu conexión y vuelve a consultar el estado.':err.message||'No se pudo consultar el estado de la solicitud.','err');
+ }
 });
 
 App.act('estTutorSend',el=>{
@@ -349,7 +357,7 @@ App.act('estTutorSend',el=>{
   })
   .catch(err=>{
    App.ui.typing=null;
-   const errorMsg=err.message||'IA no disponible: en este momento no es posible procesar tu consulta con el tutor de asignatura.';
+   const errorMsg=err.code==='NETWORK_ERROR'?'Se perdió la conexión. Cuando vuelva, consulta el estado antes de enviar otra vez.':err.message||'IA no disponible: en este momento no es posible procesar tu consulta con el tutor de asignatura.';
     if(!ses.log.some(m=>m.r==='sys'&&m.requestId===requestId))ses.log.push({r:'sys',t:errorMsg,ts:Date.now(),requestId,recovery:true});
    UI.toast(errorMsg,'err');
    App.store.save();

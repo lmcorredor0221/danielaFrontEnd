@@ -56,8 +56,10 @@ function newCreatorWorkspace(sectionId=null){
  return {workspaceId:creatorWorkspaceId(),step:'proposal',qi:0,log:[],cfg:{creationMode:'MANUAL',evalMode:'Híbrida',minConfidence:75,lang:defaultLanguage()},title:'',sectionId,workshopId:null,sandbox:null,previewError:null,previewSession:null,done:null};
 }
 let confirmedDraftBase=null;
+const deferredCandidateReviews=new Map();
 function clearCreatorUiContext(){
  confirmedDraftBase=null;
+ deferredCandidateReviews.clear();
  if(activeReading){clearTimeout(activeReading.timer);activeReading=null;if(App.ui.typing==='pdf')App.ui.typing=null}
  const flags=App.ui?.f;if(!flags)return;
  for(const key of Object.keys(flags))if(key.startsWith('cr')||key.startsWith('authoringGeneration'))delete flags[key];
@@ -328,7 +330,7 @@ async function askContextual(action,message){
  }
 }
 let authoringQuestionsLoadPromise=null;
-async function loadAuthoringQuestions(force=false){
+async function loadAuthoringQuestions(force=false,initializeWorkspace=true){
  if(!App.api||typeof App.api.get!=='function')return;
  if(authoringQuestionsLoadPromise)return authoringQuestionsLoadPromise;
  if(!force&&App.ui.f.authoringQuestionsLoaded)return;
@@ -342,7 +344,7 @@ async function loadAuthoringQuestions(force=false){
     kind:row.kind==='competencies'?'comp':row.kind,
     num:row.id==='hintsPolicy'?'maxHints':row.id==='effortTolerancePercent'?'effortTolerancePercent':row.id==='weight'?'weight':undefined})));
    App.ui.f.authoringQuestionsLoaded=true;
-   if(CR()&&CR().step==='chat'&&!CR().log.length)init();
+   if(initializeWorkspace&&CR()&&CR().step==='chat'&&!CR().log.length)init();
   }catch(error){App.ui.f.authoringQuestionsError=error?.message||'No se pudo cargar la guía.'}
   finally{App.ui.f.authoringQuestionsLoading=false;App.refresh()}
  })();
@@ -394,6 +396,7 @@ function reset(){const s=S(),sectionId=Q.sectionOfTeacher()?.id||s.ctx?.sectionI
 
 const generationStageName=stage=>({DESIGN:'diseñar la secuencia',DESIGN_REVIEW:'revisar el diseño',PEDAGOGICAL_REPAIR:'ajustar la progresión',RUBRIC:'construir la rúbrica',QUESTION_ITEM:'redactar una pregunta',QUESTIONS_PHASE:'redactar preguntas de fase (legado)',ITEM_ASSESSMENT:'configurar la evaluación',PEDAGOGICAL_WELCOME:'preparar la bienvenida',COHERENCE_REVIEW:'revisar la coherencia',STRUCTURE_VALIDATION:'validar la estructura',PROVIDER_PREFLIGHT:'verificar el proveedor',OUTPUT_TRUNCATED:'procesar una salida parcial'}[stage]||'procesar la solicitud');
 function generationFailureSummary(code,stage){
+ if(code==='AUTHORING_CANCELLED')return 'Se conserva la evidencia de esta generación. Puedes seguir editando el borrador.';
  const messages={AUTHORING_REVIEW_INCONSISTENT:'El informe del revisor no coincide con la evidencia disponible. Puedes reintentar solo esta revisión; no es necesario volver a redactar la pregunta.',
   AUTHORING_REVIEW_REPAIR_CONFLICT:'La revisión pide deshacer una reparación anterior de la misma ayuda. Revisa o regenera la pregunta antes de continuar.',
   AUTHORING_REVIEW_DECISION_REQUIRED:'La preparación requiere aclarar el objetivo o regenerar la pregunta. La publicación sigue pendiente.',
@@ -438,14 +441,21 @@ function generationProgressSnapshot(progress={},stage=''){
 function rememberGenerationFailure(operation){
  const progress=operation?.progress||{};
  const progressSnapshot=generationProgressSnapshot(progress,operation?.stage);
+ // A missing candidate property in a partial response is not proof of absence.
+ const failedWithoutCandidate=operation?.status==='FAILED'&&operation.candidate===null&&operation.appliedRevision==null&&
+  !!operation.draftId&&operation.draftId===CR()?.draftId&&!progress.reconciliationRequired;
+ const needsGuidance=failedWithoutCandidate&&progress.errorCode==='AUTHORING_CONTENT_INCOMPLETE'&&
+  !!progress.manualComponentRegeneration&&!progress.questionRecovery&&!progress.manualReviewArtifact&&
+  progress.issues?.some(issue=>issue?.code==='AUTHORING_COMPONENT_GUIDANCE_MISSING');
  const baseRevision=Number(operation?.baseRevision)||null,currentRevision=Number(CR()?.revision)||null;
  const historical=Boolean(progress.historyReadOnly||(baseRevision&&currentRevision&&baseRevision!==currentRevision));
  const historicalAdoptionAvailable=Boolean(historical&&operation?.status==='FAILED'&&
   (progress.actionAvailability?.incorporateRecoveredQuestion===true||progress.actionAvailability?.incorporateRecoveredDesign===true||
    progress.actionAvailability?.incorporateRecoveredPhaseQuestions===true));
  const diagnostic={operationId:operation?.id||null,status:operation?.status||'FAILED',stage:operation?.stage||progress.stage||'FAILED',
+  failedWithoutCandidate,needsGuidance,
   errorCode:progress.errorCode||operation?.errorCode||'GENERATION_REQUEST_UNCONFIRMED',artifactState:progress.artifactState||'NO_COMPLETE_CANDIDATE',
-  recoverable:Boolean(progress.recoverable),resumeAvailable:historical?false:Boolean(progress.resumeAvailable),scope:operation?.scope||null,
+  recoverable:Boolean(progress.recoverable),resumeAvailable:historical||needsGuidance?false:Boolean(progress.resumeAvailable),scope:operation?.scope||null,
   sourceRevision:Number(progress.sourceRevision)||baseRevision,historyReadOnly:historical,
   recoverableInventory:progress.recoverableInventory||null,
   decisionRequired:Boolean(progress.decisionRequired),recoveryTarget:progress.recoveryTarget||null,
@@ -913,11 +923,15 @@ App.act('crMoreGenerationHistory',el=>openGenerationHistory(el.dataset.cursor||'
 App.act('crInspectGenerationHistoryOperation',async el=>{
  const owner=captureCreatorContext(),id=el.dataset.operationId;
  try{const operation=(await App.api.get(`/api/v1/authoring/operations/${encodeURIComponent(id)}`,{timeout:45000}))?.operation;
-  if(!operation||!creatorContextIsCurrent(owner)||CR()?.draftId!==operation.draftId)return;
+  if(!operation||operation.id!==id||!creatorContextIsCurrent(owner)||CR()?.draftId!==operation.draftId)return;
   UI.close(true);
   if(operation.progress?.candidateDisposition?.decision==='DISCARDED')showDiscardedCandidateHistory(operation);
   else if(isDocumentImportOperation(operation)&&operation.status==='COMPLETED'&&Number(operation.baseRevision)===Number(CR().revision))await showDocumentImportOperation(operation);
-  else if(operation.status==='COMPLETED'&&Number(operation.baseRevision)===Number(CR().revision))showCandidateReviewModal(operation);
+  else if(operation.status==='COMPLETED'&&operation.candidate&&Number(operation.baseRevision)===Number(CR().revision)){
+   // Actions in the review drawer must target the inspected proposal.
+   App.mutate(state=>{state.creator.pendingOperation=operation},true);
+   showCandidateReviewModal(operation);
+  }
   else rememberGenerationFailure({...operation,progress:{...operation.progress,historyReadOnly:true}});
   App.refresh();
  }catch(error){UI.toast(error.message||'No se pudo abrir la operación guardada.','warn')}
@@ -1072,6 +1086,9 @@ function generationDiagnosticPanel(c){
   ${d.errorCode==='QUOTA_EXCEEDED'&&d.detailMessage?`<p data-testid="authoring-quota-detail">${e(d.detailMessage)}</p><small>Este diagnóstico corresponde al intento registrado. Si la cuota se amplió después, prepara un nuevo intento.</small>`:''}
   ${d.historyReadOnly||d.designRecovery||d.questionRecovery||(d.humanEscalation&&!editConflict)?'':recovery}
   ${!d.historyReadOnly&&d.status==='PENDING'?`<button type="button" class="btn btn-sm" data-act="crStopFailedGeneration" data-operation-id="${e(d.operationId)}" data-testid="authoring-cancel-operation">Cancelar generación y conservar avances</button>`:''}
+  ${d.status==='FAILED'&&d.needsGuidance?'<p class="callout warn" role="status">La pregunta editada perdió la orientación inicial que exige el diseño. Reanudar las mismas etapas no la recuperará. Revisa la orientación al comienzo del contexto de la pregunta en el borrador antes de iniciar otro intento.</p>':''}
+  ${d.status==='FAILED'&&d.failedWithoutCandidate&&d.operationId&&d.sourceRevision&&!d.resuming&&!d.pollLost&&!d.designRecovery&&!d.questionRecovery&&!d.humanEscalation&&!d.relationRecovery&&!d.manualReviewArtifact?
+   `<button type="button" class="btn btn-sec btn-sm" data-act="crStopFailedGeneration" data-operation-id="${e(d.operationId)}" data-testid="authoring-cancel-failed">Cancelar intento fallido de la revisión ${Number(d.sourceRevision)}</button>`:''}
   ${!view.global&&canResume?`<div class="row" style="margin-top:10px"><button class="btn btn-sm btn-pri" data-act="crResumeGeneration" data-operation-id="${e(d.operationId)}" ${d.retryReviewAvailable?'data-testid="authoring-review-retry"':''}>${d.retryReviewAvailable?'Reintentar revisión de la pregunta':'Reanudar etapas compatibles'}</button><small class="mut">${d.retryReviewAvailable?'Se conserva la pregunta y su evaluación; solo se solicita nuevamente un informe de revisión válido.':'Conserva el mismo trabajo; se volverán a generar solo etapas que no puedan reutilizarse.'}</small></div>`:''}
   ${!canResume&&d.errorCode==='QUOTA_EXCEEDED'&&(!d.scope||d.scope==='FULL')?`<div class="row" style="margin-top:10px"><button type="button" class="btn btn-sm btn-pri" data-act="crOpenAiModal" data-scope="FULL">Preparar un nuevo intento</button><small>Revisa la selección y pulsa Generar cuando esté lista.</small></div>`:''}
   ${!view.global&&!d.historyReadOnly&&!d.resuming&&d.status==='FAILED'&&(step||!canResume||d.manualReviewArtifact)?manualExit(d):''}
@@ -1185,12 +1202,18 @@ App.act('crResumeGeneration',async el=>{
 });
 App.act('crStopFailedGeneration',async el=>{
  const d=CR().generationDiagnostic,operationId=el?.dataset.operationId||d?.operationId;if(!operationId)return;
+ const owner=captureCreatorContext(),failed=el?.dataset.testid==='authoring-cancel-failed';
+ const sameFailure=()=>creatorContextIsCurrent(owner)&&CR()?.generationDiagnostic?.operationId===operationId&&
+  CR().generationDiagnostic.status==='FAILED'&&CR().generationDiagnostic.failedWithoutCandidate&&!CR().generationDiagnostic.resuming;
+ if(failed&&!sameFailure())return;
  const cancel=async()=>{
+  if(failed&&!sameFailure())throw new Error('El intento cambió. Consulta de nuevo el historial antes de cancelar.');
   if(el?.isConnected)el.disabled=true;
   try{
    const result=await App.api.post(`/api/v1/authoring/operations/${encodeURIComponent(operationId)}/cancel`,{});
+   if(failed&&result.operationId!==operationId)throw new Error('El servicio no confirmó la identidad del intento.');
    if(result.status==='CANCELLED'){
-    if(d?.operationId===operationId){App.mutate(state=>{state.creator.generationDiagnostic={...d,status:'CANCELLED',stage:'CANCELLED',errorCode:'AUTHORING_CANCELLED',resumeAvailable:false,
+    if(creatorContextIsCurrent(owner)&&CR()?.generationDiagnostic?.operationId===operationId&&d?.operationId===operationId){App.mutate(state=>{state.creator.generationDiagnostic={...d,status:'CANCELLED',stage:'CANCELLED',errorCode:'AUTHORING_CANCELLED',resumeAvailable:false,failedWithoutCandidate:false,needsGuidance:false,
       designRecovery:d.designRecovery?{...d.designRecovery,canRetry:false}:null}},true);refreshGenerationDiagnostic();}
     UI.toast(result.alreadyCancelled?'La operación ya estaba cancelada; el borrador y su evidencia se conservan.':'Generación cancelada. El borrador, los avances y el historial se conservan.','info');
     return true;
@@ -1201,7 +1224,8 @@ App.act('crStopFailedGeneration',async el=>{
   }catch(error){throw new Error(error.message||'No se pudo confirmar la cancelación.')}
   finally{if(el?.isConnected)el.disabled=false}
  };
- UI.confirm('Se detendrá el trabajo pendiente. Si el proveedor ya recibió una solicitud, su respuesta y consumo se conciliarán y quedarán archivados; el borrador y sus avances no se eliminarán.',cancel,
+ UI.confirm(failed?`El intento fallido de la revisión ${Number(d.sourceRevision)} no se podrá reanudar. Se conservarán el historial y los avances registrados. El borrador actual y las demás propuestas quedarán intactos.`:
+  'Se detendrá el trabajo pendiente. Si el proveedor ya recibió una solicitud, su respuesta y consumo se conciliarán y quedarán archivados; el borrador y sus avances no se eliminarán.',cancel,
   {title:'Cancelar generación',ok:'Cancelar generación',danger:true});
 });
 
@@ -1272,7 +1296,9 @@ App.openAuthoringDraft=async(draftId,options={})=>{
   const response=await App.api.get('/api/v1/authoring/drafts/'+encodeURIComponent(draftId));
   if(!creatorContextIsCurrent(openingOwner))return;
   const draft=response?.draft;if(!draft?.id)throw new Error('No se encontró el borrador solicitado.');
-  if(!App.ui.f.authoringQuestionsLoaded)await loadAuthoringQuestions();
+  // A draft opened from review owns the next workspace. Initializing an empty
+  // chat here would replace openingOwner before the identity check below.
+  if(!App.ui.f.authoringQuestionsLoaded)await loadAuthoringQuestions(false,false);
   if(!creatorContextIsCurrent(openingOwner))return;
   if(!App.ui.f.authoringQuestionsLoaded)throw new Error(App.ui.f.authoringQuestionsError||'No se pudo cargar el catálogo para reanudar el borrador.');
   const publication=draft.publication||{},targetIds=publication.targetSectionIds||[];
@@ -2224,7 +2250,7 @@ App.reg('docente','create',{label:'nav.createWorkshop',icon:'spark',nav:1,order:
  const draftsPanel=savedDrafts.length?UI.card('Borradores guardados','<div class="list">'+savedDrafts.map(d=>`<div class="li" data-testid="authoring-draft" data-draft-id="${e(d.id)}"><div class="grow"><b>${e(d.title||'Taller sin título')}</b><div><small>${e(d.status||'DRAFT')} · revisión ${Number(d.revision)||1}</small></div></div>${UI.btn('Abrir borrador','crOpenDraft',{kind:'sec',size:'sm',data:{draft:d.id}})}</div>`).join('')+'</div>')
   :App.ui.f.authoringDraftsLoading&&App.ui.f.authoringDraftsLoadingSubjectId===currentSubjectId?UI.callout('Cargando borradores de esta asignatura…','info','info')
   :App.ui.f.authoringDraftsError?UI.callout('No fue posible cargar los borradores guardados. Puedes continuar con el taller actual.','warn','alert'):'';
-  const applyReceipt=App.ui.f.crApplyReceipt,applyReceiptPanel=Boolean(applyReceipt)&&c.step==='proposal'&&applyReceipt.draftId===c.draftId?`<div class="callout info" role="status" aria-live="polite" tabindex="-1" data-testid="candidate-application-receipt"><div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><div class="grow"><b>${e(applyReceipt.title||'Propuesta aplicada al borrador')}</b><div>${e(applyReceipt.message||'Revisa el contenido y continúa con el borrador.')}</div></div><button type="button" class="btn btn-sm btn-sec" data-act="crDismissApplyReceipt" aria-label="Cerrar confirmación de aplicación">Cerrar</button></div></div>`:'';
+  const applyReceipt=App.ui.f.crApplyReceipt,applyReceiptPanel=Boolean(applyReceipt)&&c.step==='proposal'&&applyReceipt.draftId===c.draftId?`<div class="callout info" role="status" aria-live="polite" tabindex="-1" data-testid="candidate-application-receipt"><div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><div class="grow"><b>${e(applyReceipt.title||'Propuesta aplicada al borrador')}</b><div>${e(candidateReceiptMessage(applyReceipt,c.revision)||'Revisa el contenido y continúa con el borrador.')}</div></div><button type="button" class="btn btn-sm btn-sec" data-act="crDismissApplyReceipt" aria-label="Cerrar confirmación de aplicación">Cerrar</button></div></div>`:'';
   const dispositionReceipt=App.ui.f.crDispositionReceipt,dispositionReceiptPanel=Boolean(dispositionReceipt)&&c.step==='proposal'&&dispositionReceipt.draftId===c.draftId?`<div class="callout info" role="status" aria-live="polite" tabindex="-1" data-testid="candidate-disposition-receipt"><div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><div class="grow"><b>Propuesta descartada y guardada</b><div>${e(dispositionReceipt.message||'El borrador permanece intacto. El descarte no se puede deshacer, pero una nueva propuesta puede generarse.')}</div></div><button type="button" class="btn btn-sm btn-sec" data-act="crDismissDispositionReceipt">Cerrar</button></div></div>`:'';
  const generationHistoryAction=c.draftId?`<div class="row" style="justify-content:flex-end;margin:8px 0"><button type="button" class="btn btn-sm btn-sec" data-act="crLoadGenerationHistory" data-testid="authoring-generation-history-button">Ver historial de generaciones</button></div>`:'';
  const pendingCandidatePanel=c.pendingOperation?.candidate?`<div class="card" data-testid="authoring-pending-candidate" style="margin:10px 0;padding:12px;border:1px solid #f59e0b;background:#fffbeb"><div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><div class="grow"><b>Hay una propuesta de Daniela pendiente de decisión</b><div class="mut">${e(c.pendingOperation.candidate.title||'Propuesta sin título')} · ${candidateReviewIssues(c.pendingOperation).length} observación(es). No se ha aplicado ni publicado.</div></div>${UI.btn('Reabrir revisión','crReopenCandidate',{kind:'sec',size:'sm',data:{testid:'btn-reopen-candidate'}})}${UI.btn('Descartar propuesta','crRejectCandidate',{kind:'ghost',size:'sm',data:{testid:'btn-discard-pending-candidate'}})}</div></div>`:'';
@@ -2246,6 +2272,11 @@ App.reg('docente','create',{label:'nav.createWorkshop',icon:'spark',nav:1,order:
   </nav>${body}${other}${creatorActionProgress()}</div>`;
 }});
 App.act('crOpenDraft',el=>App.openAuthoringDraft(el.dataset.draft).catch(()=>{}));
+function candidateReceiptMessage(receipt,revision){
+ if(receipt.message)return receipt.message;
+ return receipt.appliedRevision?`Propuesta aplicada en la revisión ${receipt.appliedRevision}. El borrador actual está en la revisión ${revision??'—'}. Revisa el contenido antes de probar o iniciar su publicación.`:
+  `El borrador actual está en la revisión ${revision??'—'}, pero no se pudo confirmar la revisión exacta donde se aplicó esta propuesta. Consulta de nuevo el recibo antes de reintentar.`;
+}
 App.act('crDismissApplyReceipt',()=>{delete App.ui.f.crApplyReceipt;App.refresh()});
 App.act('crDismissDispositionReceipt',()=>{delete App.ui.f.crDispositionReceipt;App.refresh()});
 
@@ -3121,6 +3152,23 @@ App.act('crChooseHints',el=>{
  for(const choice of choices)choice.checked=el.dataset.choice==='all';
  choices[0]?.focus();
 });
+// Keep unsent edits with this exact proposal, outside the persisted draft.
+function candidateReviewKey(op,c=CR()){
+ return JSON.stringify([creatorContextEpoch,creatorContextScope(c),c?.workspaceId,c?.draftId,c?.revision,
+  op?.id,op?.draftId,op?.baseRevision,op?.requestHash||op?.request_hash]);
+}
+function reviewStillCurrent(op,modal=App.ui.modal){
+ if(!modal?.candidateReviewKey||modal.candidateReviewKey===candidateReviewKey(op))return true;
+ UI.toast('La propuesta o el borrador cambió. Vuelve a abrir la revisión antes de continuar.','warn');
+ return false;
+}
+function candidateInputs(container){
+ return [...container.querySelectorAll('[data-candidate-field],[data-candidate-question],[data-hint-item],textarea[data-edit-field],textarea[data-edit-question]')];
+}
+function candidateInputKey(input){
+ const d=input.dataset;
+ return JSON.stringify([d.candidateField,d.candidateQuestion,d.hintItem,d.hintIndex,d.editField,d.editQuestion]);
+}
 function showCandidateReviewModal(op) {
  const cand = op.candidate || {};
  const phases = cand.phases || [];
@@ -3252,6 +3300,21 @@ function showCandidateReviewModal(op) {
   body
  });
  const drawer=document.querySelector('.d7-proposal');
+ const key=candidateReviewKey(op,current);
+ if(App.ui.modal)App.ui.modal.candidateReviewKey=key;
+ const saved=deferredCandidateReviews.get(key),panel=document.querySelector('[data-testid="ai-candidate-modal"]');
+ if(panel&&saved){
+  for(const input of candidateInputs(panel)){
+   const value=saved.get(candidateInputKey(input));
+   if(value===undefined)continue;
+   if(input.type==='checkbox')input.checked=value;
+   else{
+    input.value=value;
+    const restore=input.closest('div')?.querySelector('[data-act=crRestoreSuggestion]');
+    if(restore)restore.hidden=value===input.defaultValue;
+   }
+  }
+ }
  drawer?.addEventListener('input',event=>{
   const field=event.target;
   if(!field.matches('textarea[data-edit-field],textarea[data-edit-question]'))return;
@@ -3264,7 +3327,16 @@ App.act('crRestoreSuggestion',el=>{
 });
 
 App.act('crReopenCandidate',()=>{const op=CR().pendingOperation;if(op?.candidate)showCandidateReviewModal(op);else UI.toast('No hay una propuesta pendiente para revisar.','info')});
-App.act('crDeferCandidate',()=>{if(App.ui.f.aiPreparation)App.ui.f.aiPreparation.open=false;UI.close();App.refresh();UI.toast('La propuesta queda pendiente. Puedes reabrirla desde este taller.','info')});
+App.act('crDeferCandidate',()=>{
+ const c=CR(),op=c.pendingOperation,panel=document.querySelector('[data-testid="ai-candidate-modal"]');
+ if(!reviewStillCurrent(op))return;
+ if(op&&panel){
+  const inputs=new Map(candidateInputs(panel).map(input=>[candidateInputKey(input),input.type==='checkbox'?input.checked:input.value]));
+  deferredCandidateReviews.set(candidateReviewKey(op,c),inputs);
+ }
+ if(App.ui.f.aiPreparation)App.ui.f.aiPreparation.open=false;
+ UI.close();App.refresh();UI.toast('La propuesta queda pendiente. Los cambios sin aplicar se conservan mientras sigas en esta revisión del editor.','info');
+});
 
 App.act('crPrerequisiteManual',()=>{UI.close(true);if(App.ui.f.aiPreparation)App.ui.f.aiPreparation.open=false;App.mutate(s=>{s.creator.step='proposal'});requestAnimationFrame(()=>[...document.querySelectorAll('.creator-tabs button')].find(b=>b.textContent.includes('Rúbrica'))?.click());});
 App.act('crPrerequisiteAI',()=>{UI.close(true);ensureAiPreparation(CR(),'RUBRIC');App.refresh();});
@@ -3831,6 +3903,7 @@ function selectedCandidateSelection(){
 }
 async function applyCandidateToDraft(editTarget=null,acceptDependencyImpact=false,candidateModalOwner=null,selection=null){
  const op = CR().pendingOperation;
+ if(!reviewStillCurrent(op,candidateModalOwner||App.ui.modal))return false;
  if (!op || !op.candidate) {
   UI.toast('No hay propuesta pendiente para aplicar', 'err');
   UI.close();
@@ -3890,6 +3963,7 @@ async function applyCandidateToDraft(editTarget=null,acceptDependencyImpact=fals
  const rememberReceipt=(receipt,draft,confirmed=true)=>{
   const receiptRevision=Number(receipt?.appliedRevision),hasExactReceipt=Number.isInteger(receiptRevision)&&receiptRevision>=0;
   if(!creatorContextIsCurrent(owner)||CR()?.draftId!==draftId){if(draft)rememberSavedCreatorDraft(source,draft);return false}
+  deferredCandidateReviews.clear();
   const current=CR(),currentFingerprint=stableJson([current.draftId,current.title,current.cfg,current.publication,current.revision]);
   if(currentFingerprint!==sourceFingerprint){
    App.ui.f.crApplyReceipt={draftId,title:'La propuesta se aplicó, pero hay cambios locales pendientes',
@@ -3911,8 +3985,6 @@ async function applyCandidateToDraft(editTarget=null,acceptDependencyImpact=fals
   App.ui.f.crDirty=false;
   if(App.ui.f.aiPreparation)App.ui.f.aiPreparation.open=false;
   App.ui.f.crApplyReceipt={draftId,title:confirmed?'Propuesta aplicada y guardada':hasExactReceipt?'Aplicación confirmada al recuperar la operación':'Aplicación guardada; recibo exacto pendiente',
-   message:hasExactReceipt?`Propuesta aplicada en la revisión ${receiptRevision}. Borrador actual: revisión ${draft?.revision??'—'}. Revisa el contenido antes de probar o iniciar su publicación.`:
-    `El borrador actual está en la revisión ${draft?.revision??'—'}, pero no se pudo confirmar la revisión exacta donde se aplicó esta propuesta. Consulta de nuevo el recibo antes de reintentar.`,
    operationId,appliedRevision:hasExactReceipt?receiptRevision:null};
   App.store.save();closeCandidateModal();App.refresh();
   if(!editTarget)requestAnimationFrame(()=>document.querySelector('[data-testid="candidate-application-receipt"]')?.focus({preventScroll:true}));
@@ -4026,6 +4098,7 @@ async function discardPendingCandidateDurably(){
   if(!disposition)throw error;
  }
  if(!creatorContextIsCurrent(owner)||CR()?.draftId!==draftId||CR()?.pendingOperation?.id!==operationId)return true;
+ deferredCandidateReviews.delete(candidateReviewKey(op));
  App.mutate(state=>{state.creator.pendingOperation=null},true);
  if(App.ui.f.aiPreparation)App.ui.f.aiPreparation.open=false;
  App.ui.f.crDispositionReceipt={draftId,operationId,decidedAt:disposition.decidedAt,
@@ -4040,9 +4113,11 @@ async function discardPendingCandidateDurably(){
 }
 App.act('crRejectCandidate',()=>{
  const operation=CR()?.pendingOperation;
+ const review=App.ui.modal;
+ if(!reviewStillCurrent(operation,review))return;
  if(!operation?.candidate){UI.toast('No hay una propuesta pendiente para descartar.','info');return}
  UI.confirm(`Se descartará de forma permanente la propuesta «${e(operation.candidate.title||'Propuesta sin título')}». No se aplicará ni se modificará el borrador. La propuesta seguirá disponible en el historial solo para consulta.`,
-  ()=>discardPendingCandidateDurably(),{title:'Descartar propuesta guardada',ok:'Descartar propuesta',danger:true});
+  ()=>reviewStillCurrent(CR()?.pendingOperation,review)&&discardPendingCandidateDurably(),{title:'Descartar propuesta guardada',ok:'Descartar propuesta',danger:true});
 });
 App.act('crAddExample',el=>{
  const cfg=CR().cfg,phase=cfg.phases?.[Number(el.dataset.pi)];
@@ -4576,11 +4651,11 @@ App.act('crItemReference',el=>{
  });
 });
 function supportPlanFromForm(d){
- const type=d.supportType||'NONE',rows=(d.supportRows||'').split('\n').map(x=>x.trim()).filter(Boolean),columns=(d.supportColumns||'').split(',').map(x=>x.trim()).filter(Boolean);
+ const type=d.supportType||'NONE',rows=(d.supportRows||'').split('\n').map(x=>x.trim()).filter(Boolean),columns=type==='TABLE'?(d.supportColumns||'').split(',').map(x=>x.trim()).filter(Boolean):[];
  if(type==='NONE')return {type:'NONE',trigger:d.supportTrigger||'ON_REQUEST',rows:[],columns:[],reviewed:false};
  if(type==='TABLE'&&(!rows.length||!columns.length))return {error:'La tabla necesita al menos una fila y una columna.'};
  const usage=d.supportUsage||'SCAFFOLD';
- const values=(d.supportValues||'').trim()?(d.supportValues||'').split('\n').map(row=>row.split('|').map(cell=>cell.trim())):undefined;
+ const values=type==='TABLE'&&(d.supportValues||'').trim()?(d.supportValues||'').split('\n').map(row=>row.split('|').map(cell=>cell.trim())):undefined;
  if(type==='FUNCTION_GRAPH'){
   const graph=UI.graph.read(d);
   if(graph.panels.some(p=>!p.family))return {error:'Elige la función de cada panel o solicita una propuesta.'};
@@ -4589,7 +4664,9 @@ function supportPlanFromForm(d){
   return {type,graph,usage,trigger:usage==='REQUIRED_INPUT'?'INITIAL':d.supportTrigger,title:(d.supportTitle||'').trim(),content:(d.supportContent||'').trim(),reviewed:false};
  }
  if(usage==='REQUIRED_INPUT'&&!['TABLE','TEXT'].includes(type))return {error:'Elige una gráfica de función, texto o tabla para los datos necesarios.'};
- if(usage==='REQUIRED_INPUT'&&type==='TABLE'&&(!values||values.length!==rows.length||values.some(row=>row.length!==columns.length||row.some(cell=>!cell))))return {error:'Completa los valores de cada celda de la tabla requerida.'};
+ if(type==='TABLE'&&(rows.length>8||columns.length>6||rows.some(row=>row.length>100)||columns.some(col=>col.length>80)))return {error:'Usa hasta 8 filas con nombres de 100 caracteres y 6 columnas con nombres de 80 caracteres.'};
+ if(type==='TABLE'&&(usage==='REQUIRED_INPUT'||values)&&(!values||values.length!==rows.length||values.some(row=>row.length!==columns.length||row.some(cell=>!cell))))return {error:usage==='REQUIRED_INPUT'?'Completa los valores de cada celda de la tabla requerida.':'Completa los valores de cada celda de la tabla o deja los valores en blanco.'};
+ if(values?.some(row=>row.some(cell=>cell.length>400)))return {error:'Usa hasta 400 caracteres por celda de la tabla.'};
  if(usage==='REQUIRED_INPUT'&&type==='TEXT'&&!(d.supportContent||'').trim())return {error:'Escribe el contenido del material requerido.'};
  return {type,usage,...(values?{values}:{}),trigger:usage==='REQUIRED_INPUT'?'INITIAL':d.supportTrigger||'ON_REQUEST',title:(d.supportTitle||'').trim(),content:(d.supportContent||'').trim(),rows,columns,altText:(d.supportAltText||'').trim(),reviewed:false};
 }
@@ -4789,7 +4866,8 @@ function openAssessmentEditor(item,proposal){
  const evenWeights=count=>Array.from({length:count},(_,i)=>Math.floor(10000/count)+(i<10000%count?1:0));
  const plannedComponents=()=>{
   if(Array.isArray(activityPlan?.scoringComponents))return activityPlan.scoringComponents;
-  if(spec.version===4)return (spec.componentScoring?.components||[]).map(component=>({id:component.id,label:component.label,criterionId:component.criterionId,
+  // A single scored achievement is valid without an optional multi-part plan.
+  if(spec.version===4&&spec.componentScoring?.components?.length>1)return spec.componentScoring.components.map(component=>({id:component.id,label:component.label,criterionId:component.criterionId,...(component.mathRole?{mathRole:component.mathRole}:{}),
    competencyIds:component.competencyIds||[],learningObjectiveIds:component.learningObjectiveIds||[],conceptIds:component.conceptIds||[],curriculumCriterionIds:component.curriculumCriterionIds||[],
    demandRole:requirements.find(r=>component.requirementIds?.includes(r.id))?.demandRole||'PRODUCT',evidenceIds:[...new Set(component.requirementIds?.flatMap(id=>requirements.find(r=>r.id===id)?.evidenceIds||[])||[])],weightBps:component.weightBps}));
   return [];
@@ -4831,8 +4909,13 @@ function openAssessmentEditor(item,proposal){
    {
     activityPlan.responseDemand={version:2,product:String(d.planProduct||'').trim(),justification:d.planJustification||'NOT_REQUIRED',support:d.planSupport||'NOT_REQUIRED',procedure:d.planProcedure||'NOT_REQUIRED'};
     activityPlan.preparation={...activityPlan.preparation,assumedKnowledge:String(d.planAssumed||'').split('\n').map(s=>s.trim()).filter(Boolean),newLearning:String(d.planNew||'').trim(),support:String(d.planPreparationSupport||'').trim(),rationale:String(d.planRationale||'').trim()};
-    const planned=parsePlannedComponents(d.planScoringComponents);
-    if(planned.length)activityPlan.scoringComponents=planned;else delete activityPlan.scoringComponents;
+    // An unchanged textarea can be a preview derived from the cards. Parsing it
+    // as an explicit plan would discard cards added since the previous render.
+    const planField=form.elements.planScoringComponents;
+    if(planField&&planField.value!==planField.defaultValue){
+     const planned=parsePlannedComponents(d.planScoringComponents);
+     if(planned.length)activityPlan.scoringComponents=planned;else delete activityPlan.scoringComponents;
+    }
    }
   }
   contextDependencyIds=priorItems.filter(row=>row.item.id&&d[`contextDependency_${row.item.id}`]===true).map(row=>String(row.item.id));
@@ -4859,7 +4942,9 @@ function openAssessmentEditor(item,proposal){
     const source=curriculum[field]||[],key={competencyIds:'competency',learningObjectiveIds:'objective',conceptIds:'concept',curriculumCriterionIds:'curriculumCriterion'}[field];
     return source.filter(id=>d[k+key+'_'+id]===true);
    };
-   return {...component,label:(d[k+'label']||component.label||'').trim(),criterionId:d[k+'criterion']||component.criterionId||'',weightBps:scorePlan.length?component.weightBps:(Number.isFinite(weight)?Math.round(weight*100):0),requirementIds,
+   const weightField=form.elements[k+'weight'];
+   const weightEdited=weightField&&weightField.value!==weightField.defaultValue;
+   return {...component,label:(d[k+'label']||component.label||'').trim(),criterionId:d[k+'criterion']||component.criterionId||'',weightBps:scorePlan.length&&!weightEdited?component.weightBps:(Number.isFinite(weight)?Math.round(weight*100):0),requirementIds,
     competencyIds:readCurriculum('competencyIds'),learningObjectiveIds:readCurriculum('learningObjectiveIds'),conceptIds:readCurriculum('conceptIds'),curriculumCriterionIds:readCurriculum('curriculumCriterionIds'),
     mathRole:d[k+'mathRole']||undefined,
     levels:[{id:'none',achievementBps:0,label:'Sin evidencia',descriptor:(d[k+'zeroDesc']||'No hay evidencia suficiente para acreditar este componente.').trim()},
@@ -4978,6 +5063,10 @@ function openAssessmentEditor(item,proposal){
    onSubmit:(d,form)=>{
      const captured=capture();if(captured?.d)d=captured.d;
      const planEnabled=form.elements.planEnabled?.checked===true;
+      if(planEnabled&&activityPlan?.scoringComponents?.length===1){
+       UI.toast('Revisa el plan de componentes. Incluye al menos dos logros o deja el campo vacío para usar las tarjetas.','err');
+       form.elements.planScoringComponents?.focus();return false
+      }
       if(contextDependencyIds.length>6){UI.toast('Selecciona como máximo 6 respuestas previas para contextualizar esta pregunta.','err');return false}
     const built=requirements.map((_,i)=>{const {hints,...requirement}=read(d,i);return {...requirement,supportHints:hints}}),availableCriterionIds=new Set(criteria.map(id=>String(id)));
     if(!built.length||built.some(r=>!r.label||!r.criterionId||!availableCriterionIds.has(String(r.criterionId))||!r.description)){UI.toast('Cada requisito necesita nombre, un criterio disponible seleccionado y descripción.','err');return false}
@@ -5006,7 +5095,11 @@ function openAssessmentEditor(item,proposal){
     if(planEnabled){
       const evidenceUnits=activityPlan?.evidenceUnits||[],evidenceIds=evidenceUnits.map(unit=>String(unit.id||'')),availableCriteria=new Set(rubricCatalog.map(row=>String(row.id))),priorActivityIds=new Set(planPrerequisites.map(row=>String(row.item.activityPlan.activityId)));
       const duplicateActivity=(CR().cfg.phases||[]).flatMap(phase=>phase.items||[]).some(row=>row!==item&&row.activityPlan?.activityId===activityPlan?.activityId);
-      const invalidEvidence=evidenceUnits.some(unit=>!String(unit.id||'').trim()||!String(unit.description||'').trim()||/[|\n]/.test(String(unit.id||'')))||new Set(evidenceIds).size!==evidenceIds.length;
+      if(evidenceIds.some(id=>!/^ev_[a-zA-Z0-9_-]{1,58}$/.test(id))){
+       UI.toast('Cada ID de evidencia debe empezar por ev_ y continuar con 1 a 58 letras sin tildes, números, guiones o guiones bajos. Por ejemplo, ev_1.','err');
+       form.elements.planEvidenceUnits?.focus();return false
+      }
+      const invalidEvidence=evidenceUnits.some(unit=>!String(unit.description||'').trim())||new Set(evidenceIds).size!==evidenceIds.length;
       if(!activityPlan?.activityId||duplicateActivity||!String(activityPlan.purpose||'').trim()||!String(activityPlan.cognitiveOperation||'').trim()||!evidenceUnits.length||invalidEvidence
         ||!activityPlan.criterionIds?.length||activityPlan.criterionIds.some(id=>!availableCriteria.has(String(id)))
         ||(activityPlan.prerequisiteActivityIds||[]).some(id=>!priorActivityIds.has(String(id)))){
@@ -5028,12 +5121,13 @@ function openAssessmentEditor(item,proposal){
       if(built.some(requirement=>!activityPlan.criterionIds.includes(requirement.criterionId)||!requirement.evidenceIds?.length||requirement.evidenceIds.some(id=>!allowedEvidence.has(String(id))))){
         UI.toast('Cada requisito debe apuntar a un criterio y al menos una evidencia de esta actividad. Ajusta las asociaciones antes de guardar.','err');return false
       }
-       const planned=activityPlan.scoringComponents||[];
+       const planned=plannedComponents();
       if(planned.length){
         const validRoles=new Set(['PRODUCT','JUSTIFICATION','SUPPORT','PROCEDURE']),plannedIds=planned.map(component=>String(component.id||'')),plannedWeight=planned.reduce((total,component)=>total+(Number(component.weightBps)||0),0);
         const planMalformed=planned.length<2||planned.length>12||new Set(plannedIds).size!==plannedIds.length||plannedWeight!==10000||planned.some(component=>!component.label||!availableCriteria.has(String(component.criterionId))||!activityPlan.criterionIds.includes(component.criterionId)||!validRoles.has(component.demandRole)||!Array.isArray(component.evidenceIds)||!component.evidenceIds.length||component.evidenceIds.some(id=>!/^ev_[a-zA-Z0-9_-]{1,58}$/.test(String(id))||!allowedEvidence.has(String(id)))||new Set(component.evidenceIds).size!==component.evidenceIds.length);
         const invalidMapping=components.some(component=>{const plan=planned.find(row=>row.id===component.id);return !plan||component.requirementIds.some(id=>{const requirement=built.find(row=>row.id===id);return !requirement||requirement.criterionId!==plan.criterionId||!requirement.evidenceIds?.length||requirement.evidenceIds.some(evidenceId=>!plan.evidenceIds.includes(evidenceId))})});
         if(planMalformed||invalidMapping||components.length!==planned.length||components.some(component=>{const plan=planned.find(row=>row.id===component.id);return !plan||component.label!==plan.label||component.criterionId!==plan.criterionId||component.weightBps!==plan.weightBps})){UI.toast('Revisa el plan de componentes: cada requisito debe quedar asignado una sola vez a un logro con criterio, evidencia y peso válidos.','err');return false}
+       activityPlan.scoringComponents=planned;
       }
     }
      const next={version:4,responseType:d.responseType||'OPEN_TEXT',evidencePolicy:d.evidence,requirements:built,componentScoring:{version:1,components},...(spec.methodPolicy?{methodPolicy:spec.methodPolicy}:{}),
@@ -5688,6 +5782,14 @@ function applyParsedCurriculum(parsed,fileName,analysis={},accepted=null){
   const importStamp=stableJson([original.workspaceId,original.revision,original.cfg]);
   const usesCriteria=it=>it.assessmentSpec||it.curriculum?.criterionIds?.length||it.activityPlan?.criterionIds?.length;
   const rubricAllowed=annotations.rubric.length&&!original.cfg.rubricCriteria?.length;
+  // Unclassified source lines are review prompts only. They must not turn
+  // into student-facing exercises, especially if the text contains answers.
+  const unplaced=!tasks.length?String(analysis.documentText||'').split(/\r?\n/).map(line=>line.trim())
+   .filter(line=>/^\d{1,3}[.)]\s+\S/u.test(line)):[];
+  const pendingLines=unplaced.length?`<section class="callout warn" style="display:block" data-testid="document-unplaced">
+   <b>Revisa estas líneas numeradas del documento</b><p>La propuesta no contiene preguntas. Si alguna línea es una consigna, añádela al borrador y completa su evaluación. Comprueba que no incluya respuestas privadas.</p>
+   <ul>${unplaced.slice(0,50).map(line=>`<li data-testid="document-unplaced-line">${e(line)}</li>`).join('')}</ul>
+   ${unplaced.length>50?'<small>Hay más líneas numeradas. Consulta el texto leído completo.</small>':''}</section>`:'';
   const shownPoints=(parsed.phases||[]).flatMap(ph=>(ph.items||[]).map(annotations.points)).filter(Boolean);
   const numericChoices=`${shownPoints.length?`<label class="d7-numeric" style="display:block;margin:10px 0"><input type="checkbox" name="literalPoints"> Usar los puntos escritos en las preguntas elegidas · ${shownPoints.join(' / ')}</label>`:''}
    ${rubricAllowed?`<label class="d7-numeric" style="display:block;margin:10px 0"><input type="checkbox" name="literalRubric"> Preferir la rúbrica del archivo a la sugerida · ${annotations.rubric.map(r=>e(r.name)+' ('+r.weight+' %)').join(' · ')}</label>`:''}`;
@@ -5705,13 +5807,16 @@ function applyParsedCurriculum(parsed,fileName,analysis={},accepted=null){
     }).join('');
     return `<div class="card" style="margin:8px 0;padding:10px" data-testid="document-review-field"><b>Fases y preguntas</b><p data-testid="document-question-summary">${literalCount} del documento · ${suggestedCount} sugeridas. ${empty?'Solo se marcan las consignas verificadas. Se respeta el orden del archivo cuando las fases y dependencias lo permiten.':'Elige qué añadir. Las preguntas actuales se conservan.'}${suggestedCount?' Una sugerencia puede reformular la misma pregunta.':''}</p>${phaseRows}<details><summary>Comparar fases completas, incluidas respuestas privadas</summary><b>Actual</b><pre style="white-space:pre-wrap;max-height:25vh;overflow:auto">${e(preview(before))}</pre><b>Documento</b><pre style="white-space:pre-wrap;max-height:40vh;overflow:auto">${e(preview(after))}</pre></details></div>`;
    }
-   return `<div class="card" style="margin:8px 0;padding:10px" data-testid="document-review-field"><label><input type="checkbox" name="take_${index}" ${empty?'checked':''}> <b>${e(names[key]||key)}</b> · ${origin(key)}${empty?' · vacío en el borrador':' · conservar valor actual si no lo seleccionas'}</label><details><summary>Comparar valor actual y propuesta completos</summary><b>Actual</b><pre style="white-space:pre-wrap;max-height:25vh;overflow:auto">${e(preview(before))}</pre><b>Documento</b><pre style="white-space:pre-wrap;max-height:40vh;overflow:auto">${e(preview(after))}</pre></details></div>`;
+   // Preserve selection on a usable, unweighted guide. With missing tasks
+   // or written percentages, the teacher must choose the rubric explicitly.
+   const selectDefault=empty&&(key!=='rubricCriteria'||(literalCount>0&&!/\d\s*%/u.test(text)));
+   return `<div class="card" style="margin:8px 0;padding:10px" data-testid="document-review-field"><label><input type="checkbox" name="take_${index}" ${selectDefault?'checked':''}> <b>${e(names[key]||key)}</b> · ${origin(key)}${empty?' · vacío en el borrador':' · conservar valor actual si no lo seleccionas'}</label><details><summary>Comparar valor actual y propuesta completos</summary><b>Actual</b><pre style="white-space:pre-wrap;max-height:25vh;overflow:auto">${e(preview(before))}</pre><b>Documento</b><pre style="white-space:pre-wrap;max-height:40vh;overflow:auto">${e(preview(after))}</pre></details></div>`;
   }).join('');
   UI.modal({className:'d7-dialog',title:'Revisar propuesta del documento',wide:true,submit:'Aplicar campos seleccionados',
    body:`<div class="callout info" data-testid="document-review-summary">El archivo «${e(fileName)}» quedó guardado como evidencia de conversión. Elige qué campos incorporar y si el taller podrá usarlo como fuente; guarda el borrador para confirmar esa selección. Las respuestas privadas y la rúbrica requieren revisión antes de publicar.</div>${(analysis.warnings||[]).length?`<div role="status" class="callout warn">${analysis.warnings.map(w=>e(String(w))).join('<br>')}</div>`:''}${analysis.documentText?`<details class="d7-origin"><summary>Contrastar con el texto leído · ${e(String(analysis.documentText.length))} caracteres</summary>
     <p>Comprueba datos, anexos y condiciones que puedan entrar en conflicto. La extracción de texto puede omitir elementos visuales.</p>
     <pre tabindex="0" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:32vh;overflow:auto">${e(analysis.documentText)}</pre></details>`:''}
-    ${numericChoices}<label><input type="checkbox" name="selectSource" checked> Seleccionar este archivo como fuente del taller</label><div style="max-height:55vh;overflow:auto">${rows}</div>`,
+    ${pendingLines}${numericChoices}<label><input type="checkbox" name="selectSource" checked> Seleccionar este archivo como fuente del taller</label><div style="max-height:55vh;overflow:auto">${rows}</div>`,
    onSubmit:data=>{
     if(CR().draftId!==original.draftId||Number(CR().revision)!==Number(original.revision)||sectionSubject()!==sub){UI.toast('El borrador cambió; vuelve a abrir la propuesta documental.','warn');return false}
     if(stableJson([CR().workspaceId,CR().revision,CR().cfg])!==importStamp){UI.toast('El taller cambió. Vuelve a revisar la guía.','warn');return false}

@@ -98,6 +98,80 @@ App.loadStudentProfile=async(force=false)=>{
  refreshProfile(key);
 };
 
+// Keep the initial profile on the lightweight summary. Only request this student's
+// history on demand and pair it with the official grades in the current section.
+App.act('profileHistory',async()=>{
+ const key=profileKey(),resource=resources.get(key),enrollment=resource?.enrollment;
+ if(!enrollment||resource.historyLoading)return;
+ if(resource.history){
+  resource.historyOpen=!resource.historyOpen;
+  refreshProfile(key);
+  return;
+ }
+ const student=App.me('estudiante').id;
+ resource.historyLoading=true;
+ resource.historyError=false;
+ refreshProfile(key);
+ try{
+  const query=new URLSearchParams({sectionId:enrollment.section_id,subjectId:enrollment.subject_id,view:'full'});
+  const response=await App.api.get('/api/v1/insight/student/'+encodeURIComponent(student)+'?'+query,{routeScoped:true});
+  const profile=response?.profile;
+  if(!response?.success||profile?.studentId!==student||profile?.subjectId!==enrollment.subject_id||
+      profile?.sectionId!==enrollment.section_id||!Array.isArray(profile.competencies))throw new Error('No se pudo confirmar el perfil seleccionado.');
+  resource.history=profile.competencies.flatMap(comp=>{
+   // Revisions for the same evaluation update one piece of evidence per competency.
+   const latest=new Map();
+   for(const row of Array.isArray(comp.history)?comp.history:[]){
+    if(row?.status!=='CONFIRMED_TEACHER'||!row.evaluationId||!row.assignmentId||!Number.isInteger(row.level)||!UI.LEVELS[row.level])continue;
+    const prior=latest.get(row.evaluationId);
+    if(prior&&Number(prior.at)>Number(row.confirmedAt))continue;
+    latest.set(row.evaluationId,{name:comp.competencyName||comp.competencyCode||'Competencia',level:row.level,mode:row.independenceMode,
+     at:row.confirmedAt,evaluationId:row.evaluationId,assignmentId:row.assignmentId});
+   }
+   return [...latest.values()];
+  }).sort((a,b)=>b.at-a.at);
+  resource.historyOpen=true;
+ }catch(_error){resource.historyError=true}
+ finally{resource.historyLoading=false;refreshProfile(key)}
+});
+
+function confirmedHistory(resource){
+ if(resource?.gradesStatus!=='success'||!resource.grades.length)return '';
+ if(resource.historyLoading)return UI.loading('Consultando el historial de evidencias…');
+ if(resource.historyError)return '<p role="alert">No se pudo consultar el historial de esta materia.</p>'+UI.btn('Reintentar historial','profileHistory',{size:'sm',kind:'sec'});
+ const toggle=UI.btn(resource.historyOpen?'Ocultar historial':'Ver historial de evidencias','profileHistory',{size:'sm',kind:'sec'});
+ if(!resource.historyOpen)return toggle;
+ const grades=new Map(resource.grades.map(grade=>[grade.id,grade]));
+ const rows=resource.history.filter(row=>grades.get(row.evaluationId)?.assignmentId===row.assignmentId);
+ const items=rows.map(row=>{
+  const mode=row.mode==='ASSISTED'?'Con ayuda':row.mode==='INDEPENDENT'?'Sin ayuda':'';
+  const when=new Date(Number(row.at));
+  const date=row.at&&Number.isFinite(when.getTime())?when.toLocaleDateString('es-CO'):'';
+  return `<li data-history-grade="${e(row.evaluationId)}"><b>${e(grades.get(row.evaluationId).workshopTitle)}</b>
+   <div>${e(row.name)} · ${e(UI.LEVELS[row.level].n)}</div>
+   <small class="mut">${e([mode,date].filter(Boolean).join(' · '))}</small></li>`;
+ }).join('');
+ return `${toggle}<section data-testid="profile-evidence-history"><h3>Evidencias confirmadas por tu docente</h3>
+  ${items?`<ul>${items}</ul>`:'<p>No hay evidencias confirmadas para las notas cargadas.</p>'}
+  ${resource.gradesPage?.hasMore?'<p>Usa «Cargar más calificaciones» para consultar las evidencias de otras notas.</p>':''}</section>`;
+}
+
+function publishedFeedback(resource){
+ let content;
+ if(!resource||resource.gradesStatus==='loading')content=UI.loading('Consultando comentarios de las notas…');
+ else if(resource.gradesStatus==='error')content='<p>No se pudieron consultar los comentarios. Reintenta en «Calificaciones oficiales publicadas».</p>';
+ else if(resource.gradesStatus==='success'){
+  const feedback=resource.grades.filter(grade=>grade.teacherNote?.trim());
+  content=feedback.length?feedback.map(grade=>`<p><b>${e(grade.workshopTitle)}</b><br>${e(grade.teacherNote)}</p>`).join('')
+   :'<p>Las notas cargadas no incluyen comentarios.</p>';
+  if(resource.gradesMoreLoading)content+=UI.loading('Consultando más notas…');
+  else if(resource.gradesMoreError)content+='<p>No se pudieron cargar más notas. Vuelve a pulsar «Cargar más calificaciones».</p>';
+  else if(resource.gradesPage?.hasMore)content+='<p>Quedan notas por consultar. Usa «Cargar más calificaciones» para ver si tienen comentarios.</p>';
+ }else return '';
+ return `${confirmedHistory(resource)}<section data-testid="profile-published-feedback"><h3>Comentarios de notas publicadas</h3>
+  ${content}</section>`;
+}
+
 function officialGrades(resource){
  let content;
  if(!resource||resource.gradesStatus==='loading')content=UI.loading('Cargando calificaciones publicadas…');
@@ -172,7 +246,8 @@ App.reg('estudiante','profile',{
   const pr=subjId?Q.profile(me.id,subjId):[],rec=serverRec?.text?serverRec:{text:resource?.loading?'Consultando tus recomendaciones…':'Aún no hay una recomendación disponible.'};
   const mastery=resource?.profile?.profile?.competencies;
   const progress=Array.isArray(mastery)?mastery.map(item=>({comp:{name:item.competencyName||item.competencyCode},level:item.status==='CONFIRMED_TEACHER'?item.currentLevel:null,
-   pendingLevel:item.status==='AI_PROPOSAL_PENDING'?item.currentLevel:null,independent:Number(item.independentEvidenceCount||0)>0,levelForUi:item.currentLevel,status:item.status})):pr;
+   pendingLevel:item.status==='AI_PROPOSAL_PENDING'?item.currentLevel:null,independentCount:item.independentEvidenceCount,
+   assistedCount:item.assistedEvidenceCount,levelForUi:item.currentLevel,status:item.status})):pr;
   const sectionId=selected?.section_id;
   const myEv=Q.evOf(x=>sectionId!=null&&x.studentId===me.id&&x.review?.status!=='dis'&&Q.asg(x.assignmentId)?.sectionId===sectionId);
   const summary=resource?.profile?.profile?.summary,totH=summary?.totalHints??null,totA=summary?.totalAttempts??null;
@@ -195,7 +270,8 @@ App.reg('estudiante','profile',{
    ${UI.card('Competencias en desarrollo y origen del estado (§26.15)',`<div class="list">${progress.map(p=>{
     const l=p.level??null,pend=p.level==null&&p.pendingLevel!=null;
     const origin=p.level!=null?'Confirmado por docente':pend?'Propuesta IA pendiente':'Evidencia insuficiente';
-    const cond=l==null?'':(p.independent===true?' · Logro independiente':' · Logro bajo condiciones asistidas');
+    const cond=l!=null&&[p.independentCount,p.assistedCount].every(n=>Number.isSafeInteger(n)&&n>=0)
+     ?`<br><small class="mut" data-testid="profile-evidence-counts">Evidencias sin ayuda (${p.independentCount}) · Con ayuda (${p.assistedCount})</small>`:'';
     return `<div class="li"><div class="grow"><div class="t">${e(p.comp.name)}</div><div class="s">${l==null?'Aún sin evidencias':UI.LEVELS[l].n}${cond}<br><small class="mut">Origen: <b>${origin}</b></small></div></div>${UI.lvl(l,pend)}${UI.levelTag(l,pend)}</div>`;
    }).join('')}</div>
     <hr><small class="mut"><b>Origen del estado:</b> Confirmado por docente · Propuesta IA pendiente · Evidencia insuficiente · Logro bajo condiciones asistidas · Logro independiente.</small>`)}
@@ -205,7 +281,7 @@ App.reg('estudiante','profile',{
      <small class="mut">${e(w?.title||'Taller')} · ${e(ev.activity)} · ${e(ev.help)}</small>
      <div style="margin:4px 0">“${e(ev.response)}”</div>
      ${rv.status==='ok'?`<small style="color:var(--ok)">✔ Confirmado por tu docente${rv.note?': “'+e(rv.note)+'”':''}</small>`:rv.status==='mod'?`<small style="color:var(--info)">👩‍🏫 Docente ajustó el nivel${rv.note?': “'+e(rv.note)+'”':''}</small>`:rv.status==='more'?`<small style="color:var(--warn)">👩‍🏫 Tu docente pide un ejercicio adicional${rv.note?': “'+e(rv.note)+'”':''}</small>`:`<small class="mut">Propuesta IA pendiente${ai.conf!=null?' · '+e(String(ai.conf))+'% conf.':''}${ai.suggestedScore!=null?' · sugerido '+e(String(ai.suggestedScore))+'/5.0':' · sin propuesta numérica'} · en espera de revisión docente</small>`}
-    </div>`}).join('')}</div>`:UI.empty('Completa una tutoría para ver tus evidencias aquí','file'))}
+    </div>`}).join('')}</div>`:selected?publishedFeedback(resource):'')}
   </div>`);
 }});
 App.act('profSub',el=>{App.ui.f.psub=el.value;App.refresh()});

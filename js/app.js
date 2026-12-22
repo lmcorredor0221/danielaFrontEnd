@@ -16,7 +16,7 @@ function shell(role,key,param){
  const workshopMode=role==='estudiante'&&key==='workshop';
  const unread=s.notifs.filter(n=>!n.read&&(n.to===u.id||n.to==='role:'+role)).length;
  const sec=role==='docente'?App.q.sectionOfTeacher():null;
- const link=(k,d)=>`<a class="navl ${k===key?'on':''}" ${workshopMode?`href="#/${role}/${k}"`:''} data-go="${role}/${k}">${UI.i(d.icon,18)}<span>${t(d.label)}</span>${navBadge(role,k,s,unread,sec)}</a>`;
+ const link=(k,d)=>`<a class="navl ${k===key?'on':''}" href="#/${role}/${k}" ${k===key?'aria-current="page"':''} data-go="${role}/${k}">${UI.i(d.icon,18)}<span>${t(d.label)}</span>${navBadge(role,k,s,unread,sec)}</a>`;
  const groups=(App.help&&App.help.NAV_GROUPS[role])||[{title:'',keys:items.map(x=>x[0])}];
  const sideLinks=groups.map(g=>{
   const gItems=g.keys.filter(k=>App.routes[role][k]&&App.routes[role][k].nav);
@@ -25,17 +25,18 @@ function shell(role,key,param){
  }).join('');
  const bot=items.filter(([k])=>k!=='guide').slice(0,4);
  let body;try{body=def.render(param)}catch(err){console.error(err);body=UI.page('Error de render',e(err.message),`<pre>${e(err.stack)}</pre>`)}
+ const sideTag=App.ui.menu?'div':'aside';
  const sideCol=!!App.ui.sideCollapsed,foc=!!App.ui.focusMode;
  return `<div id="app" class="role-${role}${sideCol?' side-collapsed':''}${foc?' focus-mode':''}${workshopMode?' workshop-mode':''}">
-  <aside id="side" class="${App.ui.menu?'open':''}" aria-label="Navegación" ${workshopMode&&App.ui.menu?'role="dialog" aria-modal="true"':''}>
-   <div class="brandbox"><div class="logo">${s.brand.logo?`<img src="${s.brand.logo}" alt="">`:e(s.brand.name[0])}</div><span>${e(s.brand.name)}</span><span class="sp"></span><button type="button" class="btn ghost sm" data-act="${workshopMode?'menu':'toggleLeftPanel'}" title="${workshopMode?'Cerrar menú lateral':'Ocultar panel izquierdo'}" aria-label="${workshopMode?'Cerrar menú lateral':'Ocultar panel izquierdo'}">${workshopMode?'✕':'◧'}</button></div>
-   ${sec?(()=>{const period=App.q.period(sec.periodId);return `<div class="ctxbox" data-go="docente/sections" data-testid="active-academic-context"><small>Edición activa · cambiar</small><br><b>${e(App.q.secName(sec))}</b><br><small>${e(App.q.subject(sec.subjectId)?.name||'Materia')} · ${e(period?.name||'Período pendiente')}</small><br><small>${e(sec.days+' '+sec.start)}${period?.lifecycleStatus?` · ${e(period.lifecycleStatus)}`:''}</small></div>`})():''}
+  <${sideTag} id="side" class="${App.ui.menu?'open':''}" aria-label="Navegación" ${App.ui.menu?'role="dialog" aria-modal="true"':''}>
+   <div class="brandbox"><div class="logo">${s.brand.logo?`<img src="${s.brand.logo}" alt="">`:e(s.brand.name[0])}</div><span>${e(s.brand.name)}</span><span class="sp"></span><button type="button" class="btn ghost sm" data-act="${App.ui.menu?'menu':'toggleLeftPanel'}" title="${App.ui.menu?'Cerrar menú lateral':'Ocultar panel izquierdo'}" aria-label="${App.ui.menu?'Cerrar menú lateral':'Ocultar panel izquierdo'}">${App.ui.menu?'✕':'◧'}</button></div>
+   ${sec?(()=>{const period=App.q.period(sec.periodId);return `<a class="ctxbox" href="#/docente/sections" data-go="docente/sections" data-testid="active-academic-context"><small>Edición activa · cambiar</small><br><b>${e(App.q.secName(sec))}</b><br><small>${e(App.q.subject(sec.subjectId)?.name||'Materia')} · ${e(period?.name||'Período pendiente')}</small><br><small>${e(sec.days+' '+sec.start)}${period?.lifecycleStatus?` · ${e(period.lifecycleStatus)}`:''}</small></a>`})():''}
    ${sideLinks}
    <div class="sp"></div>
    <button type="button" class="navl" data-act="logout">${UI.i('logout',18)}<span>${t('signout')}</span></button>
-  </aside>
+  </${sideTag}>
   <div id="scrim" class="${App.ui.menu?'open':''}" data-act="menu"></div>
-  <div id="main" ${workshopMode&&App.ui.menu?'inert':''}>
+  <div id="main" ${App.ui.menu?'inert':''}>
    <header id="top">${workshopMode?'':UI.btn('','menu',{kind:'ghost',icon:'menu',title:'Mostrar / ocultar menú lateral'}).replace('class="btn ghost','id="menubtn" class="btn ghost')}
     <span class="ttl">${workshopMode?'Taller':t(def.label)}</span><span class="sp"></span>
     ${workshopMode?`<button class="bell" data-go="estudiante/notifs" aria-label="Notificaciones">${UI.i('bell',20)}${unread?`<b>${unread}</b>`:''}</button>${UI.avatar(u.name)}`:`<details class="product-help-menu">
@@ -43,14 +44,14 @@ function shell(role,key,param){
     <div class="product-help-menu-popover" role="group" aria-label="Opciones de ayuda">
      <button type="button" class="btn ghost sm" data-act="openTour">${UI.i('spark',14)}<span>Tour guiado</span></button>
      <button type="button" class="btn ghost sm" data-act="toggleHelpMode" aria-pressed="${App.ui.helpMode?'true':'false'}">${UI.i('info',14)}<span>Ayuda contextual: ${App.ui.helpMode?'activada':'desactivada'}</span></button>
-     <a class="btn ghost sm" data-go="${role}/guide">${UI.i('compass',14)}<span>Guía de ${e(t('role.'+role).toLowerCase())}</span></a>
+     <a class="btn ghost sm" href="#/${role}/guide" data-go="${role}/guide">${UI.i('compass',14)}<span>Guía de ${e(t('role.'+role).toLowerCase())}</span></a>
     </div>
     </details>
     <button class="bell" data-go="${role}/notifs" aria-label="Notificaciones">${UI.i('bell',20)}${unread?`<b>${unread}</b>`:''}</button>
     ${UI.avatar(u.name)}<span class="hide-sm"><b>${e(u.name)}</b></span>`}
    </header>
    <main id="view" class="${workshopMode?'workshop-host':''}">${body}</main>
-   <nav id="bottom" class="${workshopMode?'workshop-bottom':''}">${bot.map(([k,d])=>`<a class="${k===key?'on':''}" data-go="${role}/${k}">${UI.i(d.icon,20)}<span>${t(d.label).split(' ')[0]}</span></a>`).join('')}<a data-go="${role}/notifs" class="${key==='notifs'?'on':''}">${UI.i('bell',20)}<span>Avisos</span></a></nav>
+   <nav id="bottom" aria-label="Navegación rápida" class="${workshopMode?'workshop-bottom':''}">${bot.map(([k,d])=>`<a class="${k===key?'on':''}" href="#/${role}/${k}" aria-label="${e(t(d.label))}" ${k===key?'aria-current="page"':''} data-go="${role}/${k}">${UI.i(d.icon,20)}<span>${t(d.label).split(' ')[0]}</span></a>`).join('')}<a href="#/${role}/notifs" data-go="${role}/notifs" ${key==='notifs'?'aria-current="page"':''} class="${key==='notifs'?'on':''}">${UI.i('bell',20)}<span>Avisos</span></a></nav>
   </div></div>`;
 }
 
@@ -222,7 +223,7 @@ document.addEventListener('keydown',ev=>{
  if(ev.key==='Enter'&&el.dataset.submitShortcut&&(ev.ctrlKey||ev.metaKey)&&App.acts[el.dataset.submitShortcut]){ev.preventDefault();App.acts[el.dataset.submitShortcut](el,ev);return}
  if(ev.key==='Enter'&&!ev.shiftKey&&el.dataset.enter&&App.acts[el.dataset.enter]){ev.preventDefault();App.acts[el.dataset.enter](el,ev)}
  if(ev.key==='Escape'&&App.ui.modal){ev.preventDefault();if(App.ui.modal.dismissible!==false)UI.close();return}
- if(!App.ui.modal&&App.ui.menu&&document.querySelector('#app.workshop-mode')){
+ if(!App.ui.modal&&App.ui.menu&&document.querySelector('#side.open')){
   if(ev.key==='Escape'){ev.preventDefault();App.acts.menu();return}
   if(ev.key==='Tab'){
    const controls=[...document.querySelectorAll('#side button:not([disabled]),#side a[href]')].filter(node=>node.offsetParent!==null);
@@ -257,17 +258,15 @@ App.act('menu',()=>{
  const workshopMode=!!document.querySelector('#app.workshop-mode');
  const st=document.getElementById('stage');
  const isMob=st&&st.getBoundingClientRect&&st.getBoundingClientRect().width<=860;
- if(workshopMode||isMob)App.ui.menu=!App.ui.menu;
+ if(workshopMode||isMob||App.ui.menu)App.ui.menu=!App.ui.menu;
  else App.ui.sideCollapsed=!App.ui.sideCollapsed;
  App.refresh();
- if(workshopMode){
-  if(App.ui.menu)document.querySelector('#side [data-act="menu"]')?.focus();
-  else{
-   const options=document.querySelector('.workshop-options');
-   if(options)options.open=true;
-   document.getElementById('workshop-menu-toggle')?.focus();
-  }
- }
+ if(App.ui.menu)document.querySelector('#side [data-act="menu"]')?.focus();
+ else if(workshopMode){
+  const options=document.querySelector('.workshop-options');
+  if(options)options.open=true;
+  document.getElementById('workshop-menu-toggle')?.focus();
+ }else document.getElementById('menubtn')?.focus();
 });
 App.act('toggleLeftPanel',()=>{App.ui.sideCollapsed=!App.ui.sideCollapsed;App.ui.menu=false;App.refresh()});
 App.act('toggleFocusMode',()=>{
